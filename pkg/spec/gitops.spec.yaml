@@ -452,6 +452,23 @@ nouns:
         label: URL
         expr: it.credentials.url ?? it.repoCreds.url ?? ""
         width_max: 60
+      - id: name
+        expr: it.repoCreds.name ?? ""
+        mutable_path: name
+      - id: username
+        expr: it.repoCreds.username ?? ""
+        mutable_path: username
+      - id: password
+        expr: it.repoCreds.password ?? ""
+        mutable_path: password
+      - id: type
+        expr: it.repoCreds.type ?? ""
+        mutable_path: type
+      - id: enable_oci
+        label: Enable OCI
+        expr: it.repoCreds.enableOCI ?? false
+        mutable_path: enableOCI
+        field_type: bool
       - id: response
         expr: it
 
@@ -1652,6 +1669,31 @@ commands:
         projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
       item_expr: it
       yaml_pick_expr: it
+
+  - command: update gitops_repocred
+    verb: update
+    noun: gitops_repocred
+    id_parts: 2
+    id_label: "<agent/credential_id>"
+    short: "Update a GitOps repository credential: harness update gitops_repocred <agent/credential_id> --set username=<user>"
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+      del: true
+    endpoint:
+      method: PUT
+      path: '/gitops/api/v1/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/repocreds/{{ctx.idParts[1]}}'
+      update_strategy: get-then-put
+      get_path: '/gitops/api/v1/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/repocreds/{{ctx.idParts[1]}}'
+      update_body_pick: it.repoCreds
+      update_body_wrap: creds
+      body_transform: gitops_repocred_update_mask
+      query_params:
+        orgIdentifier: 'auth.org != "" ? auth.org : nil'
+        projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
+      item_expr: it
+      fields_subset: [identifier, agent, url, name, username, type, enable_oci]
+      text_header: "\nUpdated repository credential {{ctx.id}}\n"
 
   - command: delete gitops_repocred
     verb: delete
