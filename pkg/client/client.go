@@ -133,6 +133,10 @@ func redactHeaders(h http.Header) http.Header {
 	return out
 }
 
+// BodyFunc rewrites a request body just before it is sent. It receives the body
+// round-tripped through JSON (maps are map[string]any, numbers are float64).
+type BodyFunc func(body any) (any, error)
+
 // Request describes a single HTTP request to the Harness API.
 type Request struct {
 	Method      string
@@ -145,6 +149,9 @@ type Request struct {
 	// BodyStream, when non-nil, is sent as the raw body instead of Body. It is read at
 	// most once, so a request with a stream body is not retried or replayed.
 	BodyStream io.Reader
+	// BodyFn, when non-nil, rewrites a JSON Body after it is assembled and before it is
+	// marshaled. It requires a non-string Body and no BodyStream.
+	BodyFn BodyFunc
 	// BodyLength is the byte length of BodyStream, sent as Content-Length.
 	BodyLength int64
 	Headers    map[string]string
@@ -420,17 +427,25 @@ func (c *Client) buildRequest(r Request) (*http.Request, *url.URL, error) {
 	}
 	u.RawQuery = q.Encode()
 
+	body := r.Body
+	if r.BodyFn != nil {
+		var err error
+		if body, err = applyBodyFn(r); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	var bodyReader io.Reader
 	contentType := r.BodyContentType
 	if r.BodyStream != nil {
 		bodyReader = r.BodyStream
 		hlog.Debug(r.Method+" "+u.Path, "body_stream_bytes", r.BodyLength)
-	} else if r.Body != nil {
-		if s, ok := r.Body.(string); ok {
+	} else if body != nil {
+		if s, ok := body.(string); ok {
 			bodyReader = strings.NewReader(s)
 			hlog.Debug(r.Method + " " + u.Path)
 		} else {
-			b, err := json.Marshal(r.Body)
+			b, err := json.Marshal(body)
 			if err != nil {
 				return nil, nil, fmt.Errorf("encoding API request body: %w", err)
 			}
@@ -468,6 +483,28 @@ func (c *Client) buildRequest(r Request) (*http.Request, *url.URL, error) {
 		req.Header.Set(k, v)
 	}
 	return req, u, nil
+}
+
+func applyBodyFn(r Request) (any, error) {
+	if r.BodyStream != nil || r.Body == nil {
+		return nil, errors.New("BodyFn requires a JSON body")
+	}
+	if _, isString := r.Body.(string); isString {
+		return nil, errors.New("BodyFn requires a JSON body")
+	}
+	raw, err := json.Marshal(r.Body)
+	if err != nil {
+		return nil, fmt.Errorf("encoding API request body: %w", err)
+	}
+	var generic any
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		return nil, fmt.Errorf("decoding API request body: %w", err)
+	}
+	out, err := r.BodyFn(generic)
+	if err != nil {
+		return nil, fmt.Errorf("transforming request body: %w", err)
+	}
+	return out, nil
 }
 
 func (c *Client) do(method, path string, queryParams map[string]string, body any) (any, http.Header, error) {
