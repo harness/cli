@@ -121,10 +121,11 @@ func TestValidateEndpointConstraints_BodyTransform(t *testing.T) {
 
 func TestValidateEndpointConstraints_BodyTransformAllowed(t *testing.T) {
 	for name, ep := range map[string]spec.EndpointSpec{
-		"body_params":    {Method: "POST", BodyParams: map[string]string{"a": "1"}, BodyTransform: "m:f"},
-		"body_fn":        {Method: "POST", BodyFn: "m:body", BodyTransform: "m:f"},
-		"get-then-put":   {Method: "PUT", UpdateStrategy: spec.UpdateStrategyGetThenPut, BodyTransform: "m:f"},
-		"get-then-patch": {Method: "PATCH", UpdateStrategy: spec.UpdateStrategyGetThenPatch, BodyTransform: "m:f"},
+		"body_params":       {Method: "POST", BodyParams: map[string]string{"a": "1"}, BodyTransform: "m:f"},
+		"empty body_params": {Method: "POST", BodyParams: map[string]string{}, BodyTransform: "m:f"},
+		"body_fn":           {Method: "POST", BodyFn: "m:body", BodyTransform: "m:f"},
+		"get-then-put":      {Method: "PUT", UpdateStrategy: spec.UpdateStrategyGetThenPut, BodyTransform: "m:f"},
+		"get-then-patch":    {Method: "PATCH", UpdateStrategy: spec.UpdateStrategyGetThenPatch, BodyTransform: "m:f"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ep := ep
