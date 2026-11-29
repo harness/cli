@@ -589,6 +589,10 @@ type EndpointSpec struct {
 	// BodyFn names a registered CreateBodyFn that builds the POST body instead of the
 	// default body_params / body construction. Qualified by module at registration time.
 	BodyFn string `yaml:"body_fn,omitempty"`
+	// BodyTransform names a registered BodyTransformFn that rewrites the assembled JSON
+	// body just before it is sent (get-then-put/patch updates and body_params/body_fn
+	// writes). Qualified by module at registration time.
+	BodyTransform string `yaml:"body_transform,omitempty"`
 	// QueryParamsFn names a registered QueryParamsFn whose returned map is merged into
 	// the request query params after CEL query_params are evaluated. Use when a query
 	// param requires Go logic (e.g. a pre-fetch to resolve an ID) that cannot be expressed
