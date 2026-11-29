@@ -300,6 +300,12 @@ func (c *Client) DoRequest(r Request) (any, http.Header, error) {
 	return result, resp.Header, nil
 }
 
+// DoTransform is DoRequest with fn set as the request's BodyFn.
+func (c *Client) DoTransform(r Request, fn BodyFunc) (any, http.Header, error) {
+	r.BodyFn = fn
+	return c.DoRequest(r)
+}
+
 // DoRaw executes a Request and returns the raw *http.Response. The caller is responsible
 // for closing resp.Body. Use this for binary responses or large downloads.
 func (c *Client) DoRaw(r Request) (*http.Response, error) {

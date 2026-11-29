@@ -322,3 +322,22 @@ func TestBuildRequest_BodyFnRequiresJSONBody(t *testing.T) {
 		})
 	}
 }
+
+func TestDoTransform_PreviewShowsTransformedBody(t *testing.T) {
+	var out strings.Builder
+	c := testClient("https://example.test")
+	c.previewOut = &out
+	_, _, err := c.DoTransform(
+		Request{Method: "PUT", Path: "/items", Body: map[string]any{"at": "t"}},
+		func(body any) (any, error) {
+			body.(map[string]any)["at"] = map[string]any{"seconds": 1}
+			return body, nil
+		},
+	)
+	if !errors.Is(err, ErrRequestPreviewed) {
+		t.Fatalf("err = %v, want ErrRequestPreviewed", err)
+	}
+	if !strings.Contains(out.String(), `"seconds": 1`) || strings.Contains(out.String(), `"t"`) {
+		t.Fatalf("preview = %q, want transformed body", out.String())
+	}
+}
