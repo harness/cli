@@ -341,3 +341,38 @@ func TestDoTransform_PreviewShowsTransformedBody(t *testing.T) {
 		t.Fatalf("preview = %q, want transformed body", out.String())
 	}
 }
+
+func TestDoRequest_BodyFnStringResultSentAsJSONString(t *testing.T) {
+	var gotBody, gotType string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotBody, gotType = string(b), r.Header.Get("Content-Type")
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	_, _, err := testClient(srv.URL).DoRequest(Request{
+		Method: "PUT",
+		Path:   "/items",
+		Body:   json.RawMessage(`"x"`),
+		BodyFn: func(b any) (any, error) { return b, nil },
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotBody != `"x"` || gotType != "application/json" {
+		t.Fatalf("wire body = %q, Content-Type = %q; want %q, application/json", gotBody, gotType, `"x"`)
+	}
+}
+
+func TestBuildRequest_BodyFnNilResultIsError(t *testing.T) {
+	_, _, err := testClient("https://example.test").buildRequest(Request{
+		Method: "PUT",
+		Path:   "/items",
+		Body:   map[string]any{"a": 1},
+		BodyFn: func(any) (any, error) { return nil, nil },
+	})
+	if err == nil {
+		t.Fatal("expected error for nil BodyFn result")
+	}
+}

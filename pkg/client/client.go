@@ -510,7 +510,15 @@ func applyBodyFn(r Request) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("transforming request body: %w", err)
 	}
-	return out, nil
+	if out == nil {
+		return nil, errors.New("BodyFn returned a nil body")
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("encoding transformed request body: %w", err)
+	}
+	// RawMessage is not a string, so a transformed JSON string never takes the raw-string path.
+	return json.RawMessage(b), nil
 }
 
 func (c *Client) do(method, path string, queryParams map[string]string, body any) (any, http.Header, error) {
