@@ -503,6 +503,13 @@ func validateEndpointConstraints(cs *spec.CommandSpec) error {
 		if ep.FileBody != spec.FileBodyNone {
 			return fmt.Errorf("command %q: body_transform is not supported with file_body", cs.Command)
 		}
+		if ep.Paging != nil {
+			return fmt.Errorf("command %q: body_transform is not supported with paging", cs.Command)
+		}
+		bodyFromGet := ep.UpdateStrategy == spec.UpdateStrategyGetThenPut || ep.UpdateStrategy == spec.UpdateStrategyGetThenPatch
+		if !bodyFromGet && len(ep.BodyParams) == 0 && ep.BodyFn == "" {
+			return fmt.Errorf("command %q: body_transform needs a body to rewrite: declare body_params or body_fn, or use a get-then-put/patch update", cs.Command)
+		}
 	}
 	switch ep.FileBody {
 	case spec.FileBodyNone, spec.FileBodyOptional, spec.FileBodyRequired:

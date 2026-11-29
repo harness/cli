@@ -107,6 +107,7 @@ func TestValidateEndpointConstraints_BodyTransform(t *testing.T) {
 		"kv":         {spec.EndpointSpec{Method: "PUT", UpdateStrategy: spec.UpdateStrategyGetThenPutKV, BodyTransform: "m:f"}, "not supported"},
 		"set-fields": {spec.EndpointSpec{Method: "POST", CreateStrategy: spec.CreateStrategySetFields, BodyTransform: "m:f"}, "not supported"},
 		"file-body":  {spec.EndpointSpec{Method: "POST", FileBody: spec.FileBodyOptional, BodyTransform: "m:f"}, "file_body"},
+		"no-body":    {spec.EndpointSpec{Method: "POST", BodyTransform: "m:f"}, "needs a body"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ep := tc.ep
@@ -115,5 +116,41 @@ func TestValidateEndpointConstraints_BodyTransform(t *testing.T) {
 				t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestValidateEndpointConstraints_BodyTransformAllowed(t *testing.T) {
+	for name, ep := range map[string]spec.EndpointSpec{
+		"body_params":    {Method: "POST", BodyParams: map[string]string{"a": "1"}, BodyTransform: "m:f"},
+		"body_fn":        {Method: "POST", BodyFn: "m:body", BodyTransform: "m:f"},
+		"get-then-put":   {Method: "PUT", UpdateStrategy: spec.UpdateStrategyGetThenPut, BodyTransform: "m:f"},
+		"get-then-patch": {Method: "PATCH", UpdateStrategy: spec.UpdateStrategyGetThenPatch, BodyTransform: "m:f"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ep := ep
+			cs := &spec.CommandSpec{Command: "update widget", HandlerType: spec.HandlerEndpoint, VerbHandler: VerbUpdate, Endpoint: &ep}
+			if err := validateEndpointConstraints(cs); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateEndpointConstraints_BodyTransformRejectsPaging(t *testing.T) {
+	cs := &spec.CommandSpec{
+		Command:     "list widget",
+		HandlerType: spec.HandlerEndpoint,
+		VerbHandler: VerbList,
+		Endpoint: &spec.EndpointSpec{
+			Method:        "POST",
+			ItemsExpr:     "it",
+			BodyParams:    map[string]string{"a": "1"},
+			BodyTransform: "m:f",
+			Paging:        &spec.PagingSpec{PagingStrategy: spec.PagingStrategyFlatList},
+		},
+	}
+	err := validateEndpointConstraints(cs)
+	if err == nil || !strings.Contains(err.Error(), "body_transform is not supported with paging") {
+		t.Fatalf("err = %v, want body_transform paging rejection", err)
 	}
 }
