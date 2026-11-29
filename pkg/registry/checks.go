@@ -488,6 +488,22 @@ func validateEndpointConstraints(cs *spec.CommandSpec) error {
 			return fmt.Errorf("command %q: body_params/body_fn not allowed on %s requests", cs.Command, method)
 		}
 	}
+	if ep.BodyTransform != "" {
+		switch ep.Method {
+		case "POST", "PUT", "PATCH":
+		default:
+			return fmt.Errorf("command %q: body_transform requires a POST, PUT or PATCH method", cs.Command)
+		}
+		if ep.ContentType == "application/yaml" || ep.ContentType == contentTypeOctetStream {
+			return fmt.Errorf("command %q: body_transform requires a JSON body, not content_type %q", cs.Command, ep.ContentType)
+		}
+		if ep.UpdateStrategy == spec.UpdateStrategyGetThenPutKV || ep.CreateStrategy == spec.CreateStrategySetFields {
+			return fmt.Errorf("command %q: body_transform is not supported with update_strategy %q / create_strategy %q", cs.Command, ep.UpdateStrategy, ep.CreateStrategy)
+		}
+		if ep.FileBody != spec.FileBodyNone {
+			return fmt.Errorf("command %q: body_transform is not supported with file_body", cs.Command)
+		}
+	}
 	switch ep.FileBody {
 	case spec.FileBodyNone, spec.FileBodyOptional, spec.FileBodyRequired:
 		// valid
