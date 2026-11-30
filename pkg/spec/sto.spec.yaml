@@ -1,6 +1,6 @@
 spec_version: 1
 module_type: builtin
-module_desc: Harness Security Testing Orchestration — security issues and filters
+module_desc: Harness Security Testing Orchestration — security issues, filters and exemptions
 help_text: |
   ## Security Testing Orchestration (sto)
 
@@ -13,6 +13,9 @@ help_text: |
   from the latest baseline scans of a project. Each issue has occurrences across
   one or more targets (repositories, containers, instances, configurations).
   All commands are project scoped.
+
+  An exemption is a request to waive an issue; it is approved or rejected with
+  `execute exemption:approve|reject`. `--scope` promotes an approval beyond the current scope.
 
   Use `list issue_filter` to discover the target, scanner and pipeline values
   accepted by the `list issue` filters. Multi-value filters take a comma-separated list.
@@ -70,6 +73,42 @@ nouns:
       - id: target_type
         label: Target Type
         expr: it.targetType
+
+  - noun: exemption
+    short_desc: A request to waive a security issue, with its approval status.
+    noun_aliases: [exemptions]
+    fields:
+      - id: id
+        expr: it.id
+      - id: status
+        expr: it.status
+      - id: type
+        expr: it.type
+      - id: severity
+        expr: it.issueSummary.severityCode
+      - id: issue
+        expr: it.issueSummary.title
+        width_max: 50
+      - id: scope
+        expr: it.scope
+      - id: target
+        expr: it.targetName
+      - id: reason
+        expr: it.reason
+        width_max: 50
+      - id: requested_by
+        label: Requested By
+        expr: it.requesterName
+      - id: approved_by
+        label: Approved By
+        expr: it.approverName
+      - id: created
+        expr: it.created
+      - id: expires
+        expr: it.expiration
+      - id: occurrences
+        expr: it.numOccurrences
+        align: right
 
 commands:
   - command: list issue
@@ -140,3 +179,171 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [pipeline, scan_tool, scan_tool_name, target_id, target, target_type]
+
+  - command: list exemption
+    verb: list
+    noun: exemption
+    short: List security exemptions by status
+    handler_type: endpoint
+    flags:
+      - name: status
+        required: true
+        description: "Exemption status (one value): Pending, Approved, Rejected, Expired, Canceled"
+        completion_values: [Pending, Approved, Rejected, Expired, Canceled]
+      - name: search
+        description: Free-text search over issue and exemption titles
+    endpoint:
+      method: POST
+      path: /sto/api/v2/frontend/exemptions
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+        status: flags.status
+        search: flags.search
+      items_expr: it.exemptions
+      get_id_expr: it.id
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_index_param: page
+        page_size_param: pageSize
+        page_size_default: 30
+        page_size_max: 50
+        total_expr: it.pagination.totalItems
+      columns: [id, status, severity, type, issue, scope, requested_by, expires]
+
+  - command: create exemption
+    verb: create
+    noun: exemption
+    short: Request an exemption for a security issue
+    handler_type: endpoint
+    flags:
+      - name: issue-id
+        required: true
+        description: Issue ID to exempt
+      - name: type
+        required: true
+        description: "Exemption type: Compensating Controls, Acceptable Use, Acceptable Risk, False Positive, Fix Unavailable, Other"
+        completion_values: [Compensating Controls, Acceptable Use, Acceptable Risk, False Positive, Fix Unavailable, Other]
+      - name: reason
+        required: true
+        description: Justification for the exemption (max 1024 chars)
+      - name: duration-days
+        default: "30"
+        description: Exemption duration in days
+      - name: expiration
+        description: Unix timestamp at which the exemption expires
+      - name: occurrence
+        is_multi: true
+        comma_separated: true
+        description: Occurrence IDs to exempt (integers; repeatable or comma-separated)
+      - name: scan-id
+        description: Exempt all occurrences in this scan
+      - name: pipeline-id
+        description: Scope the exemption to a pipeline (cannot be combined with --target-id)
+      - name: target-id
+        description: Scope the exemption to a target (cannot be combined with --pipeline-id)
+      - name: search
+        description: Search filter selecting issue occurrences (e.g. component or CWE expression)
+      - name: link
+        description: Related ticket or reference URL
+    endpoint:
+      method: POST
+      path: /sto/api/v2/exemptions
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+      body_params:
+        issueId: flags["issue-id"]
+        type: flags.type
+        reason: flags.reason
+        exemptFutureOccurrences: "true"
+        pendingChanges.durationDays: 'int(flags["duration-days"])'
+        expiration: 'flags.expiration != "" ? int(flags.expiration) : nil'
+        occurrences: 'len(flags.occurrence) > 0 ? map(flags.occurrence, {int(#)}) : nil'
+        scanId: 'flags["scan-id"] != "" ? flags["scan-id"] : nil'
+        pipelineId: 'flags["pipeline-id"] != "" ? flags["pipeline-id"] : nil'
+        targetId: 'flags["target-id"] != "" ? flags["target-id"] : nil'
+        search: 'flags.search != "" ? flags.search : nil'
+        link: 'flags.link != "" ? flags.link : nil'
+      item_expr: it
+      no_fields: true
+      text_header: "\nRequested exemption for issue {{flags[\"issue-id\"]}}\n"
+
+  - command: execute exemption:approve
+    verb: execute
+    noun: exemption:approve
+    short: Approve a pending exemption, optionally promoting it to a wider scope
+    handler_type: endpoint
+    flags:
+      - name: scope
+        default: CURRENT
+        description: "CURRENT approves at the exemption's scope; PROJECT, ORG or ACCOUNT promotes it"
+        completion_values: [CURRENT, PROJECT, ORG, ACCOUNT]
+      - name: comment
+        description: Approval comment
+    endpoint:
+      method: PUT
+      path: '/sto/api/v2/exemptions/{{ctx.id}}/{{upper(flags.scope) == "CURRENT" ? "approve" : "promote"}}'
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: 'upper(flags.scope) == "ACCOUNT" ? nil : auth.org'
+        projectId: 'upper(flags.scope) in ["ACCOUNT", "ORG"] ? nil : auth.project'
+      body_params:
+        scope: 'upper(flags.scope) == "CURRENT" ? nil : upper(flags.scope)'
+        comment: 'flags.comment != "" ? flags.comment : nil'
+      item_expr: it
+      no_fields: true
+      text_header: "\nApproved exemption {{ctx.id}}\n"
+
+  - command: execute exemption:reject
+    verb: execute
+    noun: exemption:reject
+    short: Reject a pending exemption
+    handler_type: endpoint
+    flags:
+      - name: comment
+        description: Rejection comment
+    endpoint:
+      method: PUT
+      path: /sto/api/v2/exemptions/{{ctx.id}}/reject
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+      body_params:
+        comment: 'flags.comment != "" ? flags.comment : nil'
+      item_expr: it
+      no_fields: true
+      text_header: "\nRejected exemption {{ctx.id}}\n"
+
+  - command: create exemption:bulk
+    verb: create
+    noun: exemption:bulk
+    short: Request exemptions for up to 100 issues in one all-or-none call
+    long: |
+      Reads the request body from a JSON file (-f). Body shape:
+        {"type": "False Positive", "reason": "...", "exemptFutureOccurrences": true,
+         "pendingChanges": {"durationDays": 30}, "link": "...", "expiration": 0,
+         "items": [{"issueId": "...", "targetId": "..." | "pipelineId": "...",
+                    "scanId": "...", "occurrences": [1, 2], "search": "..."}]}
+      items holds 1-100 entries; each needs issueId and may set targetId or pipelineId, not both.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      file_body: required
+      path: /sto/api/v2/exemptions/bulk
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+      item_expr: it
+      no_fields: true
+
