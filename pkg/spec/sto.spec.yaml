@@ -1,6 +1,6 @@
 spec_version: 1
 module_type: builtin
-module_desc: Harness Security Testing Orchestration — security issues, filters and exemptions
+module_desc: Harness Security Testing Orchestration — security issues, exemptions and pipeline execution scans
 help_text: |
   ## Security Testing Orchestration (sto)
 
@@ -16,6 +16,9 @@ help_text: |
 
   An exemption is a request to waive an issue; it is approved or rejected with
   `execute exemption:approve|reject`; `execute exemption:promote` approves at a wider scope.
+
+  `list pipeline_issue <execution_id>` and `list pipeline_step <execution_id>` show the
+  issues and scan steps of one pipeline execution.
 
   Use `list issue_filter` to discover the target, scanner and pipeline values
   accepted by the `list issue` filters. Multi-value filters take a comma-separated list.
@@ -109,6 +112,65 @@ nouns:
       - id: occurrences
         expr: it.numOccurrences
         align: right
+
+  - noun: pipeline_issue
+    short_desc: A security issue on a pipeline execution's Security tab, tagged existing or new.
+    noun_aliases: [pipeline_issues]
+    fields:
+      - id: id
+        expr: it.issue.id
+      - id: partition
+        expr: it.partition
+      - id: title
+        expr: it.issue.title
+        width_max: 60
+      - id: severity
+        expr: it.issue.severityCode
+      - id: type
+        expr: it.issue.type
+      - id: status
+        expr: it.issue.status
+      - id: exemption
+        label: Exemption
+        expr: it.issue.currentStatus
+      - id: target
+        label: Target
+        expr: it.issue.targetVariantName
+        width_max: 50
+      - id: occurrences
+        expr: it.issue.numOccurrences
+        align: right
+      - id: last_detected
+        label: Last Detected
+        expr: epochMs(it.issue.lastDetected * 1000)
+
+  - noun: pipeline_step
+    short_desc: A scan step that ran in a pipeline execution.
+    noun_aliases: [pipeline_steps]
+    fields:
+      - id: stage
+        expr: it.stageId
+      - id: step
+        expr: it.stepId
+      - id: scan_tool
+        label: Scan Tool
+        expr: it.scanToolName
+      - id: scan_id
+        label: Scan ID
+        expr: it.scanId
+      - id: target_id
+        label: Target ID
+        expr: it.targetId
+      - id: target
+        expr: it.targetName
+      - id: target_type
+        label: Target Type
+        expr: it.targetType
+      - id: variant
+        expr: it.targetVariant
+      - id: baseline_variant
+        label: Baseline Variant
+        expr: it.baselineVariant
 
 commands:
   - command: list issue
@@ -372,4 +434,121 @@ commands:
         projectId: auth.project
       item_expr: it
       no_fields: true
+
+  - command: list pipeline_issue
+    verb: list
+    noun: pipeline_issue
+    short: "List security issues of a pipeline execution: harness list pipeline_issue <execution_id>"
+    long: |
+      Lists the issues on an execution's Security tab. The existing and new
+      issue sets are paged independently; rows are tagged in the partition column.
+    handler_type: endpoint
+    requires_parentid: true
+    parentid_label: "<execution_id>"
+    flags:
+      - name: stages
+        description: Comma-separated stage identifiers
+      - name: steps
+        description: Comma-separated steps as stage.step
+      - name: target-id
+        description: Comma-separated target IDs
+      - name: target-type
+        description: "Comma-separated target types: repository, container, instance, configuration"
+      - name: product
+        description: Comma-separated scanner product names (e.g. owasp,zap)
+      - name: severity
+        description: "Comma-separated severities: Critical, High, Medium, Low, Info"
+      - name: include-exempted
+        description: Include already-exempted issues (true or false; API default true)
+        completion_values: ["true", "false"]
+      - name: search
+        description: Free-text search over issue title, CWE and CVE
+      - name: issue-type
+        description: "Comma-separated issue types: SAST, DAST, SCA, IAC, SECRET, MISCONFIG, BUG_SMELLS, CODE_SMELLS, CODE_COVERAGE, EXTERNAL_POLICY, UNKNOWN"
+      - name: issue-status
+        description: "Comma-separated statuses: ACTIVE, REMEDIATED, PENDING_EXEMPTION, EXEMPTED, PARTIALLY_EXEMPTED, REJECTED"
+      - name: origin
+        description: "Comma-separated origin layers: app, base, no_layer"
+      - name: origin-status
+        description: "Comma-separated origin statuses: approved, unapproved"
+      - name: epss
+        description: "EPSS probability bucket: all, gte_15, gte_5, gte_1, na"
+        completion_values: [all, gte_15, gte_5, gte_1, na]
+      - name: epss-percentile
+        description: "EPSS percentile bucket: all, gte_99, gte_90, gte_80, na"
+        completion_values: [all, gte_99, gte_90, gte_80, na]
+      - name: severity-overridden
+        description: "Filter by manual severity override: Yes or No"
+        completion_values: ["Yes", "No"]
+      - name: reachability
+        description: "Reachability: reachable or unknown-reachability"
+        completion_values: [reachable, unknown-reachability]
+      - name: exploitability
+        description: "Exploitability: yes or no"
+        completion_values: ["yes", "no"]
+      - name: page-existing
+        description: Page number (0-based) of the existing issues
+      - name: page-size-existing
+        description: Page size of the existing issues (1-100, default 50)
+      - name: page-new
+        description: Page number (0-based) of the new issues
+      - name: page-size-new
+        description: Page size of the new issues (1-100, default 50)
+    endpoint:
+      method: GET
+      path: /sto/api/v2/frontend/pipeline-security/issues
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+        executionId: ctx.parentId
+        stages: flags.stages
+        steps: flags.steps
+        targetIds: flags["target-id"]
+        targetTypes: flags["target-type"]
+        productNames: flags.product
+        severityCodes: flags.severity
+        includeExempted: flags["include-exempted"]
+        search: flags.search
+        issueTypes: flags["issue-type"]
+        status: flags["issue-status"]
+        origins: flags.origin
+        originStatuses: flags["origin-status"]
+        epss: flags.epss
+        epssPercentile: flags["epss-percentile"]
+        severityOverridden: flags["severity-overridden"]
+        reachability: flags.reachability
+        exploitability: flags.exploitability
+        pageExisting: flags["page-existing"]
+        pageSizeExisting: flags["page-size-existing"]
+        pageNew: flags["page-new"]
+        pageSizeNew: flags["page-size-new"]
+      items_expr: 'concat(map(it.existing.issues ?? [], {{partition: "existing", issue: #}}), map(it.new.issues ?? [], {{partition: "new", issue: #}}))'
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [id, partition, severity, type, title, status, exemption, target, occurrences]
+
+  - command: list pipeline_step
+    verb: list
+    noun: pipeline_step
+    short: "List the scan steps of a pipeline execution: harness list pipeline_step <execution_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    parentid_label: "<execution_id>"
+    endpoint:
+      method: GET
+      path: /sto/api/v2/frontend/pipeline-security/steps
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+        executionId: ctx.parentId
+      items_expr: it.steps ?? []
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [stage, step, scan_tool, target, target_type, variant, target_id]
 
