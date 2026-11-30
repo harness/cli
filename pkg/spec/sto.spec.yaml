@@ -1,0 +1,142 @@
+spec_version: 1
+module_type: builtin
+module_desc: Harness Security Testing Orchestration — security issues and filters
+help_text: |
+  ## Security Testing Orchestration (sto)
+
+  STO aggregates findings from security scanners (Trivy, Semgrep, OWASP, ...)
+  run in your pipelines.
+
+  ### Domain Model
+
+  An issue is a deduplicated finding (vulnerability, secret, misconfiguration)
+  from the latest baseline scans of a project. Each issue has occurrences across
+  one or more targets (repositories, containers, instances, configurations).
+  All commands are project scoped.
+
+  Use `list issue_filter` to discover the target, scanner and pipeline values
+  accepted by the `list issue` filters. Multi-value filters take a comma-separated list.
+
+  ### Nouns
+
+  {{nouns}}
+
+nouns:
+  - noun: issue
+    short_desc: A security issue from the latest baseline scans of a project.
+    noun_aliases: [issues]
+    fields:
+      - id: id
+        expr: it.id
+      - id: title
+        expr: it.title
+        width_max: 60
+      - id: severity
+        expr: it.severityCode
+      - id: type
+        expr: it.issueType
+      - id: status
+        expr: it.status
+      - id: exemption
+        label: Exemption
+        expr: it.exemptionStatus
+      - id: occurrences
+        expr: it.numOccurrences
+        align: right
+      - id: targets
+        expr: it.numTargetsImpacted
+        align: right
+      - id: last_detected
+        label: Last Detected
+        expr: epochMs(it.lastDetected * 1000)
+
+  - noun: issue_filter
+    short_desc: A target, scanner and pipeline combination usable as an issue filter.
+    noun_aliases: [issue_filters]
+    fields:
+      - id: pipeline
+        expr: it.pipelineId
+      - id: scan_tool
+        label: Scan Tool
+        expr: it.scanTool
+      - id: scan_tool_name
+        label: Scan Tool Name
+        expr: it.scanToolName
+      - id: target_id
+        label: Target ID
+        expr: it.targetId
+      - id: target
+        expr: it.targetName
+      - id: target_type
+        label: Target Type
+        expr: it.targetType
+
+commands:
+  - command: list issue
+    verb: list
+    noun: issue
+    short: List security issues from the latest baseline scans
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Free-text search (issue ID, CVE, component name, keyword)
+      - name: severity
+        description: "Comma-separated severities: Critical, High, Medium, Low, Info"
+      - name: issue-type
+        description: "Comma-separated issue types: SAST, DAST, SCA, IAC, SECRET, MISCONFIG, BUG_SMELLS, CODE_SMELLS, CODE_COVERAGE, EXTERNAL_POLICY"
+      - name: target-id
+        description: Comma-separated target IDs
+      - name: target-type
+        description: "Comma-separated target types: configuration, container, instance, repository"
+      - name: pipeline-id
+        description: Comma-separated pipeline IDs
+      - name: scan-tool
+        description: Comma-separated scan tools (e.g. aqua-trivy, semgrep)
+      - name: exemption-status
+        description: "Comma-separated exemption statuses: None, Pending, Approved, Rejected, Expired"
+    endpoint:
+      method: GET
+      path: /sto/api/v2/frontend/all-issues/issues
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+        search: flags.search
+        severityCodes: flags.severity
+        issueTypes: flags["issue-type"]
+        targetIds: flags["target-id"]
+        targetTypes: flags["target-type"]
+        pipelineIds: flags["pipeline-id"]
+        scanTools: flags["scan-tool"]
+        exemptionStatuses: flags["exemption-status"]
+      items_expr: it.issues
+      get_id_expr: it.id
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_index_param: page
+        page_size_param: pageSize
+        page_size_default: 30
+        page_size_max: 100
+        total_expr: it.pagination.totalItems
+      columns: [id, severity, type, title, status, exemption, occurrences, targets, last_detected]
+
+  - command: list issue_filter
+    verb: list
+    noun: issue_filter
+    short: List the targets, scanners and pipelines available as issue filters
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /sto/api/v2/frontend/all-issues/filters
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+      items_expr: it.latestBaselineScans ?? []
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [pipeline, scan_tool, scan_tool_name, target_id, target, target_type]
