@@ -14,7 +14,7 @@ help_text: |
   one or more targets (repositories, containers, instances, configurations).
   All commands are project scoped.
 
-  Use `list issue:filter` to discover the target, scanner and pipeline values
+  Use `list issue_filter` to discover the target, scanner and pipeline values
   accepted by the `list issue` filters. Multi-value filters take a comma-separated list.
 
   ### Nouns
@@ -49,10 +49,18 @@ nouns:
       - id: last_detected
         label: Last Detected
         expr: epochMs(it.lastDetected * 1000)
+
+  - noun: issue_filter
+    short_desc: A target, scanner and pipeline combination usable as an issue filter.
+    noun_aliases: [issue_filters]
+    fields:
       - id: pipeline
         expr: it.pipelineId
       - id: scan_tool
         label: Scan Tool
+        expr: it.scanTool
+      - id: scan_tool_name
+        label: Scan Tool Name
         expr: it.scanToolName
       - id: target_id
         label: Target ID
@@ -75,7 +83,7 @@ commands:
       - name: severity
         description: "Comma-separated severities: Critical, High, Medium, Low, Info"
       - name: issue-type
-        description: "Comma-separated issue types: SAST, DAST, SCA, IAC, SECRET, MISCONFIG"
+        description: "Comma-separated issue types: SAST, DAST, SCA, IAC, SECRET, MISCONFIG, BUG_SMELLS, CODE_SMELLS, CODE_COVERAGE, EXTERNAL_POLICY"
       - name: target-id
         description: Comma-separated target IDs
       - name: target-type
@@ -114,10 +122,9 @@ commands:
         total_expr: it.pagination.totalItems
       columns: [id, severity, type, title, status, exemption, occurrences, targets, last_detected]
 
-  - command: list issue:filter
+  - command: list issue_filter
     verb: list
-    noun: issue
-    noun_variant: filter
+    noun: issue_filter
     short: List the targets, scanners and pipelines available as issue filters
     handler_type: endpoint
     endpoint:
@@ -132,5 +139,4 @@ commands:
       get_id_expr: "-"
       paging:
         paging_strategy: flat_list
-      fields_subset: [pipeline, scan_tool, target_id, target, target_type]
-      columns: [pipeline, scan_tool, target_id, target, target_type]
+      columns: [pipeline, scan_tool, scan_tool_name, target_id, target, target_type]
