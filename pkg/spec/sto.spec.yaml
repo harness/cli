@@ -17,6 +17,8 @@ help_text: |
   An exemption is a request to waive an issue; it is approved or rejected with
   `execute exemption:approve|reject`; `execute exemption:promote` approves at a wider scope.
 
+  `list remediation_diff` compares a remediation validation scan with the original scan.
+
   Use `list issue_filter` to discover the target, scanner and pipeline values
   accepted by the `list issue` filters. Multi-value filters take a comma-separated list.
 
@@ -109,6 +111,28 @@ nouns:
       - id: occurrences
         expr: it.numOccurrences
         align: right
+
+  - noun: remediation_diff
+    short_desc: An occurrence that remains from, or was introduced after, a remediation validation scan.
+    noun_aliases: [remediation_diffs]
+    fields:
+      - id: partition
+        expr: it.partition
+      - id: issue_id
+        label: Issue ID
+        expr: it.occurrence.issueId
+      - id: title
+        expr: it.occurrence.issueTitle
+        width_max: 50
+      - id: type
+        expr: it.occurrence.issueType
+      - id: severity
+        expr: it.occurrence.severityCode
+      - id: occurrence
+        expr: it.occurrence.occurrenceInternalId
+      - id: details
+        expr: it.occurrence.occurrenceDetails
+        width_max: 60
 
 commands:
   - command: list issue
@@ -372,4 +396,66 @@ commands:
         projectId: auth.project
       item_expr: it
       no_fields: true
+
+  - command: list remediation_diff
+    verb: list
+    noun: remediation_diff
+    short: Diff a remediation validation scan against the original scan
+    long: |
+      Removes the original scan's ignored occurrences from the validation execution,
+      then splits the rest into existing (still present from the original scan) and
+      new (introduced by the remediation); the partition column tells them apart.
+    handler_type: endpoint
+    flags:
+      - name: scan-id
+        required: true
+        description: Original STO scan ID that was remediated
+      - name: validation-execution-id
+        required: true
+        description: Validation pipeline execution ID
+      - name: issue-type
+        is_multi: true
+        comma_separated: true
+        description: "Issue types to scope: SAST, SECRET (default: both)"
+        completion_values: [SAST, SECRET]
+      - name: only-true-positive-issue-type
+        is_multi: true
+        comma_separated: true
+        description: "Issue types that must have a TRUE_POSITIVE verdict to stay in scope: SAST, SECRET"
+        completion_values: [SAST, SECRET]
+      - name: exclude-unreachable
+        is_bool: true
+        description: Exclude occurrences whose reachability is unreachable (SAST)
+      - name: max-occurrences
+        description: Maximum occurrences to return (1-10000, server default 1000)
+      - name: severity
+        is_multi: true
+        comma_separated: true
+        description: "Severities to scope: CRITICAL, HIGH, MEDIUM, LOW, INFO (default: all)"
+        completion_values: [CRITICAL, HIGH, MEDIUM, LOW, INFO]
+      - name: exclude-repo-pattern
+        is_multi: true
+        comma_separated: true
+        description: Glob patterns matched against repository target names to exclude
+    endpoint:
+      method: GET
+      path: /sto/api/v2/remediation-agent/diff-occurrences
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+        scanId: flags["scan-id"]
+        validationExecutionId: flags["validation-execution-id"]
+        issueTypes: 'multiparam(map(flags["issue-type"], {upper(#)}))'
+        onlyTruePositiveIssueTypes: 'multiparam(map(flags["only-true-positive-issue-type"], {upper(#)}))'
+        excludeUnreachable: 'flags["exclude-unreachable"] ? "true" : nil'
+        limit: flags["max-occurrences"]
+        severityCodes: 'multiparam(map(flags.severity, {upper(#)}))'
+        excludeRepoPatterns: 'multiparam(flags["exclude-repo-pattern"])'
+      items_expr: 'concat(map(it.existingOccurrences ?? [], {{partition: "existing", occurrence: #}}), map(it.newOccurrences ?? [], {{partition: "new", occurrence: #}}))'
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [partition, issue_id, severity, type, title, occurrence]
 
