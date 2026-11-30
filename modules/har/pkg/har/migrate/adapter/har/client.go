@@ -19,6 +19,7 @@ import (
 
 	"github.com/harness/cli/modules/har/pkg/har/genapi/ar"
 	"github.com/harness/cli/modules/har/pkg/har/genapi/ar_pkg"
+	"github.com/harness/cli/modules/har/pkg/har/genapi/ar_v3"
 	"github.com/harness/cli/modules/har/pkg/har/migrate/types"
 	"github.com/harness/cli/modules/har/pkg/har/migrate/util"
 	"github.com/harness/cli/v3/pkg/auth"
@@ -85,6 +86,15 @@ func newClient(reg *types.RegistryConfig) *client {
 
 	pkgClient, _ := ar_pkg.NewClientWithResponses(reg.Endpoint, withXApiKeyPkg)
 
+	v3Client, _ := ar_v3.NewClientWithResponses(reg.APIBaseURL+"/gateway/har/api/v3",
+		ar_v3.WithHTTPClient(retryingHTTPClient()),
+		ar_v3.WithRequestEditorFn(func(_ context.Context, req *http2.Request) error {
+			req.Header.Set("x-api-key", token)
+			auth.SetAccountHeader(req, reg.AccountID)
+			req.Header.Set("User-Agent", util.UserAgentString())
+			return nil
+		}))
+
 	return &client{
 		client: &http2.Client{
 			Transport: &xAPIKeyTransport{
@@ -99,12 +109,14 @@ func newClient(reg *types.RegistryConfig) *client {
 		username:  username,
 		password:  token,
 		apiClient: arClient,
+		v3Client:  v3Client,
 		accountID: reg.AccountID,
 	}
 }
 
 type client struct {
 	apiClient *ar.ClientWithResponses
+	v3Client  *ar_v3.ClientWithResponses
 	client    *http2.Client
 	url       string
 	insecure  bool
@@ -1364,6 +1376,9 @@ func (c *client) uploadConanFile(
 }
 
 func (c *client) buildExistingIndex(ctx context.Context, registryRef string, concurrency int) (*types.ExistingIndex, error) {
+	if idx, ok, err := c.buildMavenIndexV3(ctx, registryRef, concurrency); ok || err != nil {
+		return idx, err
+	}
 	// Step 1: collect all artifact (package) names for this registry.
 	page := int64(0)
 	size := int64(100)
