@@ -185,13 +185,13 @@ commands:
       - name: search
         description: Filter sources by name
       - name: order
-        description: "Sort direction by name: ASC or DESC"
-        completion_values: [ASC, DESC]
+        description: "Sort direction by name: asc or desc"
+        completion_values: [asc, desc]
     endpoint:
       method: POST
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifact-sources
       query_params:
-        order: flags.order
+        order: 'flags.order != "" ? upper(flags.order) : nil'
       body_params:
         search_term: 'flags.search != "" ? flags.search : nil'
       items_expr: it
@@ -203,6 +203,9 @@ commands:
         page_size_param: limit
         page_size_default: 30
         page_size_max: 1000
+      completion:
+        id_expr: it.source_id
+        name_expr: it.name
       columns: [source_id, name, url, artifacts, prod, nonprod, critical, high]
 
   - command: list scs_artifact
@@ -223,19 +226,19 @@ commands:
         description: "Filter by deployment environment: Prod, NonProd, None or All"
         completion_values: [Prod, NonProd, None, All]
       - name: order
-        description: "Sort direction by last update: ASC or DESC (default DESC)"
-        completion_values: [ASC, DESC]
+        description: "Sort direction by last update: asc or desc (default desc)"
+        completion_values: [asc, desc]
     endpoint:
       method: POST
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifact-sources/{{ctx.parentId}}/artifacts
       query_params:
-        order: flags.order
+        order: 'flags.order != "" ? upper(flags.order) : nil'
       body_params:
         search_term: 'flags.search != "" ? flags.search : nil'
         policy_violation: 'flags["policy-violation"] != "" ? flags["policy-violation"] : nil'
         environment_type: 'flags["environment-type"] != "" ? flags["environment-type"] : nil'
       items_expr: it
-      get_id_expr: it.id
+      get_id_expr: idjoin(ctx.parentId, it.id)
       paging:
         paging_strategy: page_header
         countable: true
@@ -243,6 +246,9 @@ commands:
         page_size_param: limit
         page_size_default: 30
         page_size_max: 1000
+      completion:
+        id_expr: it.id
+        name_expr: it.name
       columns: [id, name, tags, components, critical, high, deny_violations, allow_violations, prod, nonprod, score, updated]
 
   - command: get scs_artifact
@@ -272,14 +278,14 @@ commands:
         description: "Sort key: name, last_scan or compliance_results (default last_scan)"
         completion_values: [name, last_scan, compliance_results]
       - name: order
-        description: "Sort direction: ASC or DESC"
-        completion_values: [ASC, DESC]
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
     endpoint:
       method: POST
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/code-repos/list
       query_params:
         sort: flags.sort
-        order: flags.order
+        order: 'flags.order != "" ? upper(flags.order) : nil'
       body_params:
         search_term: 'flags.search != "" ? flags.search : nil'
       items_expr: it
@@ -291,6 +297,9 @@ commands:
         page_size_param: limit
         page_size_default: 30
         page_size_max: 1000
+      completion:
+        id_expr: it.id
+        name_expr: it.name
       columns: [id, name, platform, variant, dependencies, critical, high, compliance_high, score, last_scan]
 
   - command: get scs_code_repo
