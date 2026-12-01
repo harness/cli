@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -224,11 +225,88 @@ func TestUploadArchiveUsesMultipartScopeContextAndSafeLinks(t *testing.T) {
 		t.Fatal("upload request did not carry the caller's context")
 	}
 	for _, expected := range []string{
-		"Agent agent-one " + server.URL + "/account/acct/all/ai-evals/orgs/org/projects/project/targets/" + agentID,
-		"Eval eval-one " + server.URL + "/account/acct/all/ai-evals/orgs/org/projects/project/evals/" + evalID,
+		"Agent agent-one " + server.URL + "/ng/account/acct/all/ai-evals/orgs/org/projects/project/ai-evals/agents/" + agentID + "/overview",
+		"Eval eval-one " + server.URL + "/ng/account/acct/all/ai-evals/orgs/org/projects/project/ai-evals/evals/" + evalID + "/overview",
 	} {
 		if !strings.Contains(text, expected) {
 			t.Errorf("upload output %q does not contain scoped link %q", text, expected)
+		}
+	}
+}
+
+func TestFormatArchiveImportCanonicalLinksAcrossServerVersions(t *testing.T) {
+	const (
+		agentID = "11111111-1111-4111-8111-111111111111"
+		evalID  = "22222222-2222-4222-8222-222222222222"
+		scope   = "/account/acct/all/ai-evals/orgs/org/projects/project"
+	)
+	want := "Agent agent-one https://ui.example.test/ng" + scope + "/ai-evals/agents/" + agentID + "/overview\n" +
+		"Eval eval-one https://ui.example.test/ng" + scope + "/ai-evals/evals/" + evalID + "/overview\n"
+	for _, version := range []string{"legacy", "canonical"} {
+		for _, origin := range []string{"ui", "api-fallback"} {
+			t.Run(version+"/"+origin, func(t *testing.T) {
+				a := &auth.ResolvedAuth{APIUrl: "https://ui.example.test/gateway", AccountID: "acct", OrgID: "org", ProjectID: "project"}
+				if origin == "ui" {
+					a.UIUrl = "https://ui.example.test/ng"
+					a.APIUrl = "https://api.example.test/gateway"
+				}
+				agentPath, evalPath := scope+"/targets/"+agentID, scope+"/evals/"+evalID
+				if version == "canonical" {
+					agentPath = "/ng" + scope + "/ai-evals/agents/" + agentID + "/overview"
+					evalPath = "/ng" + scope + "/ai-evals/evals/" + evalID + "/overview"
+				}
+				body, err := json.Marshal(archiveImportResponse{
+					Agents: []archiveImportedResource{{Identifier: "agent-one", ID: agentID, UIPath: agentPath}},
+					Evals:  []archiveImportedResource{{Identifier: "eval-one", ID: evalID, UIPath: evalPath}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := formatArchiveImport(a, body)
+				if err != nil || got != want {
+					t.Fatalf("formatArchiveImport() = %q, %v; want %q", got, err, want)
+				}
+			})
+		}
+	}
+}
+
+func TestFormatArchiveImportRejectsInvalidPathsAcrossServerVersions(t *testing.T) {
+	const (
+		resourceID = "11111111-1111-4111-8111-111111111111"
+		scope      = "/account/acct/all/ai-evals/orgs/org/projects/project"
+	)
+	a := &auth.ResolvedAuth{UIUrl: "https://ui.example.test/ng", AccountID: "acct", OrgID: "org", ProjectID: "project"}
+	for _, version := range []string{"legacy", "canonical"} {
+		for _, kind := range []string{"agents", "evals"} {
+			path := scope + "/evals/" + resourceID
+			if kind == "agents" {
+				path = scope + "/targets/" + resourceID
+			}
+			if version == "canonical" {
+				path = "/ng" + scope + "/ai-evals/" + kind + "/" + resourceID + "/overview"
+			}
+			invalid := map[string]string{
+				"account":  strings.Replace(path, "/account/acct/", "/account/foreign/", 1),
+				"org":      strings.Replace(path, "/orgs/org/", "/orgs/foreign/", 1),
+				"project":  strings.Replace(path, "/projects/project/", "/projects/foreign/", 1),
+				"resource": strings.Replace(path, resourceID, "22222222-2222-4222-8222-222222222222", 1),
+				"absolute": "https://other.example.test" + path,
+				"network":  "//other.example.test" + path,
+				"query":    path + "?redirect=elsewhere",
+				"fragment": path + "#fragment",
+				"slash":    strings.Replace(path, "/account/acct/", "/account/acct%2Fforeign/", 1),
+				"traverse": strings.Replace(path, "/projects/project/", "/projects/project/../project/", 1),
+			}
+			for name, badPath := range invalid {
+				t.Run(version+"/"+kind+"/"+name, func(t *testing.T) {
+					_, err := scopedImportLink(&url.URL{Scheme: "https", Host: "ui.example.test"}, a, kind,
+						archiveImportedResource{Identifier: "resource", ID: resourceID, UIPath: badPath})
+					if err == nil {
+						t.Fatal("scopedImportLink() accepted an invalid response path")
+					}
+				})
+			}
 		}
 	}
 }

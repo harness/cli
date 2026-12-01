@@ -664,7 +664,7 @@ func formatArchiveImport(a *auth.ResolvedAuth, body []byte) (string, error) {
 	}
 	var result strings.Builder
 	for _, agent := range imported.Agents {
-		link, err := scopedImportLink(origin, a, "targets", agent)
+		link, err := scopedImportLink(origin, a, "agents", agent)
 		if err != nil {
 			return "", err
 		}
@@ -696,8 +696,19 @@ func scopedImportLink(origin *url.URL, a *auth.ResolvedAuth, kind string, resour
 	if !uploadIdentifierPattern.MatchString(resource.Identifier) || secretShaped(resource.Identifier) || uploadIDPattern.FindString(resource.ID) != resource.ID || resource.ID == "" {
 		return "", fmt.Errorf("archive import response contained an invalid resource identity")
 	}
-	expected := []string{"account", a.AccountID, "all", "ai-evals", "orgs", a.OrgID, "projects", a.ProjectID, kind, resource.ID}
-	if !sameUploadPath(resource.UIPath, expected) {
+	legacyKind := kind
+	switch kind {
+	case "agents":
+		legacyKind = "targets"
+	case "evals":
+	default:
+		return "", fmt.Errorf("archive import response contained an invalid resource kind")
+	}
+	expected := []string{"ng", "account", a.AccountID, "all", "ai-evals", "orgs", a.OrgID, "projects", a.ProjectID, "ai-evals", kind, resource.ID, "overview"}
+	legacy := []string{"account", a.AccountID, "all", "ai-evals", "orgs", a.OrgID, "projects", a.ProjectID, legacyKind, resource.ID}
+	// Server upgrades are independent of CLI releases, so legacy paths must
+	// remain valid input without weakening scope checks or becoming output.
+	if !sameUploadPath(resource.UIPath, expected) && !sameUploadPath(resource.UIPath, legacy) {
 		return "", fmt.Errorf("archive import response contained a path outside the active scope")
 	}
 	encoded := make([]string, len(expected))
