@@ -422,8 +422,6 @@ commands:
       - name: exclude-unreachable
         is_bool: true
         description: Exclude occurrences whose reachability is unreachable (SAST)
-      - name: max-occurrences
-        description: Server-side cap on occurrences returned (1-10000, default 1000); results beyond the cap are silently omitted, so --all and --count only cover the returned rows
       - name: severity
         is_multi: true
         comma_separated: true
@@ -446,12 +444,15 @@ commands:
         issueTypes: 'multiparam(len(flags["issue-type"]) > 0 ? map(flags["issue-type"], {upper(#)}) : ["SAST", "SECRET"])'
         onlyTruePositiveIssueTypes: 'multiparam(map(flags["only-true-positive-issue-type"], {upper(#)}))'
         excludeUnreachable: 'flags["exclude-unreachable"] ? "true" : nil'
-        limit: flags["max-occurrences"]
         severityCodes: 'multiparam(map(flags.severity, {upper(#)}))'
         excludeRepoPatterns: 'multiparam(flags["exclude-repo-pattern"])'
       items_expr: 'concat(map(it.existingOccurrences ?? it.existing ?? [], {{partition: "existing", occurrence: #}}), map(it.newOccurrences ?? it.new ?? [], {{partition: "new", occurrence: #}}))'
       get_id_expr: "-"
       paging:
-        paging_strategy: flat_list
+        paging_strategy: offset_limit
+        page_index_param: offset
+        page_size_param: limit
+        page_size_default: 1000
+        page_size_max: 1000
       columns: [partition, issue_id, severity, type, title, occurrence]
 
