@@ -1,0 +1,305 @@
+spec_version: 1
+module_type: builtin
+module_desc: Harness Supply Chain Security — scanned artifacts, code repositories, SBOMs and their security posture
+help_text: |
+  ## Supply Chain Security (scs)
+
+  SCS tracks the software supply chain security posture of what your pipelines
+  build and scan: container images and other artifacts, and source code
+  repositories. All commands are project scoped.
+
+  ### Domain Model
+
+  An artifact source groups artifacts that share a registry URL and name. Start
+  with `list scs_artifact_source` to get a source id, then
+  `list scs_artifact <source_id>` to get artifact ids.
+
+  `scs_artifact` is a scanned artifact in SCS. It is not an Artifact Registry
+  artifact (see the `artifact` noun in the har module). `scs_code_repo` is a
+  scanned source repository, not a Harness Code repository (see `repository`
+  in the code module).
+
+  `get scs_artifact` shows the ids needed by later steps: the enforcement id
+  for policy violations and the orchestration id for the SBOM.
+
+  ### Nouns
+
+  {{nouns}}
+
+nouns:
+  - noun: scs_artifact_source
+    short_desc: A registry and image name that groups scanned artifacts.
+    noun_aliases: [scs_artifact_sources]
+    fields:
+      - id: source_id
+        label: Source ID
+        expr: it.source_id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: url
+        expr: it.url
+        width_max: 50
+      - id: artifacts
+        expr: it.count
+        align: right
+      - id: prod
+        label: Prod Envs
+        expr: it.deployments?.prod_env_count ?? 0
+        align: right
+      - id: nonprod
+        label: Non-Prod Envs
+        expr: it.deployments?.non_prod_env_count ?? 0
+        align: right
+      - id: critical
+        expr: it.sto_issue_count?.critical ?? 0
+        align: right
+      - id: high
+        expr: it.sto_issue_count?.high ?? 0
+        align: right
+
+  - noun: scs_artifact
+    short_desc: A scanned artifact with its vulnerability, policy, SBOM and deployment posture.
+    noun_aliases: [scs_artifacts]
+    url_path: /ng/account/{{auth.account}}/all{{scopePath(auth)}}/supply-chain/artifacts/{{it.id}}
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: tags
+        expr: join(it.tags ?? [], ",")
+        width_max: 30
+      - id: digest
+        expr: it.digest
+        width_max: 30
+      - id: url
+        expr: it.url
+        width_max: 50
+      - id: source_id
+        label: Source ID
+        expr: it.source_id
+      - id: components
+        expr: it.components_count ?? it.sbom_details?.components_count
+        align: right
+      - id: critical
+        expr: it.sto_issue_count?.critical ?? 0
+        align: right
+      - id: high
+        expr: it.sto_issue_count?.high ?? 0
+        align: right
+      - id: deny_violations
+        label: Deny Violations
+        expr: it.policy_enforcement?.deny_list_violation_count ?? it.violations?.deny_list_violations
+        align: right
+      - id: allow_violations
+        label: Allow Violations
+        expr: it.policy_enforcement?.allow_list_violation_count ?? it.violations?.allow_list_violations
+        align: right
+      - id: enforcement_id
+        label: Enforcement ID
+        expr: it.policy_enforcement?.id ?? it.violations?.enforcement_id
+      - id: orchestration_id
+        label: Orchestration ID
+        expr: it.orchestration?.id ?? it.sbom_details?.orchestration_id
+      - id: drift_id
+        label: Drift ID
+        expr: it.sbom_details?.drift_id
+      - id: total_drifts
+        label: Total Drifts
+        expr: it.sbom_details?.total_drifts
+        align: right
+      - id: prod
+        label: Prod Envs
+        expr: it.deployment?.prod_env_count ?? it.deployments?.prod_env_count ?? 0
+        align: right
+      - id: nonprod
+        label: Non-Prod Envs
+        expr: it.deployment?.non_prod_env_count ?? it.deployments?.non_prod_env_count ?? 0
+        align: right
+      - id: score
+        label: Avg Score
+        expr: it.scorecard?.avg_score
+        align: right
+      - id: max_score
+        label: Max Score
+        expr: it.scorecard?.max_score
+        align: right
+      - id: pipeline
+        expr: it.pipeline_details?.name
+      - id: updated
+        expr: it.updated
+
+  - noun: scs_code_repo
+    short_desc: A scanned source code repository with its vulnerability and compliance posture.
+    noun_aliases: [scs_code_repos]
+    url_path: /ng/account/{{auth.account}}/all{{scopePath(auth)}}/supply-chain/repositories/{{it.id}}
+    fields:
+      - id: id
+        expr: it.id ?? it.repo_identifier
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: url
+        expr: it.url
+        width_max: 60
+      - id: platform
+        expr: it.repository_platform
+      - id: variant
+        expr: it.variant?.value
+      - id: dependencies
+        expr: it.dependencies_count ?? it.sbom_details?.components_count
+        align: right
+      - id: critical
+        expr: (it.sto_issue_count ?? it.vulnerabilities)?.critical ?? 0
+        align: right
+      - id: high
+        expr: (it.sto_issue_count ?? it.vulnerabilities)?.high ?? 0
+        align: right
+      - id: compliance_high
+        label: Compliance High
+        expr: it.risk_and_compliance?.high ?? 0
+        align: right
+      - id: score
+        label: Avg Score
+        expr: it.scorecard?.avg_score
+        align: right
+      - id: orchestration_id
+        label: Orchestration ID
+        expr: it.orchestration_id ?? it.sbom_details?.orchestration_id
+      - id: last_commit
+        label: Last Commit
+        expr: it.last_commit
+      - id: last_scan
+        label: Last Scan
+        expr: 'it.last_scan?.triggered_at != nil ? epochMs(it.last_scan.triggered_at) : ""'
+
+commands:
+  - command: list scs_artifact_source
+    verb: list
+    noun: scs_artifact_source
+    short: List artifact sources, the registries and image names that group scanned artifacts
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Filter sources by name
+      - name: order
+        description: "Sort direction by name: ASC or DESC"
+        completion_values: [ASC, DESC]
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifact-sources
+      query_params:
+        order: flags.order
+      body_params:
+        search_term: 'flags.search != "" ? flags.search : nil'
+      items_expr: it
+      get_id_expr: it.source_id
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [source_id, name, url, artifacts, prod, nonprod, critical, high]
+
+  - command: list scs_artifact
+    verb: list
+    noun: scs_artifact
+    short: "List scanned artifacts in an artifact source: harness list scs_artifact <source_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    parentid_label: "<source_id>"
+    completion_noun: scs_artifact_source
+    flags:
+      - name: search
+        description: Filter artifacts by name or keyword
+      - name: policy-violation
+        description: "Filter by policy violations: ALLOW, DENY, ANY or NONE"
+        completion_values: [ALLOW, DENY, ANY, NONE]
+      - name: environment-type
+        description: "Filter by deployment environment: Prod, NonProd, None or All"
+        completion_values: [Prod, NonProd, None, All]
+      - name: order
+        description: "Sort direction by last update: ASC or DESC (default DESC)"
+        completion_values: [ASC, DESC]
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifact-sources/{{ctx.parentId}}/artifacts
+      query_params:
+        order: flags.order
+      body_params:
+        search_term: 'flags.search != "" ? flags.search : nil'
+        policy_violation: 'flags["policy-violation"] != "" ? flags["policy-violation"] : nil'
+        environment_type: 'flags["environment-type"] != "" ? flags["environment-type"] : nil'
+      items_expr: it
+      get_id_expr: it.id
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [id, name, tags, components, critical, high, deny_violations, allow_violations, prod, nonprod, score, updated]
+
+  - command: get scs_artifact
+    verb: get
+    noun: scs_artifact
+    short: "Get the security overview of a scanned artifact: harness get scs_artifact <source_id>/<artifact_id>"
+    handler_type: endpoint
+    id_formats: ["<source>/<artifact>"]
+    completion_seq:
+      - completion_noun: scs_artifact_source
+      - completion_noun: scs_artifact
+        keep_order: true
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifact-sources/{{ctx.ids.source}}/artifacts/{{ctx.ids.artifact}}/overview
+      item_expr: it
+      fields_subset: [id, name, tags, digest, url, source_id, critical, high, deny_violations, allow_violations, enforcement_id, components, orchestration_id, drift_id, total_drifts, prod, nonprod, score, max_score, pipeline, updated]
+
+  - command: list scs_code_repo
+    verb: list
+    noun: scs_code_repo
+    short: List scanned code repositories
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Filter repositories by name or keyword
+      - name: sort
+        description: "Sort key: name, last_scan or compliance_results (default last_scan)"
+        completion_values: [name, last_scan, compliance_results]
+      - name: order
+        description: "Sort direction: ASC or DESC"
+        completion_values: [ASC, DESC]
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/code-repos/list
+      query_params:
+        sort: flags.sort
+        order: flags.order
+      body_params:
+        search_term: 'flags.search != "" ? flags.search : nil'
+      items_expr: it
+      get_id_expr: it.id
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [id, name, platform, variant, dependencies, critical, high, compliance_high, score, last_scan]
+
+  - command: get scs_code_repo
+    verb: get
+    noun: scs_code_repo
+    short: "Get the security overview of a scanned code repository: harness get scs_code_repo <repo_id>"
+    handler_type: endpoint
+    completion_noun: scs_code_repo
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/code-repos/{{ctx.id}}/overview
+      item_expr: it
+      fields_subset: [id, name, url, platform, variant, last_commit, critical, high, dependencies, orchestration_id, score]
