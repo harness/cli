@@ -405,10 +405,14 @@ commands:
   - command: list scs_component
     verb: list
     noun: scs_component
-    short: "List components in a scanned artifact: harness list scs_component <artifact_id>"
+    short: "List components in a scanned artifact: harness list scs_component [<source_id>/]<artifact_id>"
     handler_type: endpoint
     requires_parentid: true
-    parentid_label: "<artifact_id>"
+    id_formats: ["<source>/<artifact>", "<artifact>"]
+    completion_seq:
+      - completion_noun: scs_artifact_source
+      - completion_noun: scs_artifact
+        keep_order: true
     flags:
       - name: search
         description: Filter components by name
@@ -427,7 +431,7 @@ commands:
         completion_values: [asc, desc]
     endpoint:
       method: POST
-      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.parentId}}/components
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/components
       query_params:
         sort: 'flags.sort != "" ? flags.sort : nil'
         order: 'flags.order != "" ? upper(flags.order) : nil'
@@ -479,16 +483,20 @@ commands:
     verb: list
     noun: scs_component
     noun_variant: dependencies
-    short: "List what a component depends on, direct and transitive: harness list scs_component:dependencies <artifact_id> --purl <purl>"
+    short: "List what a component depends on, direct and transitive: harness list scs_component:dependencies [<source_id>/]<artifact_id> --purl <purl>"
     handler_type: endpoint
     requires_parentid: true
-    parentid_label: "<artifact_id>"
+    id_formats: ["<source>/<artifact>", "<artifact>"]
+    completion_seq:
+      - completion_noun: scs_artifact_source
+      - completion_noun: scs_artifact
+        keep_order: true
     flags:
       - name: purl
         description: "Package URL of the component, e.g. pkg:npm/express@4.18.0"
         required: true
     endpoint:
-      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.parentId}}/component/dependencies
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/dependencies
       query_params:
         purl: flags.purl
       items_expr: it
@@ -508,14 +516,14 @@ commands:
     noun_variant: risk
     short: "Get the OSS risk of a component: end-of-life, maintenance and outdated status: harness get scs_component:risk <purl>"
     handler_type: endpoint
-    id_allow_slash: true
+    id_formats: ["<purl...>"]
     flags:
       - name: artifact
         description: Scope the lookup to a scanned artifact id for richer results
     endpoint:
       path: '{{flags.artifact != "" ? "/gateway/ssca-manager/v1/orgs/" + auth.org + "/projects/" + auth.project + "/artifacts/" + flags.artifact + "/component/overview" : "/gateway/ssca-manager/v1/components/details"}}'
       query_params:
-        purl: ctx.id
+        purl: ctx.ids.purl
       item_expr: it
       fields_subset: [name, version, purl, license, vulnerabilities, outdated, unmaintained, deprecated, eol_status, eol_score, latest_version, description]
 
