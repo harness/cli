@@ -405,29 +405,25 @@ commands:
       Removes the original scan's ignored occurrences from the validation execution,
       then splits the rest into existing (still present from the original scan) and
       new (introduced by the remediation); the partition column tells them apart.
+    requires_parentid: true
+    id_formats: ["<scan_id>/<validation_execution_id>"]
     handler_type: endpoint
     flags:
-      - name: scan-id
-        required: true
-        description: Original STO scan ID that was remediated
-      - name: validation-execution-id
-        required: true
-        description: Validation pipeline execution ID
       - name: issue-type
         is_multi: true
         comma_separated: true
-        description: "Issue types to scope: SAST, SECRET (default: both)"
-        completion_values: [SAST, SECRET]
+        description: "Issue types to scope: SAST, SECRET, SCA (default: SAST, SECRET)"
+        completion_values: [SAST, SECRET, SCA]
       - name: only-true-positive-issue-type
         is_multi: true
         comma_separated: true
-        description: "Issue types that must have a TRUE_POSITIVE verdict to stay in scope: SAST, SECRET"
-        completion_values: [SAST, SECRET]
+        description: "Issue types that must have a TRUE_POSITIVE verdict to stay in scope: SAST, SECRET, SCA"
+        completion_values: [SAST, SECRET, SCA]
       - name: exclude-unreachable
         is_bool: true
         description: Exclude occurrences whose reachability is unreachable (SAST)
       - name: max-occurrences
-        description: Maximum occurrences to return (1-10000, server default 1000)
+        description: Server-side cap on occurrences returned (1-10000, default 1000); results beyond the cap are silently omitted, so --all and --count only cover the returned rows
       - name: severity
         is_multi: true
         comma_separated: true
@@ -445,15 +441,15 @@ commands:
         accountId: auth.account
         orgId: auth.org
         projectId: auth.project
-        scanId: flags["scan-id"]
-        validationExecutionId: flags["validation-execution-id"]
-        issueTypes: 'multiparam(map(flags["issue-type"], {upper(#)}))'
+        scanId: ctx.ids.scan_id
+        validationExecutionId: ctx.ids.validation_execution_id
+        issueTypes: 'multiparam(len(flags["issue-type"]) > 0 ? map(flags["issue-type"], {upper(#)}) : ["SAST", "SECRET"])'
         onlyTruePositiveIssueTypes: 'multiparam(map(flags["only-true-positive-issue-type"], {upper(#)}))'
         excludeUnreachable: 'flags["exclude-unreachable"] ? "true" : nil'
         limit: flags["max-occurrences"]
         severityCodes: 'multiparam(map(flags.severity, {upper(#)}))'
         excludeRepoPatterns: 'multiparam(flags["exclude-repo-pattern"])'
-      items_expr: 'concat(map(it.existingOccurrences ?? [], {{partition: "existing", occurrence: #}}), map(it.newOccurrences ?? [], {{partition: "new", occurrence: #}}))'
+      items_expr: 'concat(map(it.existingOccurrences ?? it.existing ?? [], {{partition: "existing", occurrence: #}}), map(it.newOccurrences ?? it.new ?? [], {{partition: "new", occurrence: #}}))'
       get_id_expr: "-"
       paging:
         paging_strategy: flat_list
