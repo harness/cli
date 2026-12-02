@@ -128,6 +128,57 @@ func TestValidateV1SeparatesAgentAndStageDocuments(t *testing.T) {
 	}
 }
 
+func TestValidateStagingCases(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		raw     any
+		present bool
+		want    string
+	}{
+		{name: "missing", want: "missing_cases"},
+		{name: "not present", raw: []any{map[string]any{"id": "first", "input": "hello"}}, want: "missing_cases"},
+		{name: "null", present: true, want: "missing_cases"},
+		{name: "empty", raw: []any{}, present: true, want: "empty_cases"},
+		{name: "duplicate case id", raw: []any{
+			map[string]any{"id": "first", "input": "hello"},
+			map[string]any{"id": "first", "input": "goodbye"},
+		}, present: true, want: "duplicate_case_id"},
+		{name: "duplicate external key", raw: []any{
+			map[string]any{"id": "first", "input": "hello", "metadata": map[string]any{"external_key": "external-first"}},
+			map[string]any{"id": "second", "input": "goodbye", "metadata": map[string]any{"external_key": "external-first"}},
+		}, present: true, want: "duplicate_external_key"},
+		{name: "duplicate item identifier", raw: []any{
+			map[string]any{"id": "first", "input": "hello", "metadata": map[string]any{"external_key": "external-first"}},
+			map[string]any{"id": "second", "input": "goodbye", "metadata": map[string]any{"item_identifier": "external-first"}},
+		}, present: true, want: "duplicate_external_key"},
+		{name: "duplicate semantic identity", raw: []any{
+			map[string]any{"id": "first", "input": map[string]any{"text": "hello"}, "metadata": map[string]any{"external_key": "external-first"}},
+			map[string]any{"id": "second", "input": map[string]any{"text": "hello"}, "metadata": map[string]any{"item_identifier": "external-second"}},
+		}, present: true, want: "duplicate_semantic_identity"},
+		{name: "valid distinct cases", raw: []any{
+			map[string]any{"id": "first", "input": "hello", "metadata": map[string]any{"external_key": "external-first"}},
+			map[string]any{"id": "second", "input": "goodbye", "metadata": map[string]any{"external_key": "external-second"}},
+		}, present: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateStagingCases(test.raw, test.present)
+			if test.want == "" {
+				if err != nil {
+					t.Fatalf("validateStagingCases() error = %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("validateStagingCases() accepted invalid cases, want %q", test.want)
+			}
+			parts := strings.SplitN(err.Error(), ": ", 3)
+			if len(parts) != 3 || parts[1] != test.want {
+				t.Fatalf("validateStagingCases() error = %v, want code %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestSanitizeSourcePathPreservesNeighbors(t *testing.T) {
 	if got := sanitizeSourcePath("src/auth/chat.py"); got != "src/[redacted]/chat.py" {
 		t.Fatalf("sanitizeSourcePath() = %q", got)
@@ -298,7 +349,17 @@ func TestValidateV1SuiteCredentials(t *testing.T) {
 	}{
 		{"ordinary name", map[string]any{"name": "Basic Support Agent"}, ""},
 		{"object reference", map[string]any{"evals": []any{map[string]any{"identifier": "accuracy", "required": false}}}, ""},
+		{"absent strategy defaults", map[string]any{}, ""},
+		{"all must pass", map[string]any{"pass_strategy": "all_must_pass"}, ""},
 		{"threshold", map[string]any{"pass_strategy": "threshold", "pass_threshold": 0.8}, ""},
+		{"numeric strategy", map[string]any{"pass_strategy": 5}, "suite.pass_strategy is not supported"},
+		{"boolean strategy", map[string]any{"pass_strategy": true}, "suite.pass_strategy is not supported"},
+		{"null strategy", map[string]any{"pass_strategy": nil}, "suite.pass_strategy is not supported"},
+		{"empty strategy", map[string]any{"pass_strategy": ""}, "suite.pass_strategy is not supported"},
+		{"whitespace strategy", map[string]any{"pass_strategy": " \t\n"}, "suite.pass_strategy is not supported"},
+		{"padded strategy", map[string]any{"pass_strategy": " all_must_pass "}, "suite.pass_strategy is not supported"},
+		{"unknown strategy", map[string]any{"pass_strategy": "any_must_pass"}, "suite.pass_strategy is not supported"},
+		{"threshold requires threshold", map[string]any{"pass_strategy": "threshold"}, "suite.pass_threshold is required for threshold"},
 		{"secret suite field", map[string]any{"password": "fixture-private"}, "suite.[redacted]: unknown_field"},
 		{"secret shaped suite field", map[string]any{"Bearer x": "fixture-private"}, "suite.[redacted]: unknown_field"},
 		{"invalid identifier", map[string]any{"identifier": "Bearer x"}, "suite.identifier must be a stable identifier"},

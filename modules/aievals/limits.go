@@ -35,8 +35,15 @@ func DefaultLimits() Limits {
 // expanded is accepted at any size, including past MaxExpandedBytes, and a
 // compressed payload far below expanded does not trip MaxCompressionRatio.
 func CheckClientLimits(limits Limits, members int, sizes []int64, compressed int) error {
+	defaults := DefaultLimits()
 	if limits.Members <= 0 {
-		limits = DefaultLimits()
+		limits.Members = defaults.Members
+	}
+	if limits.MemberBytes <= 0 {
+		limits.MemberBytes = defaults.MemberBytes
+	}
+	if limits.Compressed <= 0 {
+		limits.Compressed = defaults.Compressed
 	}
 	if members > limits.Members {
 		return fmt.Errorf("archive exceeds the file count limit (%d)", limits.Members)

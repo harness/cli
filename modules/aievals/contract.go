@@ -1018,9 +1018,13 @@ func validateV1Suite(raw any, evalIDs map[string]bool) error {
 			return fmt.Errorf("suite.name is invalid")
 		}
 	}
-	strategy, _ := suite["pass_strategy"].(string)
-	if strategy == "" {
-		strategy = "all_must_pass"
+	strategy := "all_must_pass"
+	if rawStrategy, present := suite["pass_strategy"]; present {
+		var ok bool
+		strategy, ok = rawStrategy.(string)
+		if !ok {
+			return fmt.Errorf("suite.pass_strategy is not supported")
+		}
 	}
 	if strategy != "all_must_pass" && strategy != "threshold" {
 		return fmt.Errorf("suite.pass_strategy is not supported")
