@@ -4,6 +4,7 @@
 package aievals
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -220,6 +221,204 @@ func TestWriteTreeFileRejectsSymlinkedParent(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(outside, "agent.yaml")); !os.IsNotExist(statErr) {
 		t.Fatalf("symlink target was written: %v", statErr)
+	}
+}
+
+func TestStageValidatesCombinedOnboardingTreeWithSDK(t *testing.T) {
+	python := os.Getenv("AIEVALS_METRIC_CATALOG_PYTHON")
+	if python == "" {
+		t.Skip("set AIEVALS_METRIC_CATALOG_PYTHON to Python with harness-evals==0.29.4")
+	}
+	runPython := func(name string, args []string, _ []string, dir string) (CommandResult, error) {
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			return CommandResult{Code: 1, Stderr: string(output)}, nil
+		}
+		return CommandResult{}, nil
+	}
+	for _, tc := range []struct {
+		name        string
+		candidateDS string
+		wantError   bool
+	}{
+		{name: "duplicate identifier at another path", candidateDS: "datasets/other.jsonl", wantError: true},
+		{name: "shared identifier and same path", candidateDS: "datasets/shared.jsonl"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			existing, err := sdkStageCandidateFiles(t, "existing-agent", "datasets/shared.jsonl", "metric-sets/existing.yaml", "shared-dataset")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Stage(repo, existing, python, runPython); err != nil {
+				t.Fatalf("stage valid existing agent: %v", err)
+			}
+			candidate, err := sdkStageCandidateFiles(t, "new-agent", tc.candidateDS, "metric-sets/new.yaml", "shared-dataset")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = Stage(repo, candidate, python, runPython)
+			if tc.wantError {
+				if err == nil {
+					t.Fatal("Stage() accepted separately valid agents with a duplicated dataset identifier")
+				}
+				if _, statErr := os.Stat(filepath.Join(repo, ".harness", "evals", "agents", "new-agent", "agent.yaml")); !os.IsNotExist(statErr) {
+					t.Fatalf("rejected combined tree wrote the candidate agent: %v", statErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Stage() rejected a shared identifier at the same path: %v", err)
+			}
+		})
+	}
+}
+
+func sdkStageCandidateFiles(t *testing.T, agent, dataset, metricSet, datasetID string) (map[string]string, error) {
+	t.Helper()
+	wire := cloneValue(CanonicalOnboardingV1Candidate()).(map[string]any)
+	wire["identifier"] = agent
+	wire["name"] = displayName(agent)
+	wire["candidate"].(map[string]any)["id"] = agent
+	eval := wire["evals"].([]any)[0].(map[string]any)
+	eval["identifier"] = agent + "-eval"
+	eval["name"] = displayName(agent)
+	eval["dataset"] = dataset
+	eval["dataset_identifier"] = datasetID
+	eval["metric_set"] = metricSet
+	suite := wire["suite"].(map[string]any)
+	suite["identifier"] = agent + "-suite"
+	suite["evals"] = []any{agent + "-eval"}
+	wire["metrics"] = []any{map[string]any{"kind": "contains", "threshold": 0.8}}
+	files, err := v1TreeFiles(Candidate{
+		Wire: wire,
+		Cases: []SampleCase{{
+			ID: "case-1", Input: json.RawMessage(`{"text":"hello"}`), Expected: "world",
+		}},
+	}, map[string]MetricDefinition{"contains": {Type: "heuristic", Dimension: "correctness", Supported: true}})
+	return files, err
+}
+
+func TestStageRejectsDifferingExistingCandidateBeforeValidation(t *testing.T) {
+	repo := t.TempDir()
+	evals := filepath.Join(repo, ".harness", "evals")
+	if err := os.MkdirAll(filepath.Join(evals, "agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(evals, "agents", "existing.yaml"), []byte("existing"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	result, err := Stage(repo, map[string]string{
+		"agents/existing.yaml": "candidate",
+		"agents/new.yaml":      "new",
+	}, "python", func(string, []string, []string, string) (CommandResult, error) {
+		called = true
+		return CommandResult{}, nil
+	})
+	if err == nil || called || len(result.Collisions) != 1 || result.Collisions[0] != "agents/existing.yaml" {
+		t.Fatalf("Stage() = %+v, %v; validator called %v, want collision before validation", result, err, called)
+	}
+	if _, statErr := os.Stat(filepath.Join(evals, "agents", "new.yaml")); !os.IsNotExist(statErr) {
+		t.Fatalf("collision wrote a different candidate file: %v", statErr)
+	}
+}
+
+func TestStageRejectsUnsafeExistingTreeBeforeValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		create func(*testing.T, string)
+	}{
+		{
+			name: "internal symlink",
+			create: func(t *testing.T, path string) {
+				t.Helper()
+				if err := os.Symlink(t.TempDir(), path); err != nil {
+					t.Skipf("symlink creation unavailable: %v", err)
+				}
+			},
+		},
+		{
+			name: "special file",
+			create: func(t *testing.T, path string) {
+				t.Helper()
+				if runtime.GOOS == "windows" {
+					t.Skip("named pipes are unavailable in this test on Windows")
+				}
+				if err := exec.Command("mkfifo", path).Run(); err != nil {
+					t.Skipf("cannot create named pipe: %v", err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			unsafePath := filepath.Join(repo, ".harness", "evals", "agents", "unsafe")
+			if err := os.MkdirAll(filepath.Dir(unsafePath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			tc.create(t, unsafePath)
+			called := false
+			_, err := Stage(repo, map[string]string{"agents/new.yaml": "new"}, "python", func(string, []string, []string, string) (CommandResult, error) {
+				called = true
+				return CommandResult{}, nil
+			})
+			if err == nil || called {
+				t.Fatalf("Stage() error = %v, validator called %v; want unsafe-tree rejection first", err, called)
+			}
+			if _, statErr := os.Stat(filepath.Join(repo, ".harness", "evals", "agents", "new.yaml")); !os.IsNotExist(statErr) {
+				t.Fatalf("unsafe-tree rejection wrote a candidate file: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestWriteTreeFileDoesNotReplaceConcurrentWinner(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	ready := make(chan struct{}, 2)
+	results := make(chan struct {
+		body string
+		err  error
+	}, 2)
+	for _, body := range []string{"first", "second"} {
+		body := body
+		go func() {
+			ready <- struct{}{}
+			<-start
+			results <- struct {
+				body string
+				err  error
+			}{body: body, err: writeTreeFile(root, "agents/winner.yaml", []byte(body))}
+		}()
+	}
+	<-ready
+	<-ready
+	close(start)
+	outcomes := []struct {
+		body string
+		err  error
+	}{<-results, <-results}
+	var successes int
+	for _, outcome := range outcomes {
+		if outcome.err == nil {
+			successes++
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("concurrent publishers succeeded %d times, want exactly once: %+v", successes, outcomes)
+	}
+	content, err := os.ReadFile(filepath.Join(root, "agents", "winner.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "first" && string(content) != "second" {
+		t.Fatalf("published content = %q, not one intact winner", content)
 	}
 }
 

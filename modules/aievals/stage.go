@@ -6,6 +6,8 @@ package aievals
 import (
 	_ "embed"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -48,10 +50,10 @@ type StageResult struct {
 	Collisions []string
 }
 
-// Stage copies files into a temporary .harness/evals tree, runs the validator,
-// and writes only missing or identical destination files. It validates the
-// same bytes it writes, including v1 candidates supplied by the CLI. Callers must
-// supply the pinned runner executor; staging never launches an arbitrary binary.
+const maxProtectedTreeEntries = 10000
+
+// Stage validates a merged snapshot but publishes only the candidate files.
+// Callers must supply the pinned runner executor; staging never launches an arbitrary binary.
 func Stage(repo string, files map[string]string, python string, run CommandFunc) (StageResult, error) {
 	if len(files) == 0 {
 		return StageResult{}, fmt.Errorf("no candidate files to stage")
@@ -59,55 +61,225 @@ func Stage(repo string, files map[string]string, python string, run CommandFunc)
 	if run == nil {
 		return StageResult{}, fmt.Errorf("staging requires the pinned runner executor")
 	}
+	repoRoot, err := canonicalRepoRoot(repo)
+	if err != nil {
+		return StageResult{}, err
+	}
+	destRoot := filepath.Join(repoRoot, ".harness", "evals")
+	existing, err := snapshotProtectedTree(destRoot)
+	if err != nil {
+		return StageResult{}, err
+	}
+	combined, candidates, result, err := overlayCandidateFiles(existing, files)
+	if err != nil {
+		return result, err
+	}
 	tmp, err := os.MkdirTemp("", "aievals-stage-")
 	if err != nil {
 		return StageResult{}, err
 	}
 	defer os.RemoveAll(tmp)
-	// The OS temp location can have a system symlink (for example macOS /var).
-	// Resolve our private temp directory, not any user-selected destination.
+	// Resolve the private temp path without rejecting system aliases such as macOS /var.
 	stagingDir, err := filepath.EvalSymlinks(tmp)
 	if err != nil {
 		return StageResult{}, err
 	}
 	evals := filepath.Join(stagingDir, "repo", ".harness", "evals")
-	for rel, body := range files {
-		if err := writeTreeFile(evals, rel, []byte(body)); err != nil {
+	rels := make([]string, 0, len(combined))
+	for rel := range combined {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		if err := writeTreeFile(evals, rel, []byte(combined[rel])); err != nil {
 			return StageResult{}, err
 		}
 	}
 	args := ValidatorArgs(python, evals)
-	result, err := run(args[0], args[1:], nil, stagingDir)
+	validationResult, err := run(args[0], args[1:], nil, stagingDir)
 	if err != nil {
 		return StageResult{}, err
 	}
-	if result.Code != 0 {
-		msg := strings.TrimSpace(result.Stderr)
+	if validationResult.Code != 0 {
+		msg := strings.TrimSpace(validationResult.Stderr)
 		if msg == "" {
-			msg = strings.TrimSpace(result.Stdout)
+			msg = strings.TrimSpace(validationResult.Stdout)
 		}
 		return StageResult{}, fmt.Errorf("onboarding validator failed: %s", msg)
 	}
-	return commitRepoFiles(repo, files)
+	return commitFiles(destRoot, candidates)
+}
+
+func canonicalRepoRoot(repo string) (string, error) {
+	absolute, err := filepath.Abs(repo)
+	if err != nil {
+		return "", err
+	}
+	// Only the selected repo may be an alias; its protected tree must not be.
+	return filepath.EvalSymlinks(absolute)
 }
 
 func commitRepoFiles(repo string, files map[string]string) (StageResult, error) {
-	repo, err := filepath.Abs(repo)
+	root, err := canonicalRepoRoot(repo)
 	if err != nil {
 		return StageResult{}, err
 	}
-	// Only the selected repo may be an alias; its staging subtree must not be.
-	repo, err = filepath.EvalSymlinks(repo)
-	if err != nil {
-		return StageResult{}, err
+	return commitFiles(filepath.Join(root, ".harness", "evals"), files)
+}
+
+func snapshotProtectedTree(path string) (map[string]string, error) {
+	tree := map[string]string{}
+	if err := ensureNoSymlink(path); err != nil {
+		return nil, err
 	}
-	return commitFiles(filepath.Join(repo, ".harness", "evals"), files)
+	rootInfo, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return tree, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !rootInfo.IsDir() {
+		return nil, fmt.Errorf("protected .harness/evals path is not a directory")
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	rootFile, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	openedRootInfo, statErr := rootFile.Stat()
+	closeErr := rootFile.Close()
+	if statErr != nil {
+		return nil, statErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if !os.SameFile(rootInfo, openedRootInfo) {
+		return nil, fmt.Errorf("protected .harness/evals root changed while opening")
+	}
+	var entries int
+	var totalBytes int64
+	err = fs.WalkDir(root.FS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if rel == "." {
+			return nil
+		}
+		entries++
+		if entries > maxProtectedTreeEntries {
+			return fmt.Errorf("protected .harness/evals tree exceeds the entry limit")
+		}
+		info, err := root.Lstat(rel)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("protected .harness/evals tree contains a symlink: %s", rel)
+		}
+		if info.IsDir() {
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("protected .harness/evals tree contains a special file: %s", rel)
+		}
+		if info.Size() > int64(MaxMemberBytes) {
+			return fmt.Errorf("protected .harness/evals file exceeds the size limit: %s", rel)
+		}
+		if info.Size() > int64(MaxExpandedBytes)-totalBytes {
+			return fmt.Errorf("protected .harness/evals tree exceeds the total size limit")
+		}
+		file, err := root.Open(rel)
+		if err != nil {
+			return err
+		}
+		openedInfo, statErr := file.Stat()
+		if statErr != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+			_ = file.Close()
+			if statErr != nil {
+				return statErr
+			}
+			return fmt.Errorf("protected .harness/evals file changed while being read: %s", rel)
+		}
+		data, readErr := io.ReadAll(io.LimitReader(file, int64(MaxMemberBytes)+1))
+		closeErr := file.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if len(data) > MaxMemberBytes {
+			return fmt.Errorf("protected .harness/evals file exceeds the size limit: %s", rel)
+		}
+		if int64(len(data)) > int64(MaxExpandedBytes)-totalBytes {
+			return fmt.Errorf("protected .harness/evals tree exceeds the total size limit")
+		}
+		tree[rel] = string(data)
+		totalBytes += int64(len(data))
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return tree, nil
+}
+
+func overlayCandidateFiles(existing, files map[string]string) (map[string]string, map[string]string, StageResult, error) {
+	combined := make(map[string]string, len(existing)+len(files))
+	for rel, body := range existing {
+		combined[rel] = body
+	}
+	candidates := make(map[string]string, len(files))
+	rels := make([]string, 0, len(files))
+	for rel := range files {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	var result StageResult
+	for _, rel := range rels {
+		if err := relativeTreePath(rel); err != nil {
+			return nil, nil, result, err
+		}
+		clean := filepath.ToSlash(filepath.Clean(rel))
+		if clean == "." {
+			return nil, nil, result, fmt.Errorf("candidate path must name a file")
+		}
+		body := files[rel]
+		if previous, exists := candidates[clean]; exists {
+			if previous != body {
+				result.Collisions = append(result.Collisions, clean)
+			}
+			continue
+		}
+		candidates[clean] = body
+		if previous, exists := combined[clean]; exists {
+			if previous != body {
+				result.Collisions = append(result.Collisions, clean)
+			}
+			continue
+		}
+		combined[clean] = body
+	}
+	if len(result.Collisions) > 0 {
+		sort.Strings(result.Collisions)
+		return nil, nil, result, fmt.Errorf("candidate paths conflict or destination differs: %s", strings.Join(result.Collisions, ", "))
+	}
+	return combined, candidates, result, nil
 }
 
 func writeTreeFile(root, rel string, data []byte) error {
+	if err := relativeTreePath(rel); err != nil {
+		return err
+	}
 	clean := filepath.Clean(rel)
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || filepath.IsAbs(clean) {
-		return fmt.Errorf("candidate path escapes the tree: %s", rel)
+	if clean == "." {
+		return fmt.Errorf("candidate path must name a file")
 	}
 	dest := filepath.Join(root, clean)
 	parent := filepath.Dir(dest)
@@ -120,7 +292,7 @@ func writeTreeFile(root, rel string, data []byte) error {
 	if err := ensureNoSymlink(dest); err != nil {
 		return err
 	}
-	return writeAtomicMode(dest, data, 0o644)
+	return writeAtomicNoReplace(dest, data, 0o644)
 }
 
 func commitFiles(destRoot string, files map[string]string) (StageResult, error) {
@@ -129,6 +301,26 @@ func commitFiles(destRoot string, files map[string]string) (StageResult, error) 
 		rel  string
 		body string
 	}
+	normalized := make(map[string]string, len(files))
+	for rel, body := range files {
+		if err := relativeTreePath(rel); err != nil {
+			return result, err
+		}
+		clean := filepath.ToSlash(filepath.Clean(rel))
+		if clean == "." {
+			return result, fmt.Errorf("candidate path must name a file")
+		}
+		if previous, exists := normalized[clean]; exists && previous != body {
+			result.Collisions = append(result.Collisions, clean)
+			continue
+		}
+		normalized[clean] = body
+	}
+	if len(result.Collisions) > 0 {
+		sort.Strings(result.Collisions)
+		return result, fmt.Errorf("candidate paths conflict: %s", strings.Join(result.Collisions, ", "))
+	}
+	files = normalized
 	var writes []pending
 	rels := make([]string, 0, len(files))
 	for rel := range files {

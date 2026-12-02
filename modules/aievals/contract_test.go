@@ -129,6 +129,71 @@ func TestValidateV1SeparatesAgentAndStageDocuments(t *testing.T) {
 	}
 }
 
+func TestValidateV1DocumentForStageTreatsCaseSourceObjectsAsLiteralData(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		field   string
+		value   any
+		private []string
+	}{
+		{
+			name:    "env-shaped object with opaque value in input",
+			field:   "input",
+			value:   map[string]any{"password": map[string]any{"source": "env", "name": "APP_PASSWORD", "value": "opaque-fixture"}},
+			private: []string{"password", "APP_PASSWORD", "opaque-fixture"},
+		},
+		{
+			name:    "harness-secret-shaped object in expected",
+			field:   "expected",
+			value:   map[string]any{"password": map[string]any{"source": "harness_secret", "ref": "account.fixture", "value": "q7"}},
+			private: []string{"password", "account.fixture", "q7"},
+		},
+		{
+			name:    "valid-looking env reference in context",
+			field:   "context",
+			value:   map[string]any{"password": map[string]any{"source": "env", "name": "APP_PASSWORD"}},
+			private: []string{"password", "APP_PASSWORD"},
+		},
+		{
+			name:    "short unshaped literal in metadata",
+			field:   "metadata",
+			value:   map[string]any{"password": "q7"},
+			private: []string{"password", "q7"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stage := cloneValue(CanonicalOnboardingV1Candidate()).(map[string]any)
+			stage["cases"] = []any{map[string]any{
+				"id": "smoke", "input": map[string]any{"text": "hello"},
+			}}
+			stage["cases"].([]any)[0].(map[string]any)[test.field] = test.value
+			err := validateV1DocumentForStage(stage, true)
+			if err == nil || !strings.Contains(err.Error(), "credential_field") {
+				t.Fatalf("validateV1DocumentForStage() error = %v, want a credential-field rejection", err)
+			}
+			for _, value := range test.private {
+				if strings.Contains(err.Error(), value) {
+					t.Fatalf("validateV1DocumentForStage() leaked private input %q: %v", value, err)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateV1DocumentForStageAllowsValidatedTargetReferencesAndCaseAliases(t *testing.T) {
+	stage := cloneValue(CanonicalOnboardingV1Candidate()).(map[string]any)
+	target := stage["target"].(map[string]any)
+	target["request_template"].(map[string]any)["password"] = map[string]any{"source": "env", "name": "APP_PASSWORD"}
+	target["headers"].(map[string]any)["X-Api-Key"] = map[string]any{"source": "harness_secret", "ref": "account.fixture"}
+	stage["cases"] = []any{map[string]any{
+		"id": "smoke", "input": map[string]any{"text": "hello"},
+		"metadata": map[string]any{"external_key": "external-smoke", "item_identifier": "item-smoke"},
+	}}
+	if err := validateV1DocumentForStage(stage, true); err != nil {
+		t.Fatalf("validateV1DocumentForStage() rejected validated target references or case aliases: %v", err)
+	}
+}
+
 func TestValidateStagingCases(t *testing.T) {
 	caseEntry := func(id, input, externalKey, itemIdentifier string) map[string]any {
 		body := map[string]any{"id": id, "input": input}
@@ -400,6 +465,32 @@ func TestScanStagedValueRejectsNestedCaseCredentialFields(t *testing.T) {
 	if strings.Contains(err.Error(), "ordinary_name") || strings.Contains(err.Error(), "ordinary-value") {
 		t.Fatalf("nested credential error leaked input: %v", err)
 	}
+}
+
+func TestScanStagedCasePreservesCaseMetadataAliasesAndRejectsReferences(t *testing.T) {
+	t.Run("metadata aliases", func(t *testing.T) {
+		caseValue := map[string]any{
+			"id":       "smoke",
+			"metadata": map[string]any{"external_key": "external-smoke", "item_identifier": "item-smoke"},
+		}
+		if err := scanStagedCase(caseValue, 0); err != nil {
+			t.Fatalf("scanStagedCase() rejected valid case metadata aliases: %v", err)
+		}
+	})
+
+	t.Run("reference-shaped case data", func(t *testing.T) {
+		caseValue := map[string]any{
+			"id":    "smoke",
+			"input": map[string]any{"password": map[string]any{"source": "env", "name": "APP_PASSWORD"}},
+		}
+		err := scanStagedCase(caseValue, 0)
+		if err == nil || !strings.Contains(err.Error(), "credential_field") {
+			t.Fatalf("scanStagedCase() error = %v, want a credential-field rejection", err)
+		}
+		if strings.Contains(err.Error(), "password") || strings.Contains(err.Error(), "APP_PASSWORD") {
+			t.Fatalf("scanStagedCase() leaked case input: %v", err)
+		}
+	})
 }
 
 func TestCredentialSchemeValues(t *testing.T) {

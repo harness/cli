@@ -29,6 +29,32 @@ func TestSkillDocumentsExplicitApplicationEnvironmentOnly(t *testing.T) {
 	}
 }
 
+func TestSkillCommandsUseTheApprovedRootForEveryRunAndUpload(t *testing.T) {
+	text := SkillText()
+	if !strings.Contains(text, "Selected root: `<repository>/.harness/evals`.") {
+		t.Error("stage approval does not show the selected .harness/evals root")
+	}
+	if !strings.Contains(text, "--repo \"<repository>\"") {
+		t.Error("stage command no longer scopes staging to the selected repository")
+	}
+	commands := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "harness execute eval_onboarding:stage --confirm") && !strings.Contains(line, "--repo \"<repository>\"") {
+			t.Errorf("stage command does not use the selected repository: %s", line)
+		}
+		if !strings.Contains(line, "harness execute eval_onboarding:run") && !strings.Contains(line, "harness create eval_onboarding:archive") {
+			continue
+		}
+		commands++
+		if !strings.Contains(line, "--root") || !strings.Contains(line, "<repository>/.harness/evals") {
+			t.Errorf("run/upload command does not use the approved root: %s", line)
+		}
+	}
+	if commands == 0 {
+		t.Fatal("skill contains no run or upload command examples")
+	}
+}
+
 func TestPlaceSkillSelectsOneDetectedAgentDirectory(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repo, ".cursor"), 0o755); err != nil {
@@ -66,6 +92,22 @@ func TestPlaceSkillPrintsWhenNoAgentDirectoryExists(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("stdout fallback created files: %v", entries)
+	}
+}
+
+func TestPlaceSkillRefusesCustomizedExplicitFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	const custom = "locally customized skill"
+	if err := os.WriteFile(path, []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gotPath, err := PlaceSkill("", path, nil)
+	if gotPath != "" || err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Fatalf("PlaceSkill() = (%q, %v), want a clear no-overwrite error", gotPath, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != custom {
+		t.Fatalf("PlaceSkill() changed customized content: got %q err=%v", got, err)
 	}
 }
 
@@ -111,6 +153,113 @@ func TestWriteSkillInstallsReadableGuidance(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != SkillText() {
 		t.Fatalf("installed skill differs from embedded guidance: %v", err)
+	}
+}
+
+func TestWriteSkillAtomicPreservesExistingContent(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		content     []byte
+		wantErrText string
+	}{
+		{name: "different", content: []byte("customized skill"), wantErrText: "different content"},
+		{name: "identical", content: []byte(SkillText())},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "SKILL.md")
+			if err := os.WriteFile(path, tc.content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeSkillAtomic(path, []byte(SkillText())); tc.wantErrText == "" {
+				if err != nil {
+					t.Fatalf("identical existing skill should be a no-op: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErrText) || !strings.Contains(err.Error(), "refusing to overwrite") {
+				t.Fatalf("different existing skill error = %v, want a clear no-overwrite error", err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != string(tc.content) {
+				t.Fatalf("existing content changed: got %q, err=%v", got, err)
+			}
+			if tc.name == "identical" && runtime.GOOS != "windows" {
+				info, err := os.Stat(path)
+				if err != nil || info.Mode().Perm() != 0o600 {
+					t.Fatalf("identical no-op changed existing permissions: info=%v err=%v", info, err)
+				}
+			}
+		})
+	}
+}
+
+func TestWriteSkillAtomicDoesNotReplaceSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation may require elevated permissions on Windows")
+	}
+	for _, dangling := range []bool{false, true} {
+		name := "target"
+		if dangling {
+			name = "dangling"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "SKILL.md")
+			target := filepath.Join(dir, "customized.md")
+			if !dangling {
+				if err := os.WriteFile(target, []byte("customized target"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Skipf("symlink creation unavailable: %v", err)
+			}
+			err := writeSkillAtomic(path, []byte(SkillText()))
+			if err == nil || !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), "refusing to overwrite") {
+				t.Fatalf("symlink destination error = %v, want a clear no-overwrite error", err)
+			}
+			info, err := os.Lstat(path)
+			if err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("destination symlink was replaced: info=%v err=%v", info, err)
+			}
+			if !dangling {
+				got, err := os.ReadFile(target)
+				if err != nil || string(got) != "customized target" {
+					t.Fatalf("symlink target changed: got %q err=%v", got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestWriteSkillAtomicDoesNotReplaceConcurrentPublisher(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	payloads := [][]byte{[]byte("first complete version"), []byte("second complete version")}
+	start := make(chan struct{})
+	results := make(chan error, len(payloads))
+	for _, payload := range payloads {
+		payload := payload
+		go func() {
+			<-start
+			results <- writeSkillAtomic(path, payload)
+		}()
+	}
+	close(start)
+	var successes, failures int
+	for range payloads {
+		if err := <-results; err == nil {
+			successes++
+		} else {
+			if !strings.Contains(err.Error(), "refusing to overwrite") {
+				t.Fatalf("concurrent publisher error = %v, want a no-overwrite error", err)
+			}
+			failures++
+		}
+	}
+	if successes != 1 || failures != 1 {
+		t.Fatalf("concurrent publish results: successes=%d failures=%d, want one each", successes, failures)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || (string(got) != string(payloads[0]) && string(got) != string(payloads[1])) {
+		t.Fatalf("destination is not one complete published version: got %q err=%v", got, err)
 	}
 }
 

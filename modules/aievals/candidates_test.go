@@ -11,6 +11,217 @@ import (
 	"testing"
 )
 
+func TestSampleCasePreservesExplicitNullContext(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		json string
+		want bool
+	}{
+		{name: "explicit null", json: `{"id":"case-1","input":"hello","context":null}`, want: true},
+		{name: "omitted", json: `{"id":"case-1","input":"hello"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var item SampleCase
+			if err := json.Unmarshal([]byte(tc.json), &item); err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(item)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var row map[string]any
+			if err := json.Unmarshal(encoded, &row); err != nil {
+				t.Fatal(err)
+			}
+			value, got := row["context"]
+			if got != tc.want || (got && value != nil) {
+				t.Fatalf("round-tripped context = (%v, %v), want presence %v with null", value, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLegacyCandidateRetainsSampleFieldPresenceUntilWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		body                string
+		wantInput           string
+		wantExpected        string
+		wantExpectedPresent bool
+	}{
+		{
+			name:                "input and expected",
+			body:                `{"agent_id":"support","input_text":"question","expected":"answer"}`,
+			wantInput:           "question",
+			wantExpected:        "answer",
+			wantExpectedPresent: true,
+		},
+		{
+			name:                "explicit empty values",
+			body:                `{"agent_id":"support","input_text":"","expected":""}`,
+			wantExpectedPresent: true,
+		},
+		{
+			name:      "input without expected",
+			body:      `{"agent_id":"support","input_text":"question"}`,
+			wantInput: "question",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := loadCandidateTestFile(t, tc.body)
+			if len(candidate.Cases) != 0 || !candidate.legacyInputTextPresent || candidate.InputText != tc.wantInput {
+				t.Fatalf("loaded candidate = %+v, want deferred input_text %q", candidate, tc.wantInput)
+			}
+			if candidate.legacyExpectedPresent != tc.wantExpectedPresent || candidate.Expected != tc.wantExpected {
+				t.Fatalf("loaded expected = (%q, present %v), want (%q, present %v)", candidate.Expected, candidate.legacyExpectedPresent, tc.wantExpected, tc.wantExpectedPresent)
+			}
+		})
+	}
+}
+
+func TestLegacyFileOverridesApplyBeforeSampleConversion(t *testing.T) {
+	body := `{"agent_id":"support","endpoint_url":"https://example.test/chat","method":"POST","request_field":"text","response_path":"output.text","input_text":"file question","expected":"file answer","metrics":[{"kind":"contains","threshold":0.8}]}`
+	candidate := loadCandidateTestFile(t, body).WithOverrides(Candidate{
+		RequestField: "prompt",
+		InputText:    "override question",
+		Expected:     "override answer",
+	})
+	repo := t.TempDir()
+	if code, err := WriteCandidate(confirmedStageOptions(t, repo, candidate)); code != 0 || err != nil {
+		t.Fatalf("WriteCandidate() = (%d, %v), want legacy overrides applied", code, err)
+	}
+	dataset, err := os.ReadFile(filepath.Join(repo, ".harness", "evals", "datasets", "support.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row map[string]any
+	if err := json.Unmarshal(dataset, &row); err != nil {
+		t.Fatal(err)
+	}
+	input, ok := row["input"].(map[string]any)
+	if !ok || len(input) != 1 || input["prompt"] != "override question" || row["expected"] != "override answer" {
+		t.Fatalf("written case = %v, want overridden input under the selected request field and overridden expected", row)
+	}
+}
+
+func TestLegacyInputTextRejectsAmbiguousRequestFields(t *testing.T) {
+	for _, fields := range []string{"text,region", "payload.text", "0"} {
+		t.Run(fields, func(t *testing.T) {
+			repo := t.TempDir()
+			candidate := Candidate{
+				AgentID: "support", EndpointURL: "https://example.test/chat", Method: "POST",
+				RequestFields: fields, ResponsePath: "output.text", InputText: "question",
+				Metrics: []any{map[string]any{"kind": "contains", "threshold": 0.8}},
+			}
+			code, err := WriteCandidate(confirmedStageOptions(t, repo, candidate))
+			if code != 2 || err == nil || !strings.Contains(err.Error(), "use explicit cases") {
+				t.Fatalf("WriteCandidate() = (%d, %v), want unmappable legacy input rejection", code, err)
+			}
+			if _, err := os.Stat(filepath.Join(repo, ".harness")); !os.IsNotExist(err) {
+				t.Fatalf("ambiguous legacy input left staged files: %v", err)
+			}
+		})
+	}
+}
+
+func TestLegacyCandidateWritesExplicitEmptySampleValues(t *testing.T) {
+	body := `{"agent_id":"support","endpoint_url":"https://example.test/chat","method":"POST","request_field":"text","response_path":"output.text","input_text":"","expected":"","metrics":[{"kind":"contains","threshold":0.8}]}`
+	candidate := loadCandidateTestFile(t, body)
+	repo := t.TempDir()
+	if code, err := WriteCandidate(confirmedStageOptions(t, repo, candidate)); code != 0 || err != nil {
+		t.Fatalf("WriteCandidate() = (%d, %v), want explicit empty values preserved", code, err)
+	}
+	dataset, err := os.ReadFile(filepath.Join(repo, ".harness", "evals", "datasets", "support.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row map[string]any
+	if err := json.Unmarshal(dataset, &row); err != nil {
+		t.Fatal(err)
+	}
+	input, hasInput := row["input"].(map[string]any)
+	expected, hasExpected := row["expected"]
+	if !hasInput || len(input) != 1 || input["text"] != "" || !hasExpected || expected != "" {
+		t.Fatalf("written case = %v, want explicit empty input text and expected", row)
+	}
+}
+
+func TestLegacyCandidateRejectsAmbiguousCasesAndOrphanExpected(t *testing.T) {
+	for _, body := range []string{
+		`{"agent_id":"support","input_text":"question","cases":[{"id":"explicit","input":"provided"}]}`,
+		`{"agent_id":"support","expected":"answer"}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			path := writeCandidateTestFile(t, body)
+			if _, err := LoadCandidateFile(path); err == nil {
+				t.Fatal("LoadCandidateFile() accepted ambiguous or unmappable legacy sample fields")
+			}
+		})
+	}
+}
+
+func TestLegacyCandidateAuthEnvironmentRequiresHeaderPair(t *testing.T) {
+	body := `{"agent_id":"support","endpoint_url":"https://example.test/chat","method":"POST","request_field":"text","response_path":"output.text","auth_env":"TEST_TOKEN","input_text":"question","metrics":[{"kind":"contains","threshold":0.8}]}`
+	candidate := loadCandidateTestFile(t, body)
+	repo := t.TempDir()
+	if _, err := WriteCandidate(WriteOptions{Repo: repo, Candidate: candidate}); err == nil || !strings.Contains(err.Error(), "auth_env without auth_header") {
+		t.Fatalf("WriteCandidate() error = %v, want orphan auth_env rejection", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".harness")); !os.IsNotExist(err) {
+		t.Fatalf("rejected auth_env created staged files: %v", err)
+	}
+}
+
+func TestLegacyCandidatePreservesValidAuthPair(t *testing.T) {
+	body := `{"agent_id":"support","endpoint_url":"https://example.test/chat","method":"POST","request_field":"text","response_path":"output.text","auth_header":"Authorization","auth_env":"TEST_TOKEN","input_text":"question","expected":"answer","metrics":[{"kind":"contains","threshold":0.8}]}`
+	candidate := loadCandidateTestFile(t, body)
+	repo := t.TempDir()
+	if code, err := WriteCandidate(confirmedStageOptions(t, repo, candidate)); code != 0 || err != nil {
+		t.Fatalf("WriteCandidate() = (%d, %v), want valid auth pair", code, err)
+	}
+	agent, err := os.ReadFile(filepath.Join(repo, ".harness", "evals", "agents", "support", "agent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{"auth_headers:", "Authorization:", "source: env", "name: TEST_TOKEN"} {
+		if !strings.Contains(string(agent), fragment) {
+			t.Errorf("agent YAML missing %q:\n%s", fragment, agent)
+		}
+	}
+}
+
+func TestLoadCandidateFileContinuesRejectingUnknownFields(t *testing.T) {
+	for _, body := range []string{
+		`{"agent_id":"support","unexpected":"value"}`,
+		`{"agent_id":"support","cases":[{"id":"case-1","input":"hello","unexpected":"value"}]}`,
+		`{"schema_version":"onboarding/v1","identifier":"support","unexpected":"value"}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			if _, err := LoadCandidateFile(writeCandidateTestFile(t, body)); err == nil {
+				t.Fatal("LoadCandidateFile() accepted an unknown field")
+			}
+		})
+	}
+}
+
+func loadCandidateTestFile(t *testing.T, body string) Candidate {
+	t.Helper()
+	candidate, err := LoadCandidateFile(writeCandidateTestFile(t, body))
+	if err != nil {
+		t.Fatalf("LoadCandidateFile() error = %v", err)
+	}
+	return candidate
+}
+
+func writeCandidateTestFile(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "candidate.json")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestSampleCasePreservesLargeExpectedToolCallInteger(t *testing.T) {
 	var item SampleCase
 	if err := json.Unmarshal([]byte(`{
@@ -193,6 +404,28 @@ func confirmedStageOptions(t *testing.T, repo string, candidate Candidate) Write
 			}
 			return CommandResult{}, nil
 		},
+	}
+}
+
+func TestWriteCandidateAllowsCaseMetadataAliases(t *testing.T) {
+	repo := t.TempDir()
+	wire := CanonicalOnboardingV1Candidate()
+	wire["cases"] = []any{map[string]any{
+		"id": "case-1", "input": "hello",
+		"metadata": map[string]any{"external_key": "source-case-1", "item_identifier": "dataset-case-1"},
+	}}
+	wire["metrics"] = []any{map[string]any{"kind": "contains", "threshold": 0.8}}
+	if code, err := WriteCandidate(confirmedStageOptions(t, repo, Candidate{Wire: wire})); code != 0 || err != nil {
+		t.Fatalf("WriteCandidate() = (%d, %v), want valid case metadata aliases", code, err)
+	}
+	dataset, err := os.ReadFile(filepath.Join(repo, ".harness", "evals", "datasets", "answers.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, alias := range []string{`"external_key":"source-case-1"`, `"item_identifier":"dataset-case-1"`} {
+		if !strings.Contains(string(dataset), alias) {
+			t.Errorf("dataset JSONL missing %s: %s", alias, dataset)
+		}
 	}
 }
 
