@@ -5,6 +5,7 @@ package aievals
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -129,11 +130,27 @@ func TestValidateV1SeparatesAgentAndStageDocuments(t *testing.T) {
 }
 
 func TestValidateStagingCases(t *testing.T) {
+	caseEntry := func(id, input, externalKey, itemIdentifier string) map[string]any {
+		body := map[string]any{"id": id, "input": input}
+		metadata := map[string]any{}
+		if externalKey != "" {
+			metadata["external_key"] = externalKey
+		}
+		if itemIdentifier != "" {
+			metadata["item_identifier"] = itemIdentifier
+		}
+		if len(metadata) > 0 {
+			body["metadata"] = metadata
+		}
+		return body
+	}
 	for _, test := range []struct {
-		name    string
-		raw     any
-		present bool
-		want    string
+		name      string
+		raw       any
+		present   bool
+		want      string
+		wantError string
+		private   []string
 	}{
 		{name: "missing", want: "missing_cases"},
 		{name: "not present", raw: []any{map[string]any{"id": "first", "input": "hello"}}, want: "missing_cases"},
@@ -143,21 +160,55 @@ func TestValidateStagingCases(t *testing.T) {
 			map[string]any{"id": "first", "input": "hello"},
 			map[string]any{"id": "first", "input": "goodbye"},
 		}, present: true, want: "duplicate_case_id"},
-		{name: "duplicate external key", raw: []any{
-			map[string]any{"id": "first", "input": "hello", "metadata": map[string]any{"external_key": "external-first"}},
-			map[string]any{"id": "second", "input": "goodbye", "metadata": map[string]any{"external_key": "external-first"}},
-		}, present: true, want: "duplicate_external_key"},
-		{name: "duplicate item identifier", raw: []any{
-			map[string]any{"id": "first", "input": "hello", "metadata": map[string]any{"external_key": "external-first"}},
-			map[string]any{"id": "second", "input": "goodbye", "metadata": map[string]any{"item_identifier": "external-first"}},
-		}, present: true, want: "duplicate_external_key"},
+		{
+			name: "duplicate external key", raw: []any{
+				caseEntry("first", "hello", "fixture-external-shared", ""),
+				caseEntry("second", "goodbye", "fixture-external-shared", ""),
+			}, present: true, want: "duplicate_external_key",
+			wantError: "cases[1].metadata.external_key: duplicate_external_key: duplicate external key (first seen at cases[0].metadata.external_key)",
+			private:   []string{"fixture-external-shared"},
+		},
+		{
+			name: "duplicate item identifier", raw: []any{
+				caseEntry("first", "hello", "", "fixture-item-shared"),
+				caseEntry("second", "goodbye", "", "fixture-item-shared"),
+			}, present: true, want: "duplicate_external_key",
+			wantError: "cases[1].metadata.item_identifier: duplicate_external_key: duplicate external key (first seen at cases[0].metadata.item_identifier)",
+			private:   []string{"fixture-item-shared"},
+		},
+		{
+			name: "shared secondary alias with distinct external keys", raw: []any{
+				caseEntry("first", "hello", "fixture-external-first", "fixture-item-shared"),
+				caseEntry("second", "goodbye", "fixture-external-second", "fixture-item-shared"),
+			}, present: true, want: "duplicate_external_key",
+			wantError: "cases[1].metadata.item_identifier: duplicate_external_key: duplicate external key (first seen at cases[0].metadata.item_identifier)",
+			private:   []string{"fixture-external-first", "fixture-external-second", "fixture-item-shared"},
+		},
+		{
+			name: "external key collides with prior item identifier", raw: []any{
+				caseEntry("first", "hello", "", "fixture-cross-alias"),
+				caseEntry("second", "goodbye", "fixture-cross-alias", ""),
+			}, present: true, want: "duplicate_external_key",
+			wantError: "cases[1].metadata.external_key: duplicate_external_key: duplicate external key (first seen at cases[0].metadata.item_identifier)",
+			private:   []string{"fixture-cross-alias"},
+		},
+		{
+			name: "item identifier collides with prior external key", raw: []any{
+				caseEntry("first", "hello", "fixture-cross-alias", ""),
+				caseEntry("second", "goodbye", "", "fixture-cross-alias"),
+			}, present: true, want: "duplicate_external_key",
+			wantError: "cases[1].metadata.item_identifier: duplicate_external_key: duplicate external key (first seen at cases[0].metadata.external_key)",
+			private:   []string{"fixture-cross-alias"},
+		},
+		{name: "same case aliases equal", raw: []any{caseEntry("first", "hello", "fixture-same-alias", "fixture-same-alias")}, present: true},
+		{name: "same case aliases distinct", raw: []any{caseEntry("first", "hello", "fixture-external", "fixture-item")}, present: true},
 		{name: "duplicate semantic identity", raw: []any{
 			map[string]any{"id": "first", "input": map[string]any{"text": "hello"}, "metadata": map[string]any{"external_key": "external-first"}},
 			map[string]any{"id": "second", "input": map[string]any{"text": "hello"}, "metadata": map[string]any{"item_identifier": "external-second"}},
 		}, present: true, want: "duplicate_semantic_identity"},
 		{name: "valid distinct cases", raw: []any{
-			map[string]any{"id": "first", "input": "hello", "metadata": map[string]any{"external_key": "external-first"}},
-			map[string]any{"id": "second", "input": "goodbye", "metadata": map[string]any{"external_key": "external-second"}},
+			caseEntry("first", "hello", "fixture-external-first", ""),
+			caseEntry("second", "goodbye", "fixture-external-second", ""),
 		}, present: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -175,6 +226,149 @@ func TestValidateStagingCases(t *testing.T) {
 			if len(parts) != 3 || parts[1] != test.want {
 				t.Fatalf("validateStagingCases() error = %v, want code %q", err, test.want)
 			}
+			if test.wantError != "" && err.Error() != test.wantError {
+				t.Fatalf("validateStagingCases() diagnostic = %q, want %q", err.Error(), test.wantError)
+			}
+			for _, value := range test.private {
+				if strings.Contains(err.Error(), value) {
+					t.Fatal("validateStagingCases() exposed an external key")
+				}
+			}
+		})
+	}
+}
+
+func TestValidateV1Environments(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		envs    map[string]any
+		want    string
+		private []string
+	}{
+		{
+			name: "valid local and live",
+			envs: map[string]any{
+				"local":   map[string]any{"endpoint": "https://example.test/chat"},
+				"staging": map[string]any{"kind": "live", "endpoint": "https://staging.example.test/chat"},
+			},
+		},
+		{
+			name:    "endpoint userinfo",
+			envs:    map[string]any{"local": map[string]any{"endpoint": "https://fixture-user:fixture-password@example.test/chat"}},
+			want:    "environments.local.endpoint must not embed credentials",
+			private: []string{"fixture-user", "fixture-password"},
+		},
+		{
+			name: "invalid kind",
+			envs: map[string]any{
+				"local":   map[string]any{"endpoint": "https://example.test/chat"},
+				"staging": map[string]any{"kind": "preview", "endpoint": "https://staging.example.test/chat"},
+			},
+			want: "environments.staging.kind must be live",
+		},
+		{
+			name: "secret mapping with literal value",
+			envs: map[string]any{"local": map[string]any{
+				"endpoint": "https://example.test/chat",
+				"secrets":  map[string]any{"account.fixture-key": map[string]any{"env": "FIXTURE_SECRET", "value": "fixture-secret-value"}},
+			}},
+			want:    "environments.local.secrets.account.fixture-key cannot contain a value. Map the Harness secret to an environment variable name",
+			private: []string{"fixture-secret-value"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertCredentialValidation(t, validateV1Environments(test.envs), test.want, test.private...)
+		})
+	}
+}
+
+func TestValidateCandidate(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		candidate any
+		want      string
+		private   []string
+	}{
+		{
+			name: "valid candidate",
+			candidate: map[string]any{
+				"id": "candidate-one", "confidence": "high",
+				"evidence": []any{map[string]any{"source": "src/main.go", "summary": "Request handler returns JSON"}},
+			},
+		},
+		{
+			name: "invalid confidence",
+			candidate: map[string]any{
+				"id": "candidate-one", "confidence": "Bearer fixture-private",
+				"evidence": []any{map[string]any{"source": "src/main.go", "summary": "Request handler returns JSON"}},
+			},
+			want:    "candidate.confidence must be high, medium, low, or a number from 0 to 1",
+			private: []string{"fixture-private"},
+		},
+		{
+			name: "secret unknown field is redacted",
+			candidate: map[string]any{
+				"id": "candidate-one", "confidence": 0.8,
+				"evidence": []any{map[string]any{"source": "src/main.go", "summary": "Request handler returns JSON"}},
+				"api_key":  "fixture-private",
+			},
+			want:    "candidate.[redacted]: unknown_field: field is not accepted",
+			private: []string{"fixture-private", "api_key"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertCredentialValidation(t, validateCandidate(test.candidate, "candidate"), test.want, test.private...)
+		})
+	}
+}
+
+func TestValidateConfidence(t *testing.T) {
+	const invalid = "must be high, medium, low, or a number from 0 to 1"
+	for _, test := range []struct {
+		name    string
+		value   any
+		want    string
+		private []string
+	}{
+		{name: "high", value: "high"},
+		{name: "medium", value: "medium"},
+		{name: "low", value: "low"},
+		{name: "zero", value: 0},
+		{name: "one", value: int64(1)},
+		{name: "fraction", value: 0.75},
+		{name: "boolean", value: true, want: invalid},
+		{name: "negative", value: -0.1, want: invalid},
+		{name: "above one", value: 1.1, want: invalid},
+		{name: "not finite", value: math.NaN(), want: invalid},
+		{name: "secret-like string is redacted", value: "Bearer fixture-private", want: invalid, private: []string{"fixture-private"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			want := test.want
+			if want != "" {
+				want = "confidence " + want
+			}
+			assertCredentialValidation(t, validateConfidence(test.value, "confidence"), want, test.private...)
+		})
+	}
+}
+
+func TestRejectExecutableFields(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		node    any
+		want    string
+		private []string
+	}{
+		{name: "ordinary nested values", node: map[string]any{"evidence": []any{map[string]any{"summary": "safe text"}}}},
+		{
+			name:    "nested executable field",
+			node:    map[string]any{"evidence": []any{map[string]any{"script": "fixture-script-content"}}},
+			want:    "candidate.script: unknown_field: field is not accepted",
+			private: []string{"fixture-script-content"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertCredentialValidation(t, rejectExecutableFields(test.node, "candidate"), test.want, test.private...)
 		})
 	}
 }

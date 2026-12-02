@@ -893,13 +893,13 @@ func validateV1Environments(raw any) error {
 						return fmt.Errorf("%s must be an environment variable name", refLabel)
 					}
 				case map[string]any:
+					if _, hasValue := mapping["value"]; hasValue {
+						return fmt.Errorf("%s cannot contain a value. Map the Harness secret to an environment variable name", refLabel)
+					}
 					for key := range mapping {
 						if key != "env" {
 							return rejectUnknown(refLabel + "." + publicUnknownKey(key))
 						}
-					}
-					if _, hasValue := mapping["value"]; hasValue {
-						return fmt.Errorf("%s cannot contain a value. Map the Harness secret to an environment variable name", refLabel)
 					}
 					env, _ := mapping["env"].(string)
 					if !matchesPattern(envNamePattern, env) {
@@ -1180,7 +1180,7 @@ func validateStagingCases(raw any, present bool) error {
 		"tags": true, "metadata": true, "precomputed_output": true,
 	}
 	ids := map[string]int{}
-	externalKeys := map[string]int{}
+	externalKeys := map[string]caseExternalKeyLocation{}
 	semanticIDs := map[string]int{}
 	for index, item := range cases {
 		label := fmt.Sprintf("cases[%d]", index)
@@ -1201,11 +1201,15 @@ func validateStagingCases(raw any, present bool) error {
 			return fmt.Errorf("%s.id: duplicate_case_id: duplicate case id (first seen at cases[%d].id)", label, previous)
 		}
 		ids[id] = index
-		if externalKey, keyPath, ok := caseExternalKey(body); ok {
-			if previous, exists := externalKeys[externalKey]; exists {
-				return fmt.Errorf("%s: duplicate_external_key: duplicate external key (first seen at cases[%d].%s)", label+"."+keyPath, previous, keyPath)
+		// Equal aliases within one case are valid; reuse by another case is not.
+		for _, alias := range caseExternalKeys(body) {
+			if previous, exists := externalKeys[alias.value]; exists {
+				if previous.caseIndex != index {
+					return fmt.Errorf("%s: duplicate_external_key: duplicate external key (first seen at cases[%d].%s)", label+"."+alias.keyPath, previous.caseIndex, previous.keyPath)
+				}
+				continue
 			}
-			externalKeys[externalKey] = index
+			externalKeys[alias.value] = caseExternalKeyLocation{caseIndex: index, keyPath: alias.keyPath}
 		}
 		semanticID, err := semanticCaseID(body)
 		if err != nil {
@@ -1219,18 +1223,29 @@ func validateStagingCases(raw any, present bool) error {
 	return nil
 }
 
-func caseExternalKey(body map[string]any) (string, string, bool) {
+type caseExternalAlias struct {
+	value   string
+	keyPath string
+}
+
+type caseExternalKeyLocation struct {
+	caseIndex int
+	keyPath   string
+}
+
+func caseExternalKeys(body map[string]any) []caseExternalAlias {
 	metadata, ok := body["metadata"].(map[string]any)
 	if !ok {
-		return "", "", false
+		return nil
 	}
+	aliases := make([]caseExternalAlias, 0, 2)
 	for _, key := range []string{"external_key", "item_identifier"} {
 		value, ok := metadata[key].(string)
 		if ok && strings.TrimSpace(value) != "" {
-			return value, "metadata." + publicKey(key), true
+			aliases = append(aliases, caseExternalAlias{value: value, keyPath: "metadata." + publicKey(key)})
 		}
 	}
-	return "", "", false
+	return aliases
 }
 
 func isCaseExternalKey(label, key string) bool {
