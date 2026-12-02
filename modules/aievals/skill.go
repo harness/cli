@@ -130,6 +130,11 @@ func writeSkillAtomic(path string, data []byte) error {
 		_ = tmp.Close()
 		return err
 	}
+	// The installed skill is public guidance, not a credential-bearing runner file.
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
