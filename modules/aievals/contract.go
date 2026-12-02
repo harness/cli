@@ -1304,8 +1304,10 @@ func requireIdentifier(value any, label string) (string, error) {
 }
 
 func requireRelativePath(raw, label string, suffixes ...string) error {
-	parsed, parseErr := url.Parse(raw)
-	if raw == "" || raw != strings.TrimSpace(raw) || strings.Contains(raw, "\\") || strings.HasPrefix(raw, "/") || strings.Contains(raw, "..") || (parseErr == nil && parsed.IsAbs()) {
+	// A literal percent sign in a filename must not hide an absolute scheme or drive prefix.
+	prefix, _, hasColon := strings.Cut(raw, ":")
+	parsed, parseErr := url.Parse(prefix + ":")
+	if raw == "" || raw != strings.TrimSpace(raw) || strings.Contains(raw, "\\") || strings.HasPrefix(raw, "/") || strings.Contains(raw, "..") || (hasColon && parseErr == nil && parsed.IsAbs()) {
 		return fmt.Errorf("%s must be a relative path inside .harness/evals", label)
 	}
 	lower := strings.ToLower(raw)
