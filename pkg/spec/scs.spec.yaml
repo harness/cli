@@ -214,7 +214,7 @@ commands:
     short: "List scanned artifacts in an artifact source: harness list scs_artifact <source_id>"
     handler_type: endpoint
     requires_parentid: true
-    parentid_label: "<source_id>"
+    id_formats: ["<source>"]
     completion_noun: scs_artifact_source
     flags:
       - name: search
@@ -230,7 +230,7 @@ commands:
         completion_values: [asc, desc]
     endpoint:
       method: POST
-      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifact-sources/{{ctx.parentId}}/artifacts
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifact-sources/{{ctx.ids.source}}/artifacts
       query_params:
         order: 'flags.order != "" ? upper(flags.order) : nil'
       body_params:
@@ -238,7 +238,7 @@ commands:
         policy_violation: 'flags["policy-violation"] != "" ? flags["policy-violation"] : nil'
         environment_type: 'flags["environment-type"] != "" ? flags["environment-type"] : nil'
       items_expr: it
-      get_id_expr: idjoin(ctx.parentId, it.id)
+      get_id_expr: idjoin(ctx.ids.source, it.id)
       paging:
         paging_strategy: page_header
         countable: true
