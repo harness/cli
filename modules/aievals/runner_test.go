@@ -70,6 +70,57 @@ func TestVerifyRunnerRefreshesStaleHandshakeAfterSuccessfulProbes(t *testing.T) 
 	}
 }
 
+func TestVerifyRunnerReportsHandshakeReadFailures(t *testing.T) {
+	for _, kind := range []string{"malformed JSON", "wrong field type", "unreadable directory"} {
+		t.Run(kind, func(t *testing.T) {
+			home := t.TempDir()
+			if err := os.MkdirAll(filepath.Dir(pythonBin(home)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{pythonBin(home), bin(home, "ai-evals")} {
+				if err := os.WriteFile(path, nil, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := handshakePath(home)
+			data := []byte(`{"version":`)
+			if kind == "wrong field type" {
+				data = []byte(`{"version":[]}`)
+			}
+			if kind == "unreadable directory" {
+				if err := os.Mkdir(path, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := VerifyRunner(home, func(string, []string, []string, string) (CommandResult, error) {
+				t.Fatal("verification proceeded after an unreadable handshake")
+				return CommandResult{}, nil
+			})
+			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "repair or remove") || strings.Contains(err.Error(), "is not installed") {
+				t.Fatalf("VerifyRunner() error = %v, want handshake repair diagnostic", err)
+			}
+			var syntax *json.SyntaxError
+			var fieldType *json.UnmarshalTypeError
+			var readFailure *os.PathError
+			if (kind == "malformed JSON" && !errors.As(err, &syntax)) ||
+				(kind == "wrong field type" && !errors.As(err, &fieldType)) ||
+				(kind == "unreadable directory" && !errors.As(err, &readFailure)) {
+				t.Fatalf("handshake error lost its underlying cause for %s", kind)
+			}
+		})
+	}
+}
+
+func TestRunnerHandshakeReadErrorKeepsPrivateCauseOutOfMessage(t *testing.T) {
+	cause := errors.New("synthetic-private-handshake-detail")
+	err := &runnerHandshakeReadError{path: filepath.Join(t.TempDir(), "handshake.json"), cause: cause}
+	if strings.Contains(err.Error(), cause.Error()) || !errors.Is(err, cause) {
+		t.Fatal("handshake diagnostic exposed its private cause or lost its error chain")
+	}
+}
+
 func TestVerifyRunnerRejectsInstalledMismatchWithMatchingHandshake(t *testing.T) {
 	for _, recorded := range []bool{true, false} {
 		name := "without handshake"

@@ -27,6 +27,20 @@ type handshake struct {
 	Command string `json:"command"`
 }
 
+type runnerHandshakeReadError struct {
+	path  string
+	cause error
+}
+
+func (err *runnerHandshakeReadError) Error() string {
+	// Parse failures can contain file values; expose repair guidance, not their text.
+	return fmt.Sprintf("cannot read runner handshake at %s; repair or remove this file and retry", err.path)
+}
+
+func (err *runnerHandshakeReadError) Unwrap() error {
+	return err.cause
+}
+
 func wantedHandshake() handshake {
 	return handshake{
 		Package: RunnerPackage,
@@ -141,7 +155,7 @@ func verifyRunner(home string, run CommandFunc, persistHandshake bool) (RunnerLa
 	recorded, err := readHandshake(home)
 	missing := os.IsNotExist(err)
 	if err != nil && !missing {
-		return RunnerLayout{}, fmt.Errorf("%s", Remediation(home))
+		return RunnerLayout{}, &runnerHandshakeReadError{path: handshakePath(home), cause: err}
 	}
 	if err := verifyInstalledRunner(home, layout, run); err != nil {
 		return RunnerLayout{}, err
