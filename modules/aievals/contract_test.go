@@ -367,6 +367,7 @@ func TestValidateV1Evals(t *testing.T) {
 		want  string
 	}{
 		{name: "valid nested paths", evals: []any{valid}},
+		{name: "valid relative literal percent", evals: []any{entry("answer-quality", "datasets/answers%.jsonl", "quality.yaml", nil)}},
 		{name: "valid true required", evals: []any{entry("answer-quality", "answers.jsonl", "quality.yaml", map[string]any{"required": true})}},
 		{name: "duplicate eval identifiers", evals: []any{
 			entry("answer-quality", "answers.jsonl", "quality.yaml", nil),
@@ -377,6 +378,9 @@ func TestValidateV1Evals(t *testing.T) {
 		{name: "absolute dataset path", evals: []any{entry("answer-quality", "/tmp/answers.jsonl", "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
 		{name: "absolute metric set URI", evals: []any{entry("answer-quality", "answers.jsonl", "https://example.test/quality.yaml", nil)}, want: "evals[0].metric_set must be a relative path inside .harness/evals"},
 		{name: "absolute drive path", evals: []any{entry("answer-quality", "C:/answers.jsonl", "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
+		{name: "absolute drive with literal percent", evals: []any{entry("answer-quality", "C:/answers%.jsonl", "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
+		{name: "drive relative with literal percent", evals: []any{entry("answer-quality", "C:answers%.jsonl", "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
+		{name: "absolute URI with literal percent", evals: []any{entry("answer-quality", "answers.jsonl", "https://example.test/quality%.yaml", nil)}, want: "evals[0].metric_set must be a relative path inside .harness/evals"},
 		{name: "dataset traversal", evals: []any{entry("answer-quality", "datasets/../answers.jsonl", "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
 		{name: "metric set traversal", evals: []any{entry("answer-quality", "answers.jsonl", "metric-sets/../../quality.yaml", nil)}, want: "evals[0].metric_set must be a relative path inside .harness/evals"},
 		{name: "backslash path", evals: []any{entry("answer-quality", `datasets\answers.jsonl`, "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
