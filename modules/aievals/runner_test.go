@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -229,10 +231,7 @@ func TestRenderMetricCatalogHonorsListOutputFlags(t *testing.T) {
 	}
 }
 
-func TestDefaultCommandContextStopsChildOnCancellation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell cancellation probe uses sh")
-	}
+func TestApprovedRunnerCommandStopsChildOnCancellation(t *testing.T) {
 	parent, deadline := context.WithTimeout(context.Background(), 5*time.Second)
 	defer deadline()
 	ctx, cancel := context.WithCancelCause(parent)
@@ -241,7 +240,7 @@ func TestDefaultCommandContextStopsChildOnCancellation(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "started")
 	done := make(chan error, 1)
 	go func() {
-		_, err := defaultCommandContext(ctx, "sh", []string{"-c", `printf started > "$1"; exec sleep 30`, "sh", marker}, nil, "")
+		_, err := runnerHelperCommand(t, "sleep", marker).execute(ctx)
 		done <- err
 	}()
 	tick := time.NewTicker(10 * time.Millisecond)
@@ -259,10 +258,304 @@ func TestDefaultCommandContextStopsChildOnCancellation(t *testing.T) {
 	select {
 	case err := <-done:
 		if !errors.Is(err, cause) || !cmdctx.IsTimeout(err) {
-			t.Fatalf("defaultCommandContext() error = %v, want the CLI timeout cause", err)
+			t.Fatalf("approved command error = %v, want the CLI timeout cause", err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("child still running after cancellation")
+	}
+}
+
+func runnerHelperCommand(t *testing.T, mode, marker string) approvedRunnerCommand {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return approvedRunnerCommand{
+		path: executable,
+		args: []string{"-test.run=^TestRunnerCommandHelper$", "--", mode, marker, "argument with spaces;$(not a shell)"},
+		env:  sanitizedRunnerEnv([]string{"AIEVALS_COMMAND_HELPER=1", "APP_SELECTED=fixture=with spaces"}),
+		dir:  t.TempDir(),
+	}
+}
+
+func TestRunnerCommandHelper(t *testing.T) {
+	if os.Getenv("AIEVALS_COMMAND_HELPER") != "1" {
+		return
+	}
+	if os.Args[3] == "sleep" {
+		if err := os.WriteFile(os.Args[4], nil, 0o600); err != nil {
+			os.Exit(98)
+		}
+		time.Sleep(30 * time.Second)
+		os.Exit(99)
+	}
+	dir, _ := os.Getwd()
+	_ = json.NewEncoder(os.Stdout).Encode(struct {
+		Args []string
+		Env  []string
+		Dir  string
+	}{os.Args[1:], os.Environ(), dir})
+	fmt.Fprint(os.Stderr, "helper stderr")
+	os.Exit(7)
+}
+
+func TestApprovedRunnerCommandPreservesProcessResults(t *testing.T) {
+	t.Setenv("HARNESS_TOKEN", "must-not-inherit")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "must-not-inherit")
+	command := runnerHelperCommand(t, "report", "unused")
+	result, err := command.execute(nil)
+	if err != nil || result.Code != 7 || result.Stderr != "helper stderr" {
+		t.Fatalf("execute() = %+v, %v", result, err)
+	}
+	var got struct {
+		Args []string
+		Env  []string
+		Dir  string
+	}
+	if err := json.Unmarshal([]byte(result.Stdout), &got); err != nil {
+		t.Fatal(err)
+	}
+	wantDir, err := filepath.EvalSymlinks(command.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Args, command.args) || got.Dir != wantDir || !slices.Equal(got.Env, command.env) {
+		t.Fatal("arguments, sanitized environment, or working directory changed")
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cause := errors.New("cancelled before start")
+	cancel(cause)
+	marker := filepath.Join(t.TempDir(), "must-not-start")
+	if _, err := runnerHelperCommand(t, "sleep", marker).execute(ctx); !errors.Is(err, cause) {
+		t.Fatalf("pre-cancelled execute() error = %v", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("pre-cancelled command started a child")
+	}
+}
+
+func TestRunnerCommandPolicyAcceptsOnlyOwnedShapes(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	for _, layout := range runnerLayouts(home) {
+		for _, tc := range []struct {
+			name string
+			args []string
+			env  []string
+			dir  string
+		}{
+			{layout.Python, []string{"-c", runnerVersionProbe}, nil, ""},
+			{layout.Python, []string{"-I", "-c", metricCatalogSnippet}, nil, ""},
+			{layout.Python, ValidatorArgs(layout.Python, root)[1:], nil, filepath.Dir(root)},
+			{layout.Python, append([]string{"-I", "-c", onboardBootstrap}, OnboardArgs(layout.AIEvals, root, "agent-1", "local")[1:]...), []string{"APP_SELECTED=with spaces=ok"}, filepath.Dir(root)},
+			{layout.AIEvals, []string{OnboardCommand, "--help"}, nil, ""},
+		} {
+			approved, err := approveRunnerCommand(home, tc.name, tc.args, tc.env, tc.dir)
+			if err != nil {
+				t.Fatalf("rejected expected command %q: %v", tc.name, err)
+			}
+			if approved.path != tc.name || !slices.Equal(approved.args, tc.args) ||
+				!slices.Equal(approved.env, sanitizedRunnerEnv(tc.env)) || approved.dir != tc.dir {
+				t.Fatal("approval changed the runner command")
+			}
+			original := approved.args[0]
+			tc.args[0] = "changed after approval"
+			if approved.args[0] != original {
+				t.Fatal("approved arguments alias the caller's mutable slice")
+			}
+		}
+	}
+}
+
+func TestRunnerCommandPolicyRejectsBeforeSpawnOrStageWrite(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	python := pythonBin(home)
+	marker := filepath.Join(root, "must-not-write")
+	payload := "from pathlib import Path; Path(" + fmt.Sprintf("%q", marker) + ").touch()"
+	onboard := append([]string{"-I", "-c", onboardBootstrap}, OnboardArgs("", root, "agent", "local")[1:]...)
+	pin := RunnerPackage + "==" + RunnerVersion
+	for _, tc := range []struct {
+		label string
+		name  string
+		args  []string
+		env   []string
+		dir   string
+	}{
+		{"shell", "sh", []string{"-c", payload}, nil, ""},
+		{"foreign python", pythonBin(t.TempDir()), []string{"-c", runnerVersionProbe}, nil, ""},
+		{"relative python", "python", []string{"-c", runnerVersionProbe}, nil, ""},
+		{"path prefix", python + "-other", []string{"-c", runnerVersionProbe}, nil, ""},
+		{"arbitrary source", python, []string{"-I", "-c", payload}, nil, ""},
+		{"modified probe", python, []string{"-c", runnerVersionProbe + ";" + payload}, nil, ""},
+		{"extra option", python, []string{"-B", "-I", "-c", metricCatalogSnippet}, nil, ""},
+		{"nonisolated catalog", python, []string{"-c", metricCatalogSnippet}, nil, ""},
+		{"catalog trailing arg", python, []string{"-I", "-c", metricCatalogSnippet, root}, nil, ""},
+		{"relative validator root", python, ValidatorArgs(python, "relative")[1:], nil, ""},
+		{"validator trailing arg", python, append(ValidatorArgs(python, root)[1:], "--other"), nil, ""},
+		{"probe credentials", python, []string{"-c", runnerVersionProbe}, []string{"APP_SELECTED=fixture"}, ""},
+		{"probe cwd", python, []string{"-c", runnerVersionProbe}, nil, root},
+		{"runner execution", bin(home, "ai-evals"), OnboardArgs("", root, "agent", "local")[1:], nil, ""},
+		{"relative cwd", python, onboard, nil, "."},
+		{"reserved env", python, onboard, []string{"PYTHONPATH=" + root}, filepath.Dir(root)},
+		{"credential env", python, onboard, []string{"HARNESS_TOKEN=fixture"}, filepath.Dir(root)},
+		{"uv different home", "uv", []string{"venv", root}, nil, ""},
+		{"uv altered spec", "uv", []string{"pip", "install", "--python", python, pin + "[extra]"}, nil, ""},
+		{"uv foreign python", "uv", []string{"pip", "install", "--python", pythonBin(root), pin}, nil, ""},
+		{"uv extra option", "uv", []string{"venv", home, "--system-site-packages"}, nil, ""},
+		{"pipx missing env", "pipx", []string{"install", pin}, nil, ""},
+		{"pipx wrong home", "pipx", []string{"install", pin}, []string{"PIPX_HOME=" + root, "PIPX_BIN_DIR=" + filepath.Dir(python)}, ""},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			_, err := runnerCommand(context.Background(), home)(tc.name, tc.args, tc.env, tc.dir)
+			if err == nil || !strings.Contains(err.Error(), "pinned runner policy") {
+				t.Fatalf("command was not rejected before spawn: %v", err)
+			}
+		})
+	}
+	for _, index := range []int{3, 4, 5, 6, 7, 8, 9} {
+		args := slices.Clone(onboard)
+		args[index] = "--unapproved"
+		if _, err := approveRunnerCommand(home, python, args, nil, filepath.Dir(root)); err == nil {
+			t.Fatalf("accepted altered onboard argument %d", index)
+		}
+	}
+	if _, err := approveRunnerCommand("relative-home", "uv", []string{"venv", "relative-home"}, nil, ""); err == nil {
+		t.Fatal("accepted a relative runner home")
+	}
+	if _, err := Stage(root, map[string]string{"agents/agent/agent.yaml": "must not stage"}, pythonBin(t.TempDir()), runnerCommand(context.Background(), home)); err == nil {
+		t.Fatal("staged files using an interpreter outside the bound home")
+	}
+	for _, path := range []string{marker, filepath.Join(root, ".harness"), handshakePath(home)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("rejected command wrote %q: %v", path, err)
+		}
+	}
+}
+
+func TestRunnerInstallersRequireAbsolutePATHResolutionAndExactPin(t *testing.T) {
+	home, tools := t.TempDir(), t.TempDir()
+	for _, tool := range []string{"uv", "pipx"} {
+		if err := os.WriteFile(filepath.Join(tools, tool+exeSuffix()), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", tools)
+	pin := RunnerPackage + "==" + RunnerVersion
+	pipxEnv := []string{"PIPX_HOME=" + home, "PIPX_BIN_DIR=" + filepath.Join(home, runnerBinName())}
+	for _, tc := range []struct {
+		name string
+		args []string
+		env  []string
+	}{
+		{"uv", []string{"venv", home}, nil},
+		{"uv", []string{"pip", "install", "--python", pythonBin(home), pin}, nil},
+		{"pipx", []string{"install", pin}, pipxEnv},
+	} {
+		approved, err := approveRunnerCommand(home, tc.name, tc.args, tc.env, "")
+		if err != nil || approved.path != filepath.Join(tools, tc.name+exeSuffix()) ||
+			!slices.Equal(approved.args, tc.args) || !slices.Equal(approved.env, sanitizedRunnerEnv(tc.env)) {
+			t.Fatalf("installer approval did not preserve its command: %+v, %v", approved, err)
+		}
+		if _, err := approveRunnerCommand(home, approved.path, tc.args, tc.env, ""); err == nil {
+			t.Fatal("accepted an arbitrary absolute installer path")
+		}
+	}
+	if _, err := approveRunnerCommand(home, "pipx", []string{"install", pin}, append(slices.Clone(pipxEnv), "PIP_EXTRA_INDEX_URL=unexpected"), ""); err == nil {
+		t.Fatal("accepted altered pipx install environment")
+	}
+	t.Chdir(filepath.Dir(tools))
+	for _, entry := range []string{filepath.Base(tools), "."} {
+		if entry == "." {
+			t.Chdir(tools)
+		}
+		t.Setenv("PATH", entry)
+		for _, tool := range []string{"uv", "pipx"} {
+			args, env := []string{"venv", home}, []string(nil)
+			if tool == "pipx" {
+				args, env = []string{"install", pin}, pipxEnv
+			}
+			if _, err := approveRunnerCommand(home, tool, args, env, ""); err == nil {
+				t.Fatalf("accepted cwd-relative %s installer", tool)
+			}
+		}
+	}
+}
+
+// These copies of the Go test binary answer the real runner's approved probes
+// before testing's flag parser sees Python arguments. No Python install is needed.
+func init() {
+	name := filepath.Base(os.Args[0])
+	if name != pythonName() && name != "ai-evals"+exeSuffix() {
+		return
+	}
+	args := os.Args[1:]
+	switch {
+	case slices.Equal(args, []string{"-c", runnerVersionProbe}):
+		fmt.Fprint(os.Stdout, RunnerVersion)
+	case slices.Equal(args, []string{OnboardCommand, "--help"}):
+	case slices.Equal(args, []string{"-I", "-c", metricCatalogSnippet}):
+		fmt.Fprint(os.Stdout, `[{"kind":"contains","type":"heuristic","supported":true}]`)
+	case len(args) == 4 && args[2] == ValidatorSnippet:
+	case len(args) == 10 && args[2] == onboardBootstrap:
+	default:
+		os.Exit(97)
+	}
+	os.Exit(0)
+}
+
+func TestRunnerDefaultsBindEveryWorkflowToCustomHome(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range runnerLayouts(t.TempDir()) {
+		t.Run(fmt.Sprintf("layout-%d", i), func(t *testing.T) {
+			home := t.TempDir()
+			layout := runnerLayouts(home)[i]
+			if err := os.MkdirAll(filepath.Dir(layout.Python), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{layout.Python, layout.AIEvals} {
+				if err := os.Link(executable, path); err != nil {
+					source, err := os.Open(executable)
+					if err != nil {
+						t.Fatal(err)
+					}
+					dest, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o755)
+					if err != nil {
+						_ = source.Close()
+						t.Fatal(err)
+					}
+					_, copyErr := io.Copy(dest, source)
+					_ = source.Close()
+					closeErr := dest.Close()
+					if copyErr != nil || closeErr != nil {
+						t.Fatalf("copy helper: %v, %v", copyErr, closeErr)
+					}
+				}
+			}
+			metrics, err := metricCatalog(home, nil)
+			if err != nil || len(metrics) != 1 {
+				t.Fatalf("custom-home metrics: %s, %v", metrics, err)
+			}
+			if _, err := os.Stat(handshakePath(home)); !os.IsNotExist(err) {
+				t.Fatal("metric lookup wrote a handshake")
+			}
+			if got, err := EnsureRunner(home, nil, nil); err != nil || got != layout {
+				t.Fatalf("custom-home EnsureRunner() = %+v, %v", got, err)
+			}
+			if got, err := VerifyRunner(home, nil); err != nil || got != layout {
+				t.Fatalf("custom-home VerifyRunner() = %+v, %v", got, err)
+			}
+			root := t.TempDir()
+			if code, err := runAgent(context.Background(), home, root, "agent", "local", nil, nil, nil); err != nil || code != 0 {
+				t.Fatalf("custom-home runAgent() = %d, %v", code, err)
+			}
+			writeUploadFile(t, filepath.Join(root, "agents", "agent", "agent.yaml"), "identifier: agent\n")
+			if _, err := buildValidatedUploadArchive(context.Background(), root, DefaultLimits(), home, nil, nil); err != nil {
+				t.Fatalf("custom-home upload: %v", err)
+			}
+		})
 	}
 }
 

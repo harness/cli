@@ -87,7 +87,7 @@ func runAgent(ctx context.Context, home, root, agent, environment string, envNam
 		return 2, err
 	}
 	if run == nil {
-		run = runnerCommand(ctx)
+		run = runnerCommand(ctx, home)
 	}
 	v1Tree, err := treeRequiresV1Runner(root)
 	if err != nil {
@@ -145,6 +145,9 @@ func setupWorkflow(ctx *cmdctx.Ctx) error {
 var metricCatalogSnippet string
 
 func metricCatalog(home string, run CommandFunc) ([]json.RawMessage, error) {
+	if run == nil {
+		run = runnerCommand(context.Background(), home)
+	}
 	layout, err := verifyRunner(home, run, false)
 	if err != nil {
 		return nil, err
@@ -202,7 +205,8 @@ func metricsWorkflow(ctx *cmdctx.Ctx) error {
 	if ctx.ParentId != "" {
 		return fmt.Errorf("the onboarding metric catalog does not accept a parent ID")
 	}
-	report, err := metricCatalog(RunnerHome(), runnerCommand(ctx.Context))
+	home := RunnerHome()
+	report, err := metricCatalog(home, runnerCommand(ctx.Context, home))
 	if err != nil {
 		return err
 	}
@@ -240,12 +244,6 @@ func printOnboardingJSON(value any) error {
 	return encoder.Encode(value)
 }
 
-func runnerCommand(ctx context.Context) CommandFunc {
-	return func(name string, args []string, env []string, dir string) (CommandResult, error) {
-		return defaultCommandContext(ctx, name, args, env, dir)
-	}
-}
-
 func stageWorkflow(ctx *cmdctx.Ctx) error {
 	repo, err := workflowRepo(ctx)
 	if err != nil {
@@ -276,13 +274,14 @@ func stageWorkflow(ctx *cmdctx.Ctx) error {
 	if candidate.Wire == nil {
 		candidate = candidate.WithOverrides(override)
 	}
+	home := RunnerHome()
 	code, err := WriteCandidate(WriteOptions{
 		Repo:      repo,
 		Candidate: candidate,
 		Confirm:   cmdctx.GetBool(ctx.FlagValues, "confirm"),
-		Run:       runnerCommand(ctx.Context),
+		Run:       runnerCommand(ctx.Context, home),
 		VerifyRunner: func(_ string, run CommandFunc) (RunnerLayout, error) {
-			return VerifyRunner(RunnerHome(), run)
+			return VerifyRunner(home, run)
 		},
 		ResolveMetrics: resolveMetricDefinitions,
 		Stdout:         os.Stdout,

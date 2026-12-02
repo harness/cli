@@ -4,6 +4,7 @@
 package aievals
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/harness/cli/v3/pkg/hbase"
@@ -64,10 +66,10 @@ func PinMismatchRemediation(home, found string) string {
 // is reported and left in place.
 func EnsureRunner(home string, look func(string) (string, error), run CommandFunc) (RunnerLayout, error) {
 	if look == nil {
-		look = exec.LookPath
+		look = lookupRunnerTool
 	}
 	if run == nil {
-		run = defaultCommand
+		run = runnerCommand(context.Background(), home)
 	}
 	if layout, ok := installedLayout(home); ok {
 		if err := requirePinned(home, layout, run); err != nil {
@@ -129,7 +131,7 @@ func VerifyRunner(home string, run CommandFunc) (RunnerLayout, error) {
 
 func verifyRunner(home string, run CommandFunc, persistHandshake bool) (RunnerLayout, error) {
 	if run == nil {
-		run = defaultCommand
+		run = runnerCommand(context.Background(), home)
 	}
 	layout, ok := installedLayout(home)
 	if !ok {
@@ -163,7 +165,7 @@ func verifyRunner(home string, run CommandFunc, persistHandshake bool) (RunnerLa
 }
 
 func requirePinned(home string, layout RunnerLayout, run CommandFunc) error {
-	probed, err := run(layout.Python, []string{"-c", "import importlib.metadata as m; print(m.version('" + RunnerPackage + "'))"}, nil, "")
+	probed, err := run(layout.Python, []string{"-c", runnerVersionProbe}, nil, "")
 	if err != nil {
 		return err
 	}
@@ -177,12 +179,15 @@ func requirePinned(home string, layout RunnerLayout, run CommandFunc) error {
 	return nil
 }
 
-func installedLayout(home string) (RunnerLayout, bool) {
-	candidates := []RunnerLayout{
+func runnerLayouts(home string) []RunnerLayout {
+	return []RunnerLayout{
 		{Home: home, Python: pythonBin(home), AIEvals: bin(home, "ai-evals")},
 		{Home: home, Python: filepath.Join(home, "venvs", RunnerPackage, runnerBinName(), pythonName()), AIEvals: filepath.Join(home, "venvs", RunnerPackage, runnerBinName(), "ai-evals"+exeSuffix())},
 	}
-	for _, layout := range candidates {
+}
+
+func installedLayout(home string) (RunnerLayout, bool) {
+	for _, layout := range runnerLayouts(home) {
 		if fileExists(layout.Python) && fileExists(layout.AIEvals) {
 			return layout, true
 		}
@@ -280,31 +285,148 @@ func selectedRunnerEnv(names []string) ([]string, error) {
 	return env, nil
 }
 
-func defaultCommand(name string, args []string, env []string, dir string) (CommandResult, error) {
-	return defaultCommandContext(context.Background(), name, args, env, dir)
+const runnerVersionProbe = "import importlib.metadata as m; print(m.version('" + RunnerPackage + "'))"
+
+// Only approveRunnerCommand may construct this type in production. It is not a
+// general subprocess API: every executable and argument shape is runner-owned.
+type approvedRunnerCommand struct {
+	path string
+	args []string
+	env  []string
+	dir  string
 }
 
-func defaultCommandContext(ctx context.Context, name string, args []string, env []string, dir string) (CommandResult, error) {
+func runnerCommand(ctx context.Context, home string) CommandFunc {
+	return func(name string, args []string, env []string, dir string) (CommandResult, error) {
+		approved, err := approveRunnerCommand(home, name, args, env, dir)
+		if err != nil {
+			return CommandResult{}, err
+		}
+		return approved.execute(ctx)
+	}
+}
+
+func absoluteRunnerPath(path string) bool {
+	return filepath.IsAbs(path) && filepath.Clean(path) == path && !strings.ContainsRune(path, 0)
+}
+
+func lookupRunnerTool(name string) (string, error) {
+	switch name {
+	case "uv":
+		return exec.LookPath("uv")
+	case "pipx":
+		return exec.LookPath("pipx")
+	case "python3":
+		return exec.LookPath("python3")
+	case "python":
+		return exec.LookPath("python")
+	default:
+		return "", fmt.Errorf("unsupported runner tool")
+	}
+}
+
+func approveRunnerCommand(home, name string, args, env []string, dir string) (approvedRunnerCommand, error) {
+	reject := func() (approvedRunnerCommand, error) {
+		return approvedRunnerCommand{}, fmt.Errorf("command is outside the pinned runner policy")
+	}
+	if !absoluteRunnerPath(home) || (dir != "" && !absoluteRunnerPath(dir)) {
+		return reject()
+	}
+	allowed := false
+	for _, layout := range runnerLayouts(home) {
+		switch name {
+		case layout.Python:
+			switch {
+			case slices.Equal(args, []string{"-c", runnerVersionProbe}),
+				slices.Equal(args, []string{"-I", "-c", metricCatalogSnippet}):
+				allowed = len(env) == 0 && dir == ""
+			case len(args) == 4 && slices.Equal(args[:3], []string{"-I", "-c", ValidatorSnippet}):
+				allowed = absoluteRunnerPath(args[3]) && len(env) == 0
+			case len(args) == 10 && slices.Equal(args[:4], []string{"-I", "-c", onboardBootstrap, OnboardCommand}):
+				allowed = args[4] == "--root" && absoluteRunnerPath(args[5]) &&
+					args[6] == "--agent" && identifierPattern.MatchString(args[7]) &&
+					args[8] == "--environment" && identifierPattern.MatchString(args[9]) &&
+					dir == filepath.Dir(args[5]) && validRunnerApplicationEnv(env)
+			}
+		case layout.AIEvals:
+			allowed = slices.Equal(args, []string{OnboardCommand, "--help"}) && len(env) == 0 && dir == ""
+		}
+	}
+	if name == "uv" || name == "pipx" {
+		pin := RunnerPackage + "==" + RunnerVersion
+		if name == "uv" {
+			allowed = dir == "" && len(env) == 0 && (slices.Equal(args, []string{"venv", home}) ||
+				slices.Equal(args, []string{"pip", "install", "--python", pythonBin(home), pin}))
+		} else {
+			allowed = dir == "" && slices.Equal(args, []string{"install", pin}) &&
+				slices.Equal(env, []string{"PIPX_HOME=" + home, "PIPX_BIN_DIR=" + filepath.Join(home, runnerBinName())})
+		}
+		if !allowed {
+			return reject()
+		}
+		resolved, err := lookupRunnerTool(name)
+		// LookPath can find a relative PATH entry, including the current directory.
+		if err != nil || !absoluteRunnerPath(resolved) {
+			return reject()
+		}
+		name = resolved
+	}
+	if !allowed {
+		return reject()
+	}
+	return approvedRunnerCommand{path: name, args: slices.Clone(args), env: sanitizedRunnerEnv(env), dir: dir}, nil
+}
+
+func validRunnerApplicationEnv(env []string) bool {
+	for _, entry := range env {
+		name, _, ok := strings.Cut(entry, "=")
+		upper := strings.ToUpper(name)
+		if !ok || !runnerEnvName.MatchString(name) ||
+			strings.HasPrefix(upper, "HARNESS_") || strings.HasPrefix(upper, "PYTHON") ||
+			strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_") {
+			return false
+		}
+	}
+	return true
+}
+
+func (approved approvedRunnerCommand) execute(ctx context.Context) (CommandResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
-	if dir != "" {
-		cmd.Dir = dir
+	if cause := context.Cause(ctx); cause != nil {
+		return CommandResult{}, cause
 	}
-	cmd.Env = sanitizedRunnerEnv(env)
-	out, err := cmd.Output()
-	result := CommandResult{Stdout: string(out)}
-	if err == nil {
-		return result, nil
+	var stdout, stderr bytes.Buffer
+	cmd := &exec.Cmd{
+		Path: approved.path, Args: append([]string{approved.path}, approved.args...),
+		Env: approved.env, Dir: approved.dir, Stdout: &stdout, Stderr: &stderr,
+	}
+	if err := cmd.Start(); err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return CommandResult{}, cause
+		}
+		return CommandResult{}, err
+	}
+	finished, supervised := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(supervised)
+		select {
+		case <-ctx.Done():
+			_ = cmd.Process.Kill()
+		case <-finished:
+		}
+	}()
+	err := cmd.Wait()
+	close(finished)
+	<-supervised
+	result := CommandResult{Stdout: stdout.String(), Stderr: stderr.String()}
+	if exit, ok := err.(*exec.ExitError); ok {
+		result.Code = exit.ExitCode()
+		err = nil
 	}
 	if cause := context.Cause(ctx); cause != nil {
 		return result, cause
-	}
-	if exit, ok := err.(*exec.ExitError); ok {
-		result.Code = exit.ExitCode()
-		result.Stderr = string(exit.Stderr)
-		return result, nil
 	}
 	return result, err
 }

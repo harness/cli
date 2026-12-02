@@ -433,6 +433,9 @@ func buildValidatedUploadArchive(ctx context.Context, root string, limits Limits
 	if verify == nil {
 		verify = VerifyRunner
 	}
+	if run == nil {
+		run = runnerCommand(ctx, runnerHome)
+	}
 	layout, err := verify(runnerHome, run)
 	if cause := context.Cause(ctx); cause != nil {
 		return nil, cause
@@ -460,9 +463,7 @@ func validateUploadSnapshot(ctx context.Context, files []uploadFile, layout Runn
 		return fmt.Errorf("pinned onboarding validator is unavailable")
 	}
 	if run == nil {
-		run = func(name string, args []string, env []string, dir string) (CommandResult, error) {
-			return defaultCommandContext(ctx, name, args, env, dir)
-		}
+		run = runnerCommand(ctx, layout.Home)
 	}
 	temporary, err := os.MkdirTemp("", "aievals-upload-")
 	if err != nil {
@@ -763,10 +764,9 @@ func uploadWorkflow(ctx *cmdctx.Ctx) error {
 	if err != nil {
 		return fmt.Errorf("upload root is invalid")
 	}
-	run := func(name string, args []string, env []string, dir string) (CommandResult, error) {
-		return defaultCommandContext(ctx.Context, name, args, env, dir)
-	}
-	payload, err := buildValidatedUploadArchive(ctx.Context, root, DefaultLimits(), RunnerHome(), VerifyRunner, run)
+	home := RunnerHome()
+	run := runnerCommand(ctx.Context, home)
+	payload, err := buildValidatedUploadArchive(ctx.Context, root, DefaultLimits(), home, VerifyRunner, run)
 	if err != nil {
 		return err
 	}
