@@ -641,7 +641,12 @@ func TestResolveWorkflowRootCanonicalizesRelativeAndAbsolutePaths(t *testing.T) 
 }
 
 func TestTreeRequiresV1RunnerUsesLiteralRootPath(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "evals [] * ?")
+	rootName := "evals [1]"
+	// Windows allows brackets but forbids star/question-mark directory names.
+	if filepath.Separator != '\\' {
+		rootName += " * ?"
+	}
+	root := filepath.Join(t.TempDir(), rootName)
 	writeWorkflowAgent(t, filepath.Join(root, "agents", "agent", "agent.yaml"), fmt.Sprintf("schema_version: %q\n", SchemaVersionV1))
 
 	required, err := treeRequiresV1Runner(root)
