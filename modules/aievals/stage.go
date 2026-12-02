@@ -5,6 +5,7 @@ package aievals
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -55,6 +56,10 @@ const maxProtectedTreeEntries = 10000
 // Stage validates a merged snapshot but publishes only the candidate files.
 // Callers must supply the pinned runner executor; staging never launches an arbitrary binary.
 func Stage(repo string, files map[string]string, python string, run CommandFunc) (StageResult, error) {
+	return stageWithCommitWriter(repo, files, python, run, writeTreeFile)
+}
+
+func stageWithCommitWriter(repo string, files map[string]string, python string, run CommandFunc, writeFile func(string, string, []byte) error) (StageResult, error) {
 	if len(files) == 0 {
 		return StageResult{}, fmt.Errorf("no candidate files to stage")
 	}
@@ -107,7 +112,7 @@ func Stage(repo string, files map[string]string, python string, run CommandFunc)
 		}
 		return StageResult{}, fmt.Errorf("onboarding validator failed: %s", msg)
 	}
-	return commitFiles(destRoot, candidates)
+	return commitFilesWithWriter(destRoot, candidates, writeFile)
 }
 
 func canonicalRepoRoot(repo string) (string, error) {
@@ -117,14 +122,6 @@ func canonicalRepoRoot(repo string) (string, error) {
 	}
 	// Only the selected repo may be an alias; its protected tree must not be.
 	return filepath.EvalSymlinks(absolute)
-}
-
-func commitRepoFiles(repo string, files map[string]string) (StageResult, error) {
-	root, err := canonicalRepoRoot(repo)
-	if err != nil {
-		return StageResult{}, err
-	}
-	return commitFiles(filepath.Join(root, ".harness", "evals"), files)
 }
 
 func snapshotProtectedTree(path string) (map[string]string, error) {
@@ -296,7 +293,14 @@ func writeTreeFile(root, rel string, data []byte) error {
 }
 
 func commitFiles(destRoot string, files map[string]string) (StageResult, error) {
+	return commitFilesWithWriter(destRoot, files, writeTreeFile)
+}
+
+func commitFilesWithWriter(destRoot string, files map[string]string, writeFile func(string, string, []byte) error) (StageResult, error) {
 	var result StageResult
+	if writeFile == nil {
+		return result, fmt.Errorf("staging requires an atomic file writer")
+	}
 	type pending struct {
 		rel  string
 		body string
@@ -326,7 +330,13 @@ func commitFiles(destRoot string, files map[string]string) (StageResult, error) 
 	for rel := range files {
 		rels = append(rels, rel)
 	}
-	sort.Strings(rels)
+	sort.Slice(rels, func(i, j int) bool {
+		iEntry, jEntry := isAgentEntrypoint(rels[i]), isAgentEntrypoint(rels[j])
+		if iEntry != jEntry {
+			return !iEntry
+		}
+		return rels[i] < rels[j]
+	})
 	for _, rel := range rels {
 		body := files[rel]
 		dest := filepath.Join(destRoot, filepath.Clean(rel))
@@ -356,12 +366,92 @@ func commitFiles(destRoot string, files map[string]string) (StageResult, error) 
 		}
 	}
 	for _, item := range writes {
-		if err := writeTreeFile(destRoot, item.rel, []byte(item.body)); err != nil {
-			return result, err
+		if err := writeFile(destRoot, item.rel, []byte(item.body)); err != nil {
+			if !errors.Is(err, os.ErrExist) {
+				return result, err
+			}
+			identical, verifyErr := existingRegularFileMatches(filepath.Join(destRoot, filepath.Clean(item.rel)), item.body)
+			if verifyErr != nil {
+				return result, verifyErr
+			}
+			if !identical {
+				result.Collisions = append(result.Collisions, item.rel)
+				return result, fmt.Errorf("destination appeared during staging and was left unchanged: %s", item.rel)
+			}
+			result.Identical = append(result.Identical, item.rel)
+			continue
 		}
 		result.Wrote = append(result.Wrote, item.rel)
 	}
 	return result, nil
+}
+
+func isAgentEntrypoint(rel string) bool {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	return len(parts) == 3 && parts[0] == "agents" && parts[2] == "agent.yaml"
+}
+
+func existingRegularFileMatches(path, expected string) (bool, error) {
+	if err := ensureNoSymlink(path); err != nil {
+		return false, err
+	}
+	before, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !before.Mode().IsRegular() {
+		return false, fmt.Errorf("staging destination is not a regular file: %s", path)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(before, opened) {
+		_ = file.Close()
+		if err != nil {
+			return false, err
+		}
+		return false, fmt.Errorf("staging destination changed while being checked: %s", path)
+	}
+	if opened.Size() != int64(len(expected)) {
+		if err := file.Close(); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, int64(len(expected))+1))
+	closeErr := file.Close()
+	if readErr != nil {
+		return false, readErr
+	}
+	if closeErr != nil {
+		return false, closeErr
+	}
+	if len(data) != len(expected) || string(data) != expected {
+		return false, nil
+	}
+	if err := ensureNoSymlink(path); err != nil {
+		return false, err
+	}
+	after, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	if !after.Mode().IsRegular() || !os.SameFile(opened, after) {
+		return false, fmt.Errorf("staging destination changed while being checked: %s", path)
+	}
+	return true, nil
+}
+
+func stagingFailureWithPartialWrites(err error, result StageResult) error {
+	if err == nil || len(result.Wrote) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w; already-written files remain in place: %s. Resolve the write error and retry staging; identical files are accepted", err, strings.Join(result.Wrote, ", "))
 }
 
 func ensureNoSymlink(path string) error {

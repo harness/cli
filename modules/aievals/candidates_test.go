@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -404,6 +405,118 @@ func confirmedStageOptions(t *testing.T, repo string, candidate Candidate) Write
 			}
 			return CommandResult{}, nil
 		},
+	}
+}
+
+func TestScanCandidateFromMapsSyntheticInference(t *testing.T) {
+	candidate := RouteCandidate{
+		Method: "POST", Path: "/fallback", Agent: "fallback-agent",
+		ServiceRoot: "services/support", Source: "src/agent.py",
+	}
+	inference := Inference{Evidence: []FieldEvidence{
+		{Field: "method", Value: "GET"},
+		{Field: "endpoint_path", Value: "/v1/chat"},
+		{Field: "port", Value: "8080"},
+		{Field: "request_field", Value: "text"},
+		{Field: "request_fields", Value: "text, metadata.trace_id, invalid field, text"},
+		{Field: "response_path", Value: "output.answer"},
+		{Field: "auth_header", Value: "x-api-key"},
+		{Field: "auth_env", Value: "EVALS_API_KEY"},
+		{Field: "agent_id", Value: "support-bot"},
+		{Field: "test_input_text", Value: "question"},
+		{Field: "test_expected", Value: "answer", Source: "fixture"},
+		{Field: "required_query_params", Value: "version,region"},
+	}}
+
+	got := scanCandidateFrom(candidate, inference)
+	if got.ID != candidate.Identity() || got.agentID != "support-bot" || got.method != "GET" || got.endpoint != "http://127.0.0.1:8080/v1/chat" {
+		t.Fatalf("scanCandidateFrom() identity/endpoint = (%q, %q, %q, %q)", got.ID, got.agentID, got.method, got.endpoint)
+	}
+	if got.requestField != "text" || got.requestFields != "text, metadata.trace_id, invalid field, text" || got.responsePath != "output.answer" || got.inputText != "question" || got.expected != "answer" {
+		t.Fatalf("scanCandidateFrom() omitted inferred candidate fields: %+v", got)
+	}
+	if len(got.Target.RequestTemplate) != 2 || got.Target.RequestTemplate["text"] == nil || got.Target.RequestTemplate["metadata.trace_id"] == nil {
+		t.Fatalf("request template = %v, want only valid selectors", got.Target.RequestTemplate)
+	}
+	if _, ok := got.Target.RequestTemplate["invalid field"]; ok {
+		t.Fatalf("request template retained an invalid selector: %v", got.Target.RequestTemplate)
+	}
+	if auth := got.Target.AuthHeaders["x-api-key"]; !reflect.DeepEqual(auth, map[string]any{"source": "env", "name": "EVALS_API_KEY"}) {
+		t.Fatalf("auth header mapping = %v, want environment-backed x-api-key", auth)
+	}
+	if got.Evidence[0].Summary != "GET /v1/chat; required query parameters version,region" {
+		t.Fatalf("evidence summary = %q", got.Evidence[0].Summary)
+	}
+}
+
+func TestScanCandidateFromRejectsInvalidAuthEnvironmentMapping(t *testing.T) {
+	got := scanCandidateFrom(RouteCandidate{Method: "POST", Path: "/chat"}, Inference{Evidence: []FieldEvidence{
+		{Field: "auth_header", Value: "Authorization"},
+		{Field: "auth_env", Value: "INVALID-NAME"},
+	}})
+	if len(got.Target.AuthHeaders) != 0 {
+		t.Fatalf("invalid environment name produced an auth mapping: %v", got.Target.AuthHeaders)
+	}
+	if got.AsCandidate().AuthEnv != "INVALID-NAME" {
+		t.Fatalf("legacy candidate lost invalid auth env needed for staging validation: %+v", got.AsCandidate())
+	}
+}
+
+func TestScanCandidateFromUsesRouteFallbackWithoutEndpointEvidence(t *testing.T) {
+	candidate := RouteCandidate{Method: "POST", Path: "/v1/chat", Agent: "support"}
+	got := scanCandidateFrom(candidate, Inference{})
+	if got.method != "POST" || got.agentID != "support" || got.endpoint != "" {
+		t.Fatalf("scanCandidateFrom() fallback = method %q, agent %q, endpoint %q", got.method, got.agentID, got.endpoint)
+	}
+	if got.Evidence[0].Summary != "POST /v1/chat" {
+		t.Fatalf("fallback route summary = %q", got.Evidence[0].Summary)
+	}
+}
+
+func TestRequestFieldListNormalizesListedFieldsAndFallsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name, primary, listed string
+		want                  []string
+	}{
+		{name: "listed fields win and deduplicate", primary: "fallback", listed: " text, metadata.trace_id,,text ", want: []string{"text", "metadata.trace_id"}},
+		{name: "empty list falls back to primary", primary: " text ", listed: ", ,", want: []string{"text"}},
+		{name: "no fields", want: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := requestFieldList(tc.primary, tc.listed); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("requestFieldList(%q, %q) = %v, want %v", tc.primary, tc.listed, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRouteSelectionErrorListsSupportedCandidates(t *testing.T) {
+	route := "DELETE /not-supported"
+	candidate := RouteCandidate{Method: "POST", Path: "/v1/chat", ServiceRoot: "services/support", Source: "src/agent.py"}
+	message := routeSelectionError(route, []RouteCandidate{candidate})
+	for _, fragment := range []string{route, "cannot be selected with --route", candidate.Identity()} {
+		if !strings.Contains(message, fragment) {
+			t.Errorf("route selection error %q does not include %q", message, fragment)
+		}
+	}
+	if message := routeSelectionError(route, nil); strings.Contains(message, "supported candidates are") {
+		t.Fatalf("route selection error without candidates listed an empty candidate set: %q", message)
+	}
+}
+
+func TestScanCandidateAsCandidateMapsLegacyFields(t *testing.T) {
+	scan := ScanCandidate{
+		agentID: "support", endpoint: "https://example.test/chat", method: "POST",
+		requestField: "text", requestFields: "text,region", responsePath: "output.answer",
+		authHeader: "Authorization", authEnv: "EVALS_TOKEN", inputText: "question", expected: "answer",
+	}
+	want := Candidate{
+		AgentID: "support", EndpointURL: "https://example.test/chat", Method: "POST",
+		RequestField: "text", RequestFields: "text,region", ResponsePath: "output.answer",
+		AuthHeader: "Authorization", AuthEnv: "EVALS_TOKEN", InputText: "question", Expected: "answer",
+	}
+	if got := scan.AsCandidate(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("AsCandidate() = %+v, want %+v", got, want)
 	}
 }
 

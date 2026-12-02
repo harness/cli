@@ -5,9 +5,11 @@ package aievals
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -61,6 +63,141 @@ func TestCommitFilesChecksCollisionsBeforeWriting(t *testing.T) {
 	}
 	if content, readErr := os.ReadFile(filepath.Join(root, "agents", "existing.yaml")); readErr != nil || string(content) != "user content" {
 		t.Fatalf("collision changed existing file: %q (%v)", content, readErr)
+	}
+}
+
+func TestCommitFilesWritesAgentEntrypointLastAndReportsPartialWrites(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeErr := errors.New("injected asset write failure")
+	files := map[string]string{
+		"agents/support/agent.yaml": "agent",
+		"datasets/support.jsonl":    "dataset",
+		"metric-sets/support.yaml":  "metric set",
+	}
+	var attempted []string
+	result, err := commitFilesWithWriter(root, files, func(root, rel string, data []byte) error {
+		attempted = append(attempted, rel)
+		if rel == "metric-sets/support.yaml" {
+			return writeErr
+		}
+		return writeTreeFile(root, rel, data)
+	})
+	if !errors.Is(err, writeErr) {
+		t.Fatalf("commitFilesWithWriter() error = %v, want injected write failure", err)
+	}
+	if want := []string{"datasets/support.jsonl", "metric-sets/support.yaml"}; !reflect.DeepEqual(attempted, want) {
+		t.Fatalf("write order = %v, want %v", attempted, want)
+	}
+	if want := []string{"datasets/support.jsonl"}; !reflect.DeepEqual(result.Wrote, want) {
+		t.Fatalf("partial StageResult.Wrote = %v, want %v", result.Wrote, want)
+	}
+	if _, err := os.Stat(filepath.Join(root, "agents/support/agent.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("failed asset publication activated the agent entrypoint: %v", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(root, "datasets/support.jsonl")); err != nil || string(body) != "dataset" {
+		t.Fatalf("successful partial asset = %q, %v", body, err)
+	}
+}
+
+func TestCommitFilesAcceptsIdenticalConcurrentWriteAndRetry(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rel, body = "datasets/support.jsonl", "same content"
+	writer := func(root, rel string, data []byte) error {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			return err
+		}
+		return os.ErrExist
+	}
+	result, err := commitFilesWithWriter(root, map[string]string{rel: body}, writer)
+	if err != nil || len(result.Wrote) != 0 || !reflect.DeepEqual(result.Identical, []string{rel}) {
+		t.Fatalf("concurrent identical commit = %+v, %v", result, err)
+	}
+	result, err = commitFiles(root, map[string]string{rel: body})
+	if err != nil || len(result.Wrote) != 0 || !reflect.DeepEqual(result.Identical, []string{rel}) {
+		t.Fatalf("idempotent retry = %+v, %v", result, err)
+	}
+}
+
+func TestCommitFilesRejectsCompetingDifferentFileOrSymlink(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		symlink bool
+	}{
+		{name: "different regular file"},
+		{name: "symlink with identical target bytes", symlink: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			outside := t.TempDir()
+			const rel, body = "datasets/support.jsonl", "candidate content"
+			competitor := "competing content"
+			if tc.symlink {
+				competitor = body
+			}
+			writer := func(root, rel string, _ []byte) error {
+				path := filepath.Join(root, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					return err
+				}
+				if tc.symlink {
+					target := filepath.Join(outside, "winner.jsonl")
+					if err := os.WriteFile(target, []byte(competitor), 0o644); err != nil {
+						return err
+					}
+					if err := os.Symlink(target, path); err != nil {
+						return err
+					}
+				} else if err := os.WriteFile(path, []byte(competitor), 0o644); err != nil {
+					return err
+				}
+				return os.ErrExist
+			}
+			result, err := commitFilesWithWriter(root, map[string]string{rel: body}, writer)
+			if err == nil || len(result.Wrote) != 0 || len(result.Identical) != 0 {
+				t.Fatalf("competing destination = %+v, %v; want rejection", result, err)
+			}
+			path := filepath.Join(root, filepath.FromSlash(rel))
+			if tc.symlink {
+				info, statErr := os.Lstat(path)
+				if statErr != nil || info.Mode()&os.ModeSymlink == 0 {
+					t.Fatalf("competing symlink changed: %v, %v", info, statErr)
+				}
+			} else if content, readErr := os.ReadFile(path); readErr != nil || string(content) != competitor {
+				t.Fatalf("competing file changed to %q: %v", content, readErr)
+			}
+			if tc.symlink {
+				content, readErr := os.ReadFile(filepath.Join(outside, "winner.jsonl"))
+				if readErr != nil || string(content) != body {
+					t.Fatalf("symlink target changed to %q: %v", content, readErr)
+				}
+			}
+		})
+	}
+}
+
+func TestStagingFailureReportsRetainedWrites(t *testing.T) {
+	cause := errors.New("write failed")
+	got := stagingFailureWithPartialWrites(cause, StageResult{Wrote: []string{"datasets/support.jsonl"}})
+	for _, fragment := range []string{"write failed", "datasets/support.jsonl", "remain in place", "retry staging", "identical files are accepted"} {
+		if !strings.Contains(got.Error(), fragment) {
+			t.Errorf("staging failure %q does not include %q", got, fragment)
+		}
+	}
+	if !errors.Is(got, cause) {
+		t.Fatalf("wrapped staging error lost cause: %v", got)
 	}
 }
 
@@ -221,6 +358,55 @@ func TestWriteTreeFileRejectsSymlinkedParent(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(outside, "agent.yaml")); !os.IsNotExist(statErr) {
 		t.Fatalf("symlink target was written: %v", statErr)
+	}
+}
+
+func TestStageFailureWithSDKLeavesExistingTreeValidAndNewAgentUnpublished(t *testing.T) {
+	python := os.Getenv("AIEVALS_METRIC_CATALOG_PYTHON")
+	if python == "" {
+		t.Skip("set AIEVALS_METRIC_CATALOG_PYTHON to Python with harness-evals==0.29.4")
+	}
+	runPython := func(name string, args []string, _ []string, dir string) (CommandResult, error) {
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			return CommandResult{Code: 1, Stderr: string(output)}, nil
+		}
+		return CommandResult{}, nil
+	}
+	repo := t.TempDir()
+	existing, err := sdkStageCandidateFiles(t, "existing-agent", "datasets/existing.jsonl", "metric-sets/existing.yaml", "existing-dataset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Stage(repo, existing, python, runPython); err != nil {
+		t.Fatalf("stage valid existing tree: %v", err)
+	}
+	candidate, err := sdkStageCandidateFiles(t, "new-agent", "datasets/new-agent.jsonl", "metric-sets/new-agent.yaml", "new-dataset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeErr := errors.New("injected metric asset write failure")
+	result, err := stageWithCommitWriter(repo, candidate, python, runPython, func(root, rel string, data []byte) error {
+		if rel == "metric-sets/new-agent.yaml" {
+			return writeErr
+		}
+		return writeTreeFile(root, rel, data)
+	})
+	if !errors.Is(err, writeErr) || !reflect.DeepEqual(result.Wrote, []string{"datasets/new-agent.jsonl"}) {
+		t.Fatalf("failed Stage() = %+v, %v; want retained dataset and asset failure", result, err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".harness", "evals", "agents", "new-agent", "agent.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("failed asset publication left the new agent entrypoint: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".harness", "evals", "agents", "existing-agent", "agent.yaml")); err != nil {
+		t.Fatalf("existing agent entrypoint was not preserved: %v", err)
+	}
+	args := ValidatorArgs(python, filepath.Join(repo, ".harness", "evals"))
+	validated, err := runPython(args[0], args[1:], nil, repo)
+	if err != nil || validated.Code != 0 {
+		t.Fatalf("existing onboarding tree no longer validates after partial write: %+v, %v", validated, err)
 	}
 }
 

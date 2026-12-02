@@ -5,6 +5,8 @@ package aievals
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,8 +41,13 @@ func TestSkillCommandsUseTheApprovedRootForEveryRunAndUpload(t *testing.T) {
 	}
 	commands := 0
 	for _, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, "harness execute eval_onboarding:stage --confirm") && !strings.Contains(line, "--repo \"<repository>\"") {
-			t.Errorf("stage command does not use the selected repository: %s", line)
+		if strings.Contains(line, "harness execute eval_onboarding:stage --confirm") {
+			if !strings.Contains(line, "--repo \"<repository>\"") {
+				t.Errorf("stage command does not use the selected repository: %s", line)
+			}
+			if !strings.Contains(line, "--file <path>") {
+				t.Errorf("stage command does not pass the confirmed candidate file: %s", line)
+			}
 		}
 		if !strings.Contains(line, "harness execute eval_onboarding:run") && !strings.Contains(line, "harness create eval_onboarding:archive") {
 			continue
@@ -188,6 +195,156 @@ func TestWriteSkillAtomicPreservesExistingContent(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWriteSkillAtomicFallsBackWhenHardLinksAreUnsupported(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	payload := []byte("published through exclusive create")
+	linkCalls := 0
+	err := writeSkillAtomicWithLink(path, payload, func(_, _ string) error {
+		linkCalls++
+		return fmt.Errorf("link: %w", errors.ErrUnsupported)
+	})
+	if err != nil {
+		t.Fatalf("unsupported hard link should use exclusive create: %v", err)
+	}
+	if linkCalls != 1 {
+		t.Fatalf("hard link called %d times, want one unsupported result", linkCalls)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("fallback contents = %q, err=%v", got, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0o644 {
+			t.Fatalf("fallback permissions = %v, err=%v; want 644", info, err)
+		}
+	}
+}
+
+func TestWriteSkillAtomicDoesNotFallbackForPermissionErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	linkCalls := 0
+	wantErr := fmt.Errorf("link: %w", os.ErrPermission)
+	err := writeSkillAtomicWithLink(path, []byte("skill"), func(_, _ string) error {
+		linkCalls++
+		return wantErr
+	})
+	if !errors.Is(err, os.ErrPermission) || linkCalls != 1 {
+		t.Fatalf("writeSkillAtomicWithLink() = %v after %d link calls; want permission error without fallback", err, linkCalls)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("permission failure created a destination: %v", err)
+	}
+}
+
+func TestWriteSkillAtomicUnsupportedFallbackPreservesConcurrentFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		content     []byte
+		wantErrText string
+	}{
+		{name: "identical", content: []byte(SkillText())},
+		{name: "customized", content: []byte("customized skill"), wantErrText: "different content"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "SKILL.md")
+			var originalMode os.FileMode
+			err := writeSkillAtomicWithLink(path, []byte(SkillText()), func(_, destination string) error {
+				if err := os.WriteFile(destination, tc.content, 0o600); err != nil {
+					return err
+				}
+				info, err := os.Stat(destination)
+				if err != nil {
+					return err
+				}
+				originalMode = info.Mode().Perm()
+				return fmt.Errorf("link: %w", errors.ErrUnsupported)
+			})
+			if tc.wantErrText == "" {
+				if err != nil {
+					t.Fatalf("identical concurrent file should be a no-op: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErrText) || !strings.Contains(err.Error(), "refusing to overwrite") {
+				t.Fatalf("customized concurrent file error = %v, want a no-overwrite error", err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(got, tc.content) {
+				t.Fatalf("concurrent file changed: got %q, err=%v", got, err)
+			}
+			if runtime.GOOS != "windows" {
+				info, err := os.Stat(path)
+				if err != nil || info.Mode().Perm() != originalMode {
+					t.Fatalf("concurrent file mode changed: info=%v err=%v", info, err)
+				}
+			}
+		})
+	}
+}
+
+func TestWriteSkillAtomicUnsupportedFallbackPreservesSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation may require elevated permissions on Windows")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "SKILL.md")
+	target := filepath.Join(dir, "customized.md")
+	if err := os.WriteFile(target, []byte("customized target"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := writeSkillAtomicWithLink(path, []byte(SkillText()), func(_, destination string) error {
+		if err := os.Symlink(target, destination); err != nil {
+			return err
+		}
+		return errors.ErrUnsupported
+	})
+	if err == nil || !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Fatalf("symlink fallback error = %v, want a no-overwrite error", err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("destination symlink was replaced: info=%v err=%v", info, err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "customized target" {
+		t.Fatalf("symlink target changed: got %q err=%v", got, err)
+	}
+}
+
+func TestWriteSkillAtomicUnsupportedFallbackDoesNotReplaceConcurrentPublisher(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	payloads := [][]byte{[]byte("first complete fallback"), []byte("second complete fallback")}
+	start := make(chan struct{})
+	results := make(chan error, len(payloads))
+	for _, payload := range payloads {
+		payload := payload
+		go func() {
+			<-start
+			results <- writeSkillAtomicWithLink(path, payload, func(_, _ string) error {
+				return errors.ErrUnsupported
+			})
+		}()
+	}
+	close(start)
+	var successes, failures int
+	for range payloads {
+		if err := <-results; err == nil {
+			successes++
+		} else {
+			if !strings.Contains(err.Error(), "refusing to overwrite") {
+				t.Fatalf("concurrent fallback publisher error = %v, want a no-overwrite error", err)
+			}
+			failures++
+		}
+	}
+	if successes != 1 || failures != 1 {
+		t.Fatalf("concurrent fallback results: successes=%d failures=%d, want one each", successes, failures)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || (string(got) != string(payloads[0]) && string(got) != string(payloads[1])) {
+		t.Fatalf("fallback destination is not one complete version: got %q err=%v", got, err)
 	}
 }
 

@@ -114,6 +114,10 @@ func safeDetectedSkillPath(repo, dest string) bool {
 }
 
 func writeSkillAtomic(path string, data []byte) error {
+	return writeSkillAtomicWithLink(path, data, os.Link)
+}
+
+func writeSkillAtomicWithLink(path string, data []byte, link func(string, string) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -142,10 +146,21 @@ func writeSkillAtomic(path string, data []byte) error {
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		// The temporary file is in the same directory, so linking publishes it without replacing a concurrent destination.
-		if err := os.Link(tmpName, path); err == nil {
+		linkErr := link(tmpName, path)
+		if linkErr == nil {
 			return nil
-		} else if !errors.Is(err, os.ErrExist) {
-			return err
+		}
+		if !errors.Is(linkErr, os.ErrExist) {
+			if !errors.Is(linkErr, errors.ErrUnsupported) {
+				return linkErr
+			}
+			created, err := createSkillExclusive(path, data)
+			if err != nil {
+				return err
+			}
+			if created {
+				return nil
+			}
 		}
 		if identical, err := existingSkillMatches(path, data); err != nil {
 			return err
@@ -154,6 +169,33 @@ func writeSkillAtomic(path string, data []byte) error {
 		}
 	}
 	return fmt.Errorf("skill destination %q kept changing while publishing; refusing to overwrite", path)
+}
+
+// createSkillExclusive preserves no-overwrite behavior where hard links are unsupported.
+// Unlike link publication, readers may see partial content while it writes.
+func createSkillExclusive(path string, data []byte) (bool, error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	n, err := file.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	if err == nil {
+		err = file.Chmod(0o644)
+	}
+	if err != nil {
+		_ = file.Close()
+		return true, err
+	}
+	if err := file.Close(); err != nil {
+		return true, err
+	}
+	return true, nil
 }
 
 func existingSkillMatches(path string, data []byte) (bool, error) {

@@ -800,7 +800,7 @@ func writeV1Candidate(opts WriteOptions) (int, error) {
 	}
 	result, err = Stage(opts.Repo, files, python, opts.Run)
 	if err != nil {
-		return 1, err
+		return 1, stagingFailureWithPartialWrites(err, result)
 	}
 	for _, rel := range result.Wrote {
 		fmt.Fprintf(stdout, "wrote %s\n", rel)
