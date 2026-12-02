@@ -12,6 +12,22 @@ import (
 	"testing"
 )
 
+func TestSkillDocumentsExplicitApplicationEnvironmentOnly(t *testing.T) {
+	text := SkillText()
+	for _, want := range []string{
+		"If the user approves archive upload, use the prompt header's `harness auth login` command",
+		"Repeat `--env NAME` for each approved application variable.",
+		"Harness credentials are not passed to the runner.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("embedded skill is missing credential-boundary guidance: %s", want)
+		}
+	}
+	if strings.Contains(text, "A PAT or SAT is passed to the runner") {
+		t.Error("embedded skill still instructs the agent to forward Harness credentials")
+	}
+}
+
 func TestPlaceSkillSelectsOneDetectedAgentDirectory(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repo, ".cursor"), 0o755); err != nil {

@@ -157,6 +157,225 @@ func TestScanStagedValueRejectsNestedCaseCredentialFields(t *testing.T) {
 	}
 }
 
+func TestCredentialSchemeValues(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{"basic agent prose", "Basic Support Agent", ""},
+		{"basic question prose", "Basic math question", ""},
+		{"bearer prose", "The bearer of this message", ""},
+		{"short bearer token", "Bearer x", "credential_value"},
+		{"short basic token", "Basic eDp5", "credential_value"},
+		{"minimal basic token", "Basic x", "credential_value"},
+		{"case insensitive", "bEaReR x", "credential_value"},
+		{"surrounding whitespace", " \tBasic eDp5\n", "credential_value"},
+		{"token68 punctuation", "Bearer a._~+/-=", "credential_value"},
+		{"embedded authorization", "Use Authorization: Bearer x", "credential_value"},
+		{"embedded assignment", "Use api_key=x", "credential_value"},
+		{"provider prefix", "sk-fixture", "credential_value"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertCredentialValidation(t, validateLiteralValue(test.value, "value"), test.want, test.value)
+		})
+	}
+}
+
+func TestValidateV1HeadersCredentials(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		headers map[string]any
+		want    string
+	}{
+		{"ordinary header", map[string]any{"Content-Type": "application/json"}, ""},
+		{"ordinary prose", map[string]any{"X-Role": "Basic Support Agent"}, ""},
+		{"env credential", map[string]any{"Authorization": map[string]any{"source": "env", "name": "TEST_TOKEN"}}, ""},
+		{"harness secret credential", map[string]any{"X-Api-Key": map[string]any{"source": "harness_secret", "ref": "account.test-key", "env": "TEST_KEY"}}, ""},
+		{"input header", map[string]any{"X-Request": map[string]any{"source": "input", "template": "{{input.id}}"}}, ""},
+		{"literal header", map[string]any{"X-Role": map[string]any{"source": "literal", "value": "Basic math question"}}, ""},
+		{"literal credential", map[string]any{"Authorization": "fixture-private"}, "cannot carry a literal credential"},
+		{"wrapped credential", map[string]any{"X-Api-Key": map[string]any{"source": "literal", "value": "fixture-private"}}, "cannot carry a literal credential"},
+		{"input credential", map[string]any{"Authorization": map[string]any{"source": "input", "selector": "token"}}, "cannot carry a literal credential"},
+		{"invalid env", map[string]any{"Authorization": map[string]any{"source": "env", "name": "fixture-private!"}}, "environment variable name"},
+		{"invalid secret", map[string]any{"Authorization": map[string]any{"source": "harness_secret", "ref": "account.test-key", "value": "fixture-private"}}, "cannot contain a value"},
+		{"wrapped secret value", map[string]any{"X-Note": map[string]any{"source": "literal", "value": "Bearer x"}}, "credential_value"},
+		{"secret value", map[string]any{"X-Note": "Bearer x"}, "credential_value"},
+		{"non string header", map[string]any{"X-Note": true}, "must be a string"},
+		{"invalid header name", map[string]any{"Bearer x": "fixture-private"}, "<redacted> must be an HTTP header name"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertCredentialValidation(t, validateV1Headers(test.headers, "target.headers"), test.want, "fixture-private", "Bearer x")
+		})
+	}
+}
+
+func TestValidateQueryParamsCredentials(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"absent", nil, ""},
+		{"scalars", map[string]any{"count": 1, "enabled": true, "empty": nil, "role": "Basic Support Agent"}, ""},
+		{"env", map[string]any{"region": map[string]any{"source": "env", "name": "TEST_REGION"}}, ""},
+		{"literal", map[string]any{"q": map[string]any{"source": "literal", "value": "Basic math question"}}, ""},
+		{"credential name", map[string]any{"api_key": "fixture-private"}, "target.query_params.[redacted] is a credential query parameter"},
+		{"credential env", map[string]any{"api_key": map[string]any{"source": "env", "name": "TEST_KEY"}}, "credential query parameter"},
+		{"secret value", map[string]any{"note": "Bearer x"}, "credential_value"},
+		{"literal secret", map[string]any{"note": map[string]any{"source": "literal", "value": "Basic eDp5"}}, "credential_value"},
+		{"harness secret", map[string]any{"note": map[string]any{"source": "harness_secret", "ref": "account.test-key"}}, "cannot reference a Harness secret"},
+		{"input source", map[string]any{"q": map[string]any{"source": "input", "selector": "text"}}, "cannot use an input or metadata template"},
+		{"metadata source", map[string]any{"q": map[string]any{"source": "metadata", "selector": "id"}}, "cannot use an input or metadata template"},
+		{"input template", map[string]any{"q": "{{input.text}}"}, "cannot use an input or metadata template"},
+		{"literal template", map[string]any{"q": map[string]any{"source": "literal", "value": "{{env.TEST_REGION}}"}}, "literal_template"},
+		{"invalid env", map[string]any{"q": map[string]any{"source": "env", "name": "fixture-private!"}}, "environment variable name"},
+		{"nested credential", map[string]any{"note": map[string]any{"password": "fixture-private"}}, "target.query_params.note.[redacted]: credential_field"},
+		{"list", map[string]any{"q": []any{"hello"}}, "Objects and lists are not query parameters"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertCredentialValidation(t, validateQueryParams(test.value, "target.query_params"), test.want, "api_key", "password", "fixture-private", "Bearer x", "Basic eDp5")
+		})
+	}
+}
+
+func TestValidateAuthHeadersCredentials(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		value    any
+		existing map[string]any
+		want     string
+	}{
+		{name: "absent"},
+		{name: "env", value: map[string]any{"Authorization": map[string]any{"source": "env", "name": "TEST_TOKEN"}}},
+		{name: "harness secret", value: map[string]any{"X-Api-Key": map[string]any{"source": "harness_secret", "ref": "account.test-key"}}},
+		{name: "literal", value: map[string]any{"Authorization": "Bearer x"}, want: "not a literal value"},
+		{name: "wrapped literal", value: map[string]any{"Authorization": map[string]any{"source": "literal", "value": "fixture-private"}}, want: "not a literal value"},
+		{name: "input source", value: map[string]any{"Authorization": map[string]any{"source": "input", "template": "{{env.TEST_TOKEN}}"}}, want: "not a literal value"},
+		{name: "invalid env", value: map[string]any{"Authorization": map[string]any{"source": "env", "name": "fixture-private!"}}, want: "environment variable name"},
+		{name: "secret literal value", value: map[string]any{"Authorization": map[string]any{"source": "harness_secret", "ref": "account.test-key", "value": "fixture-private"}}, want: "cannot contain a value"},
+		{name: "case insensitive duplicate", value: map[string]any{"authorization": map[string]any{"source": "env", "name": "TEST_TOKEN"}}, existing: map[string]any{"Authorization": "unused"}, want: "duplicates header"},
+		{name: "auth duplicate", value: map[string]any{"X-Key": map[string]any{"source": "env", "name": "TEST_TOKEN"}, "x-key": map[string]any{"source": "env", "name": "TEST_TOKEN"}}, want: "duplicates header"},
+		{name: "redacted invalid name", value: map[string]any{"Bearer x": "fixture-private"}, want: "<redacted> must be an HTTP header name"},
+		{name: "redacted duplicate name", value: map[string]any{"sk-fixture": map[string]any{"source": "env", "name": "TEST_TOKEN"}}, existing: map[string]any{"SK-fixture": "unused"}, want: "<redacted> duplicates header \"<redacted>\""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertCredentialValidation(t, validateAuthHeaders(test.value, "target.auth_headers", test.existing), test.want, "fixture-private", "Bearer x", "sk-fixture", "SK-fixture")
+		})
+	}
+}
+
+func TestValidateStagingMetricsCredentials(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		metric map[string]any
+		want   string
+	}{
+		{"ordinary config", map[string]any{"kind": "exact_match", "config": map[string]any{"role_description": "Basic Support Agent", "criteria": "Basic math question"}}, ""},
+		{"ordinary options", map[string]any{"kind": "exact_match", "options": map[string]any{"case_sensitive": true}}, ""},
+		{"secret config key", map[string]any{"kind": "exact_match", "config": map[string]any{"password": "fixture-private"}}, "metrics[0].config.[redacted]: credential_field"},
+		{"secret shaped config key", map[string]any{"kind": "exact_match", "config": map[string]any{"Bearer x": "fixture-private"}}, "metrics[0].config.[redacted]: credential_field"},
+		{"secret config value", map[string]any{"kind": "exact_match", "config": map[string]any{"criteria": "Basic eDp5"}}, "credential_value"},
+		{"nested config credential", map[string]any{"kind": "exact_match", "config": map[string]any{"metadata": map[string]any{"api_key": "fixture-private"}}}, "metrics[0].config.metadata.[redacted]: credential_field"},
+		{"nested options credential", map[string]any{"kind": "exact_match", "options": map[string]any{"nested": []any{map[string]any{"api_key": "fixture-private"}}}}, "metrics[0].options.nested[0].[redacted]: credential_field"},
+		{"secret option value", map[string]any{"kind": "exact_match", "options": map[string]any{"expected": "Bearer x"}}, "credential_value"},
+		{"literal option secret", map[string]any{"kind": "exact_match", "options": map[string]any{"expected": map[string]any{"source": "literal", "value": "Bearer x"}}}, "credential_value"},
+		{"literal option template", map[string]any{"kind": "exact_match", "options": map[string]any{"expected": map[string]any{"source": "literal", "value": "{{env.TEST_TOKEN}}"}}}, "literal_template"},
+		{"unknown config field", map[string]any{"kind": "exact_match", "config": map[string]any{"unrecognized": true}}, "config.unrecognized: unknown_field"},
+		{"secret shaped unknown field", map[string]any{"kind": "exact_match", "sk-fixture": "fixture-private"}, "metrics[0].[redacted]: unknown_field"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertCredentialValidation(t, validateStagingMetrics([]any{test.metric}), test.want, "password", "api_key", "fixture-private", "Bearer x", "Basic eDp5", "sk-fixture")
+		})
+	}
+}
+
+func TestValidateV1SuiteCredentials(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		fields map[string]any
+		want   string
+	}{
+		{"ordinary name", map[string]any{"name": "Basic Support Agent"}, ""},
+		{"object reference", map[string]any{"evals": []any{map[string]any{"identifier": "accuracy", "required": false}}}, ""},
+		{"threshold", map[string]any{"pass_strategy": "threshold", "pass_threshold": 0.8}, ""},
+		{"secret suite field", map[string]any{"password": "fixture-private"}, "suite.[redacted]: unknown_field"},
+		{"secret shaped suite field", map[string]any{"Bearer x": "fixture-private"}, "suite.[redacted]: unknown_field"},
+		{"invalid identifier", map[string]any{"identifier": "Bearer x"}, "suite.identifier must be a stable identifier"},
+		{"invalid reference", map[string]any{"evals": []any{"Bearer x"}}, "suite.evals entry must be a stable identifier"},
+		{"secret entry field", map[string]any{"evals": []any{map[string]any{"identifier": "accuracy", "api_key": "fixture-private"}}}, "suite.evals.[redacted]: unknown_field"},
+		{"secret unresolved reference", map[string]any{"evals": []any{"sk-fixture"}}, "unresolved suite eval reference <redacted>"},
+		{"duplicate reference", map[string]any{"evals": []any{"accuracy", map[string]any{"identifier": "accuracy"}}}, "duplicate suite eval reference accuracy"},
+		{"invalid required", map[string]any{"evals": []any{map[string]any{"identifier": "accuracy", "required": "fixture-private"}}}, "suite.evals.required must be a boolean"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			suite := map[string]any{"identifier": "smoke", "evals": []any{"accuracy"}}
+			for key, value := range test.fields {
+				suite[key] = value
+			}
+			assertCredentialValidation(t, validateV1Suite(suite, map[string]bool{"accuracy": true}), test.want, "password", "api_key", "fixture-private", "Bearer x", "sk-fixture")
+		})
+	}
+}
+
+func TestValidateSourceCredentials(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		source map[string]any
+		header bool
+		want   string
+	}{
+		{name: "literal scalar", source: map[string]any{"source": "literal", "value": 42}},
+		{name: "literal prose", source: map[string]any{"source": "literal", "value": "Basic math question"}, header: true},
+		{name: "env", source: map[string]any{"source": "env", "name": "TEST_TOKEN"}, header: true},
+		{name: "harness secret", source: map[string]any{"source": "harness_secret", "ref": "account.test-key"}, header: true},
+		{name: "harness secret env", source: map[string]any{"source": "harness_secret", "ref": "org.test-key", "env": "TEST_TOKEN"}},
+		{name: "input selector", source: map[string]any{"source": "input", "selector": "items.0.text"}},
+		{name: "input template", source: map[string]any{"source": "input", "template": "{{input.text}} {{metadata.id}} {{env.TEST_REGION}}"}, header: true},
+		{name: "whole input", source: map[string]any{"source": "input"}},
+		{name: "literal secret", source: map[string]any{"source": "literal", "value": "Bearer x"}, want: "credential_value"},
+		{name: "nested literal credential", source: map[string]any{"source": "literal", "value": []any{map[string]any{"password": "fixture-private"}}}, want: "value[0].[redacted]: credential_field"},
+		{name: "literal template", source: map[string]any{"source": "literal", "value": "{{env.TEST_TOKEN}}"}, want: "literal_template"},
+		{name: "literal non string header", source: map[string]any{"source": "literal", "value": 42}, header: true, want: "literal value must be a string"},
+		{name: "env value", source: map[string]any{"source": "env", "name": "TEST_TOKEN", "value": "fixture-private"}, want: "env source requires only source and name"},
+		{name: "env malformed name", source: map[string]any{"source": "env", "name": "fixture-private!"}, want: "environment variable name"},
+		{name: "secret value", source: map[string]any{"source": "harness_secret", "ref": "account.test-key", "value": "fixture-private"}, want: "cannot contain a value"},
+		{name: "secret malformed ref", source: map[string]any{"source": "harness_secret", "ref": "Bearer x"}, want: "Harness secret reference"},
+		{name: "secret malformed env", source: map[string]any{"source": "harness_secret", "ref": "account.test-key", "env": "fixture-private!"}, want: "environment variable name"},
+		{name: "legacy env", source: map[string]any{"source": "env", "env_name": "TEST_TOKEN"}, want: "legacy source field"},
+		{name: "legacy secret", source: map[string]any{"source": "harness_secret", "secret_ref": "account.test-key"}, want: "legacy source field"},
+		{name: "input both keys", source: map[string]any{"source": "input", "selector": "text", "template": "{{input}}"}, want: "not both"},
+		{name: "input invalid selector", source: map[string]any{"source": "input", "selector": "Bearer x"}, want: "dotted or indexed input path"},
+		{name: "input unsupported template", source: map[string]any{"source": "input", "template": "{{api_key=fixture-private}}"}, want: "placeholder \"<redacted>\" is not supported"},
+		{name: "unknown source", source: map[string]any{"source": "Bearer x"}, want: "source must be literal, input, env, or harness_secret"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertCredentialValidation(t, validateSource(test.source, "source", test.header), test.want, "password", "api_key=fixture-private", "fixture-private", "Bearer x")
+		})
+	}
+}
+
+func assertCredentialValidation(t *testing.T, err error, want string, private ...string) {
+	t.Helper()
+	if want == "" {
+		if err != nil {
+			t.Fatal("valid fixture was rejected")
+		}
+		return
+	}
+	if err == nil {
+		t.Fatal("invalid fixture was accepted")
+	}
+	for _, value := range private {
+		if strings.Contains(err.Error(), value) {
+			t.Fatal("validation error exposed a private fixture")
+		}
+	}
+	if !strings.Contains(err.Error(), want) {
+		t.Fatal("validation error did not contain the expected safe diagnostic")
+	}
+}
+
 // Keep JSON-number encoding in one test helper so the test never converts the
 // value through float64 while checking the preservation contract.
 func marshalJSON(value any) ([]byte, error) {
