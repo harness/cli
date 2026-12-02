@@ -20,7 +20,10 @@ import (
 // are lock-free.
 type ExistingIndex struct {
 	files map[string]map[string]map[string]struct{}
-	mu    sync.Mutex
+	// flat holds destination paths of types that are matched by path alone
+	// (MAVEN), lowercased and without a leading slash.
+	flat map[string]struct{}
+	mu   sync.Mutex
 }
 
 func NewExistingIndex() *ExistingIndex {
@@ -45,6 +48,20 @@ func (i *ExistingIndex) AddFile(pkg, version, harPath string) {
 	i.files[lowerPkg][lowerVersion][strings.ToLower(harPath)] = struct{}{}
 }
 
+// AddFlatFile records a destination path that is matched by path alone.
+func (i *ExistingIndex) AddFlatFile(harPath string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.flat == nil {
+		i.flat = map[string]struct{}{}
+	}
+	i.flat[flatKey(harPath)] = struct{}{}
+}
+
+func flatKey(p string) string {
+	return strings.TrimPrefix(strings.ToLower(p), "/")
+}
+
 // Stats reports how much the index holds: distinct packages, versions across
 // all packages, and files across all versions. A nil index reports zeros.
 func (i *ExistingIndex) Stats() (packages, versions, files int) {
@@ -54,6 +71,7 @@ func (i *ExistingIndex) Stats() (packages, versions, files int) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	packages = len(i.files)
+	files = len(i.flat)
 	for _, versionFiles := range i.files {
 		versions += len(versionFiles)
 		for _, fileSet := range versionFiles {
@@ -74,6 +92,14 @@ func (i *ExistingIndex) HasFile(pkg, version, filePath string, artifactType Arti
 
 	// NPM and MAVEN flatten all packages/versions under one pseudo-bucket in
 	// the source tree; scan every bucket converting stored HAR paths back.
+	if artifactType == MAVEN {
+		if _, ok := i.flat[flatKey(filePath)]; ok {
+			return true
+		}
+		if len(i.files) == 0 {
+			return false
+		}
+	}
 	if artifactType == NPM || artifactType == MAVEN {
 		for p, fv := range i.files {
 			for v, fs := range fv {

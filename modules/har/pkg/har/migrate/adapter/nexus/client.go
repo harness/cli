@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	adp "github.com/harness/cli/modules/har/pkg/har/migrate/adapter"
 	"github.com/harness/cli/modules/har/pkg/har/migrate/types"
 	"github.com/harness/cli/modules/har/pkg/har/migrate/util"
 
@@ -28,6 +29,7 @@ const (
 	defaultListPageTimeout = 5 * time.Minute
 	defaultListRetryBase   = 2 * time.Second
 	listPageAttempts       = 4
+	downloadAttempts       = 4
 	defaultProgressEvery   = 15 * time.Second
 )
 
@@ -260,10 +262,24 @@ func (c *client) streamComponents(
 	}
 }
 
+// stream hands every component of the repository to fn, listing in parallel when
+// opts.Concurrency is set. fn is never called concurrently.
+func (c *client) stream(
+	ctx context.Context,
+	repository string,
+	opts adp.ListOptions,
+	fn func([]NexusComponent) error,
+) error {
+	if opts.Concurrency > 0 {
+		return c.streamMavenParallel(ctx, repository, opts, fn)
+	}
+	return c.streamComponents(ctx, repository, opts.Progress, fn)
+}
+
 // listComponents returns every component in the repository.
-func (c *client) listComponents(ctx context.Context, repository string, progress func(string)) ([]NexusComponent, error) {
+func (c *client) listComponents(ctx context.Context, repository string, opts adp.ListOptions) ([]NexusComponent, error) {
 	var components []NexusComponent
-	err := c.streamComponents(ctx, repository, progress, func(items []NexusComponent) error {
+	err := c.stream(ctx, repository, opts, func(items []NexusComponent) error {
 		components = append(components, items...)
 		return nil
 	})
@@ -440,22 +456,46 @@ func (p *pageReporter) retrying(page, attempt int, delay time.Duration, err erro
 
 // getAsset downloads an asset by its download URL
 func (c *client) getAsset(downloadURL string) (io.ReadCloser, http.Header, error) {
+	var err error
+	for attempt := 1; ; attempt++ {
+		var body io.ReadCloser
+		var header http.Header
+		var retryable bool
+		body, header, retryable, err = c.getAssetOnce(downloadURL)
+		if err == nil {
+			return body, header, nil
+		}
+		if !retryable {
+			return nil, nil, err
+		}
+		if attempt == downloadAttempts {
+			return nil, nil, fmt.Errorf("giving up after %d attempts: %w", attempt, err)
+		}
+		delay := c.listRetryBase << (attempt - 1)
+		log.Warn().Err(err).Str("url", downloadURL).Stringer("retry_in", delay).Msg("Nexus download failed, retrying")
+		time.Sleep(delay)
+	}
+}
+
+// getAssetOnce reports timeouts, network errors, 429 and 5xx as retryable.
+func (c *client) getAssetOnce(downloadURL string) (io.ReadCloser, http.Header, bool, error) {
 	req, err := http.NewRequest("GET", downloadURL, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, nil, false, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to execute request: %w", err)
+		return nil, nil, true, fmt.Errorf("failed to execute request: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		retry := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError
+		return nil, nil, retry, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
-	return resp.Body, resp.Header, nil
+	return resp.Body, resp.Header, false, nil
 }
 
 // uploadAsset uploads an asset to Nexus

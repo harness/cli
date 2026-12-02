@@ -236,6 +236,15 @@ nouns:
         label: checks
         verb: list
         noun: pr_check
+      - ui_command_type: link
+        key: f
+        label: files
+        verb: list
+        noun: pr_diff
+      - ui_command_type: text
+        key: x
+        label: diff
+        noun: pr:diff
       - ui_command_type: up
         key: "^"
         label: repo
@@ -345,6 +354,30 @@ nouns:
         expr: epochMs(it.created)
       - id: updated
         expr: epochMs(it.updated)
+
+  - noun: pr_diff
+    short_desc: A file changed by a pull request, with its diff stats.
+    noun_aliases: [pr_diffs]
+    multi_level: true
+    fields:
+      - id: path
+        expr: it.path
+      - id: old_path
+        label: Old Path
+        expr: it.old_path
+      - id: status
+        expr: it.status
+      - id: additions
+        expr: int(it.additions)
+        align: right
+      - id: deletions
+        expr: int(it.deletions)
+        align: right
+      - id: changes
+        expr: int(it.changes)
+        align: right
+      - id: binary
+        expr: it.is_binary
 
   - noun: commit_check
     short_desc: A status check result on a specific commit (full history, not just the current PR head).
@@ -460,6 +493,13 @@ nouns:
         label: execution
         noun: execution
         up_id_expr: it.check.payload.data.pipeline_identifier + "/" + it.check.payload.data.execution_id
+
+  - noun: pr_diff_text
+    short_desc: The raw unified diff of a pull request or one of its changed files.
+    fields:
+      - id: diff
+        expr: it.diff
+        field_type: multiline_text
 
   - noun: pr_check_log
     short_desc: A snapshot of a PR check's backing pipeline stage logs.
@@ -1160,6 +1200,7 @@ commands:
       body_fn: review_pr_body
       no_fields: true
       text_header: "\nReview submitted for PR #{{ctx.idParts[1]}}\n"
+
 
   # ── pr_insight (Harness Code review insights) ─────────────────────────────────
 
@@ -2075,10 +2116,11 @@ commands:
       - completion_noun: pr
         keep_order: true
     endpoint:
-      path: /code/api/v1/repos/{{ctx.parentIdParts[0]}}/pullreq/{{ctx.parentIdParts[1]}}/activities?kind=comment&kind=change-comment
+      path: /code/api/v1/repos/{{ctx.parentIdParts[0]}}/pullreq/{{ctx.parentIdParts[1]}}/activities
       items_expr: it
       get_id_expr: string(it.id)
       query_params:
+        kind: 'multiparam(["comment", "change-comment"])'
         limit: flags.limit
       paging:
         paging_strategy: flat_list
@@ -2092,6 +2134,59 @@ commands:
         name_expr: 'formatOrder(it.order, it.sub_order) + " " + it.author.display_name + ": " + truncate(it.text, 40)'
         no_search_inject: true
       columns: [id, order, author, short_text, status, created]
+
+  - command: list pr_diff
+    verb: list
+    noun: pr_diff
+    short: "List files changed by a pull request: harness list pr_diff <repo_id>/<pr_number>"
+    handler_type: endpoint
+    requires_parentid: true
+    parentid_label: "<repo_id>/<pr_number>"
+    id_parts: 2
+    completion_seq:
+      - completion_noun: repository
+      - completion_noun: pr
+        keep_order: true
+    endpoint:
+      path: /code/api/v1/repos/{{ctx.parentIdParts[0]}}/pullreq/{{ctx.parentIdParts[1]}}/diff
+      items_expr: it
+      get_id_expr: idjoin(ctx.parentIdParts[0], ctx.parentIdParts[1], it.path)
+      paging:
+        paging_strategy: flat_list
+      columns: [path, status, additions, deletions]
+
+  - command: get pr_diff
+    verb: get
+    noun: pr_diff
+    short: "Show the diff of one changed file of a pull request: harness get pr_diff <repo_id>/<pr_number>/<path>"
+    long: |
+      Prints the raw unified diff for one changed file. Use `harness list pr_diff`
+      for the changed files and their stats, and `harness get pr:diff` for the
+      whole pull request.
+    handler_type: workflow
+    workflow_id: get_pr_diff
+    item_fn: get_pr_diff_item
+    fields_noun: pr_diff_text
+    id_formats: ["<repo_id>/<pr_number>/<path...>"]
+    completion_seq:
+      - completion_noun: repository
+      - completion_noun: pr
+        keep_order: true
+
+  - command: get pr:diff
+    verb: get
+    noun: pr
+    noun_variant: diff
+    short: "Print the raw unified diff of a pull request: harness get pr:diff <repo_id>/<pr_number>"
+    handler_type: workflow
+    workflow_id: get_pr_diff_text
+    item_fn: get_pr_diff_text_item
+    fields_noun: pr_diff_text
+    id_parts: 2
+    completion_seq:
+      - completion_noun: repository
+      - completion_noun: pr
+        keep_order: true
 
   - command: create pr_comment
     verb: create
