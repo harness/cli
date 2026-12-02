@@ -85,7 +85,7 @@ func TestVerifyRunnerRejectsInstalledMismatchWithMatchingHandshake(t *testing.T)
 	}
 }
 
-func TestVerifyRunnerRecordsMissingHandshakeAfterPinnedProbe(t *testing.T) {
+func TestVerifyRunnerRecordsMissingHandshakeAfterAllProbes(t *testing.T) {
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Dir(pythonBin(home)), 0o755); err != nil {
 		t.Fatal(err)
@@ -96,17 +96,123 @@ func TestVerifyRunnerRecordsMissingHandshakeAfterPinnedProbe(t *testing.T) {
 	if err := os.WriteFile(bin(home, "ai-evals"), []byte("runner"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	var calls []string
 	if _, err := VerifyRunner(home, func(name string, args []string, env []string, dir string) (CommandResult, error) {
-		if slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}) {
+		switch {
+		case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
+			calls = append(calls, "version")
 			return CommandResult{Stdout: RunnerVersion + "\n"}, nil
+		case slices.Equal(args, []string{OnboardCommand, "--help"}):
+			calls = append(calls, "help")
+			return CommandResult{Code: 0}, nil
+		case isCapabilityProbeArgs(args):
+			calls = append(calls, "capability")
+			return CommandResult{Stdout: runnerCapabilityProbeSuccess + "\n"}, nil
+		default:
+			t.Fatalf("unexpected runner invocation: %s %v", name, args)
+			return CommandResult{}, nil
 		}
-		return CommandResult{Code: 0}, nil
 	}); err != nil {
 		t.Fatalf("VerifyRunner() error = %v", err)
+	}
+	if !slices.Equal(calls, []string{"version", "help", "capability"}) {
+		t.Fatalf("probe order = %v, want version, help, and actual capability", calls)
 	}
 	if _, err := readHandshake(home); err != nil {
 		t.Fatalf("VerifyRunner() did not record handshake: %v", err)
 	}
+}
+
+func TestVerifyRunnerRejectsCapabilityFailureWithoutHandshake(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(pythonBin(home)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{pythonBin(home), bin(home, "ai-evals")} {
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := make([]string, 0, 3)
+	_, err := VerifyRunner(home, func(name string, args []string, _ []string, _ string) (CommandResult, error) {
+		switch {
+		case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
+			calls = append(calls, "version")
+			return CommandResult{Stdout: RunnerVersion + "\n"}, nil
+		case slices.Equal(args, []string{OnboardCommand, "--help"}):
+			calls = append(calls, "help")
+			return CommandResult{Code: 0}, nil
+		case isCapabilityProbeArgs(args):
+			calls = append(calls, "capability")
+			return CommandResult{Code: 1, Stderr: "unsupported v1 feature"}, nil
+		default:
+			t.Fatalf("unexpected runner invocation: %s %v", name, args)
+			return CommandResult{}, nil
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), "does not support onboarding/v1") {
+		t.Fatalf("VerifyRunner() error = %v, want v1 capability remediation", err)
+	}
+	if !slices.Equal(calls, []string{"version", "help", "capability"}) {
+		t.Fatalf("probe order = %v, want version, help, then failing capability", calls)
+	}
+	if _, err := readHandshake(home); !os.IsNotExist(err) {
+		t.Fatalf("unsupported runner was recorded; handshake read error = %v", err)
+	}
+}
+
+func TestEnsureRunnerInstallRejectsCapabilityFailureWithoutHandshake(t *testing.T) {
+	home := t.TempDir()
+	look := func(name string) (string, error) {
+		if name == "uv" {
+			return "uv", nil
+		}
+		return "", fmt.Errorf("not found")
+	}
+	calls := make([]string, 0, 5)
+	run := func(name string, args []string, _ []string, _ string) (CommandResult, error) {
+		switch {
+		case name == "uv" && slices.Equal(args, []string{"venv", home}):
+			if err := os.MkdirAll(filepath.Dir(pythonBin(home)), 0o755); err != nil {
+				return CommandResult{}, err
+			}
+			for _, path := range []string{pythonBin(home), bin(home, "ai-evals")} {
+				if err := os.WriteFile(path, nil, 0o755); err != nil {
+					return CommandResult{}, err
+				}
+			}
+			calls = append(calls, "venv")
+		case name == "uv" && len(args) >= 2 && slices.Equal(args[:2], []string{"pip", "install"}):
+			calls = append(calls, "install")
+		case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
+			calls = append(calls, "version")
+			return CommandResult{Stdout: RunnerVersion + "\n"}, nil
+		case slices.Equal(args, []string{OnboardCommand, "--help"}):
+			calls = append(calls, "help")
+			return CommandResult{Code: 0}, nil
+		case isCapabilityProbeArgs(args):
+			calls = append(calls, "capability")
+			return CommandResult{Code: 1, Stderr: "unsupported v1 feature"}, nil
+		default:
+			t.Fatalf("unexpected installer or runner invocation: %s %v", name, args)
+			return CommandResult{}, nil
+		}
+		return CommandResult{Code: 0}, nil
+	}
+	_, err := EnsureRunner(home, look, run)
+	if err == nil || !strings.Contains(err.Error(), "does not support onboarding/v1") {
+		t.Fatalf("EnsureRunner() error = %v, want v1 capability remediation", err)
+	}
+	if !slices.Equal(calls, []string{"venv", "install", "version", "help", "capability"}) {
+		t.Fatalf("install probe order = %v, want install then all compatibility probes", calls)
+	}
+	if _, err := readHandshake(home); !os.IsNotExist(err) {
+		t.Fatalf("unsupported install was recorded; handshake read error = %v", err)
+	}
+}
+
+func isCapabilityProbeArgs(args []string) bool {
+	return slices.Equal(args, []string{"-I", "-c", runnerCapabilityProbe})
 }
 
 func TestRunnerEnvPassesOnlyOptedInApplicationVariables(t *testing.T) {
@@ -159,7 +265,14 @@ func TestRunAgentPassesOptedInEnvOnlyToExecution(t *testing.T) {
 		} else if len(env) != 0 {
 			t.Fatal("a runner probe received application credentials")
 		}
-		return CommandResult{Stdout: RunnerVersion}, nil
+		switch {
+		case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
+			return CommandResult{Stdout: RunnerVersion}, nil
+		case slices.Equal(args, []string{"-I", "-c", runnerCapabilityProbe}):
+			return CommandResult{Stdout: runnerCapabilityProbeSuccess}, nil
+		default:
+			return CommandResult{Code: 0}, nil
+		}
 	}
 	if code, err := runAgent(context.Background(), home, root, "agent", "local", []string{"TARGET_AUTH_TEST"}, nil, run); code != 0 || err != nil || !called {
 		t.Fatalf("runAgent() = (%d, %v), execution called: %t", code, err, called)
@@ -182,6 +295,8 @@ func TestMetricCatalogUsesVerifiedRunnerWithoutWritingHandshake(t *testing.T) {
 			return CommandResult{Stdout: RunnerVersion + "\n"}, nil
 		case name == bin(home, "ai-evals") && len(args) == 2 && args[0] == OnboardCommand && args[1] == "--help":
 			return CommandResult{}, nil
+		case name == pythonBin(home) && slices.Equal(args, []string{"-I", "-c", runnerCapabilityProbe}):
+			return CommandResult{Stdout: runnerCapabilityProbeSuccess}, nil
 		case name == pythonBin(home) && len(args) == 3 && args[0] == "-I" && args[2] == metricCatalogSnippet:
 			return CommandResult{Stdout: `[{"kind":"contains","supported":true},{"kind":"custom","supported":false}]`}, nil
 		default:
@@ -265,6 +380,78 @@ func TestApprovedRunnerCommandStopsChildOnCancellation(t *testing.T) {
 	}
 }
 
+func TestApprovedRunnerCommandBoundsWaitForDescendantOutputPipes(t *testing.T) {
+	root := t.TempDir()
+	ready := filepath.Join(root, "descendant-ready")
+	release := filepath.Join(root, "release-descendant")
+	exited := filepath.Join(root, "descendant-exited")
+	command := runnerHelperCommand(t, "spawn-pipe-holder", ready)
+	command.args = append(command.args[:len(command.args)-1], release, exited)
+	done := make(chan struct {
+		result CommandResult
+		err    error
+	}, 1)
+	t.Cleanup(func() {
+		if !fileExists(ready) {
+			return
+		}
+		if err := os.WriteFile(release, nil, 0o600); err != nil {
+			t.Errorf("release descendant: %v", err)
+			return
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for !fileExists(exited) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !fileExists(exited) {
+			t.Errorf("descendant did not exit after release")
+		}
+	})
+	go func() {
+		result, err := command.execute(nil)
+		done <- struct {
+			result CommandResult
+			err    error
+		}{result, err}
+	}()
+
+	waitForTestFile(t, ready, 2*time.Second)
+	var completed struct {
+		result CommandResult
+		err    error
+	}
+	select {
+	case completed = <-done:
+	case <-time.After(2 * time.Second):
+		_ = os.WriteFile(release, nil, 0o600)
+		select {
+		case completed = <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("command remained blocked after releasing its descendant")
+		}
+		t.Fatal("command waited indefinitely for a descendant-held output pipe")
+	}
+	if !errors.Is(completed.err, exec.ErrWaitDelay) || completed.result.Code != 0 {
+		t.Fatalf("execute() = (%+v, %v), want successful child exit and bounded pipe wait", completed.result, completed.err)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitForTestFile(t, exited, 2*time.Second)
+}
+
+func waitForTestFile(t *testing.T, path string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if fileExists(path) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", filepath.Base(path))
+}
+
 func runnerHelperCommand(t *testing.T, mode, marker string) approvedRunnerCommand {
 	t.Helper()
 	executable, err := os.Executable()
@@ -283,12 +470,41 @@ func TestRunnerCommandHelper(t *testing.T) {
 	if os.Getenv("AIEVALS_COMMAND_HELPER") != "1" {
 		return
 	}
-	if os.Args[3] == "sleep" {
+	switch os.Args[3] {
+	case "sleep":
 		if err := os.WriteFile(os.Args[4], nil, 0o600); err != nil {
 			os.Exit(98)
 		}
 		time.Sleep(30 * time.Second)
 		os.Exit(99)
+	case "spawn-pipe-holder":
+		executable, err := os.Executable()
+		if err != nil {
+			os.Exit(96)
+		}
+		child := exec.Command(executable, "-test.run=^TestRunnerCommandHelper$", "--", "hold-pipe", os.Args[4], os.Args[5], os.Args[6])
+		child.Env = os.Environ()
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			os.Exit(97)
+		}
+		if err := os.WriteFile(os.Args[4], nil, 0o600); err != nil {
+			_ = child.Process.Kill()
+			os.Exit(97)
+		}
+		if err := child.Process.Release(); err != nil {
+			_ = child.Process.Kill()
+			os.Exit(97)
+		}
+		os.Exit(0)
+	case "hold-pipe":
+		for !fileExists(os.Args[5]) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := os.WriteFile(os.Args[6], nil, 0o600); err != nil {
+			os.Exit(98)
+		}
+		os.Exit(0)
 	}
 	dir, _ := os.Getwd()
 	_ = json.NewEncoder(os.Stdout).Encode(struct {
@@ -345,6 +561,7 @@ func TestRunnerCommandPolicyAcceptsOnlyOwnedShapes(t *testing.T) {
 			dir  string
 		}{
 			{layout.Python, []string{"-I", "-c", runnerVersionProbe}, nil, ""},
+			{layout.Python, []string{"-I", "-c", runnerCapabilityProbe}, nil, ""},
 			{layout.Python, []string{"-I", "-c", metricCatalogSnippet}, nil, ""},
 			{layout.Python, ValidatorArgs(layout.Python, root)[1:], nil, filepath.Dir(root)},
 			{layout.Python, append([]string{"-I", "-c", onboardBootstrap}, OnboardArgs(layout.AIEvals, root, "agent-1", "local")[1:]...), []string{"APP_SELECTED=with spaces=ok"}, filepath.Dir(root)},
@@ -493,6 +710,8 @@ func init() {
 	switch {
 	case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
 		fmt.Fprint(os.Stdout, RunnerVersion)
+	case slices.Equal(args, []string{"-I", "-c", runnerCapabilityProbe}):
+		fmt.Fprint(os.Stdout, runnerCapabilityProbeSuccess)
 	case slices.Equal(args, []string{OnboardCommand, "--help"}):
 	case slices.Equal(args, []string{"-I", "-c", metricCatalogSnippet}):
 		fmt.Fprint(os.Stdout, `[{"kind":"contains","type":"heuristic","supported":true}]`)
@@ -609,6 +828,22 @@ func TestRunnerVersionProbeIsolatedFromHostileWorkingDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("isolated version probe executed the shadow module: %v", err)
+	}
+}
+
+func TestRunnerCapabilityProbeAgainstInstalledRunnerPython(t *testing.T) {
+	python := os.Getenv("AIEVALS_METRIC_CATALOG_PYTHON")
+	if python == "" {
+		t.Skip("set AIEVALS_METRIC_CATALOG_PYTHON to an installed ai-evals-runner Python executable")
+	}
+	cmd := exec.Command(python, "-I", "-c", runnerCapabilityProbe)
+	cmd.Env = []string{}
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("isolated onboarding capability probe failed: %v: %s", err, output)
+	}
+	if got := strings.TrimSpace(string(output)); got != runnerCapabilityProbeSuccess {
+		t.Fatalf("capability probe returned %q, want %q", got, runnerCapabilityProbeSuccess)
 	}
 }
 

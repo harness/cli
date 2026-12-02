@@ -166,6 +166,43 @@ func TestUploadValidatorUsesCollectedSnapshotAndPinnedArgs(t *testing.T) {
 	}
 }
 
+func TestBuildArchiveRejectsSymlinkedAgentInputs(t *testing.T) {
+	for _, rel := range []string{"agents", "agents/linked", "agents/linked/agent.yaml"} {
+		t.Run(strings.ReplaceAll(rel, "/", "-"), func(t *testing.T) {
+			root := t.TempDir()
+			external := t.TempDir()
+			if rel == "agents" {
+				writeUploadFile(t, filepath.Join(external, "regular", "agent.yaml"), "identifier: regular\n")
+			} else {
+				writeUploadFile(t, filepath.Join(root, "agents", "regular", "agent.yaml"), "identifier: regular\n")
+			}
+			var target string
+			switch rel {
+			case "agents":
+				target = external
+			case "agents/linked":
+				target = filepath.Join(external, "agent-dir")
+				writeUploadFile(t, filepath.Join(target, "agent.yaml"), "identifier: linked\n")
+			case "agents/linked/agent.yaml":
+				target = filepath.Join(external, "agent.yaml")
+				writeUploadFile(t, target, "identifier: linked\n")
+			}
+			link := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Skipf("symlinks are not available: %v", err)
+			}
+
+			payload, err := BuildArchive(root, DefaultLimits())
+			if err == nil || payload != nil {
+				t.Fatalf("BuildArchive() = (%d bytes, %v), want rejection instead of a partial archive", len(payload), err)
+			}
+		})
+	}
+}
+
 func TestBuildArchiveSkipsSymlinks(t *testing.T) {
 	root := t.TempDir()
 	writeUploadFile(t, filepath.Join(root, "agents", "safe", "agent.yaml"), "identifier: safe\n")

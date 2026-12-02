@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/harness/cli/v3/pkg/hbase"
 )
@@ -72,7 +73,7 @@ func EnsureRunner(home string, look func(string) (string, error), run CommandFun
 		run = runnerCommand(context.Background(), home)
 	}
 	if layout, ok := installedLayout(home); ok {
-		if err := requirePinned(home, layout, run); err != nil {
+		if err := verifyInstalledRunner(home, layout, run); err != nil {
 			return RunnerLayout{}, err
 		}
 		if err := recordHandshake(home); err != nil {
@@ -106,7 +107,7 @@ func EnsureRunner(home string, look func(string) (string, error), run CommandFun
 	if !ok {
 		return RunnerLayout{}, fmt.Errorf("%s", Remediation(home))
 	}
-	if err := requirePinned(home, layout, run); err != nil {
+	if err := verifyInstalledRunner(home, layout, run); err != nil {
 		return RunnerLayout{}, err
 	}
 	if err := recordHandshake(home); err != nil {
@@ -145,23 +146,37 @@ func verifyRunner(home string, run CommandFunc, persistHandshake bool) (RunnerLa
 	if !missing && recorded != wantedHandshake() {
 		return RunnerLayout{}, fmt.Errorf("%s", PinMismatchRemediation(home, recorded.Version))
 	}
-	if err := requirePinned(home, layout, run); err != nil {
+	if err := verifyInstalledRunner(home, layout, run); err != nil {
 		return RunnerLayout{}, err
 	}
-	help, err := run(layout.AIEvals, []string{OnboardCommand, "--help"}, nil, "")
-	if err != nil {
-		return RunnerLayout{}, err
-	}
-	if help.Code != 0 {
-		return RunnerLayout{}, fmt.Errorf("pinned %s %s does not provide %s\n%s", RunnerPackage, RunnerVersion, OnboardCommand, Remediation(home))
-	}
-	// A manually installed runner has no handshake until both probes succeed.
+	// A manually installed runner has no handshake until all compatibility probes succeed.
 	if missing && persistHandshake {
 		if err := writeHandshake(home); err != nil {
 			return RunnerLayout{}, err
 		}
 	}
 	return layout, nil
+}
+
+func verifyInstalledRunner(home string, layout RunnerLayout, run CommandFunc) error {
+	if err := requirePinned(home, layout, run); err != nil {
+		return err
+	}
+	help, err := run(layout.AIEvals, []string{OnboardCommand, "--help"}, nil, "")
+	if err != nil {
+		return err
+	}
+	if help.Code != 0 {
+		return fmt.Errorf("pinned %s %s does not provide %s\n%s", RunnerPackage, RunnerVersion, OnboardCommand, Remediation(home))
+	}
+	capability, err := run(layout.Python, []string{"-I", "-c", runnerCapabilityProbe}, nil, "")
+	if err != nil {
+		return err
+	}
+	if capability.Code != 0 || strings.TrimSpace(capability.Stdout) != runnerCapabilityProbeSuccess {
+		return fmt.Errorf("%s", RunnerV1Remediation())
+	}
+	return nil
 }
 
 func requirePinned(home string, layout RunnerLayout, run CommandFunc) error {
@@ -287,6 +302,73 @@ func selectedRunnerEnv(names []string) ([]string, error) {
 
 const runnerVersionProbe = "import importlib.metadata as m; print(m.version('" + RunnerPackage + "'))"
 
+const runnerCapabilityProbeSuccess = "onboarding/v1-capability-ok"
+
+const runnerCapabilityProbe = `import tempfile
+from pathlib import Path
+from ai_evals.onboarding import SCHEMA_VERSION_V1, load_onboarding_tree, translate
+
+with tempfile.TemporaryDirectory(prefix="ai-evals-v1-probe-") as temporary:
+    root = Path(temporary) / ".harness" / "evals"
+    (root / "agents" / "probe").mkdir(parents=True)
+    (root / "datasets").mkdir()
+    (root / "metric-sets").mkdir()
+    (root / "agents" / "probe" / "agent.yaml").write_text("""identifier: capability-probe
+name: Capability Probe
+schema_version: onboarding/v1
+environments:
+  local:
+    endpoint: http://127.0.0.1:9/probe
+    secrets: {}
+suite:
+  identifier: capability-probe-suite
+  name: Capability Probe
+  evals: [capability-probe-eval]
+  pass_strategy: all_must_pass
+evals:
+  - identifier: capability-probe-eval
+    name: Capability Probe Eval
+    dataset: datasets/probe.jsonl
+    metric_set: metric-sets/probe.yaml
+target:
+  method: POST
+  query_params:
+    region: {name: PROBE_REGION, source: env}
+  auth_headers:
+    Authorization: {name: PROBE_TOKEN, source: env}
+  request_template:
+    text: {selector: text, source: input}
+  response_path: output.text
+""", encoding="utf-8")
+    (root / "datasets" / "probe.jsonl").write_text('{"id":"case-1","input":{"text":"hello"},"expected":{"text":"world"}}\n', encoding="utf-8")
+    (root / "metric-sets" / "probe.yaml").write_text("""identifier: probe-metrics
+name: Probe Metrics
+entries:
+  - metric:
+      name: exact_match
+      type: heuristic
+      kind: exact_match
+      dimension: correctness
+    threshold: 1
+""", encoding="utf-8")
+    tree = load_onboarding_tree(root)
+    translation = translate(tree, "capability-probe")
+    plan = translation.request_plan.as_dict()
+    if tree.agents["capability-probe"].schema_version != SCHEMA_VERSION_V1:
+        raise SystemExit("installed onboarding API did not load v1 schema")
+    if plan.get("query_params") != {"region": "{{env.PROBE_REGION}}"}:
+        raise SystemExit("translated plan lost v1 query_params")
+    if plan.get("auth_headers") != {"Authorization": "{{env.PROBE_TOKEN}}"}:
+        raise SystemExit("translated plan lost v1 auth_headers")
+    if plan["headers"].get("Authorization") != plan["auth_headers"]["Authorization"]:
+        raise SystemExit("translated plan lost the auth header")
+    if len(translation.suite.evals) != 1 or len(translation.items_by_eval["capability-probe-eval"]) != 1:
+        raise SystemExit("installed onboarding API did not translate the valid eval case")
+    if "exact_match" not in translation.managed_eval_yaml["capability-probe-eval"]:
+        raise SystemExit("installed onboarding API did not translate the heuristic metric set")
+
+print("onboarding/v1-capability-ok")`
+
 // Only approveRunnerCommand may construct this type in production. It is not a
 // general subprocess API: every executable and argument shape is runner-owned.
 type approvedRunnerCommand struct {
@@ -338,6 +420,7 @@ func approveRunnerCommand(home, name string, args, env []string, dir string) (ap
 		case layout.Python:
 			switch {
 			case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}),
+				slices.Equal(args, []string{"-I", "-c", runnerCapabilityProbe}),
 				slices.Equal(args, []string{"-I", "-c", metricCatalogSnippet}):
 				allowed = len(env) == 0 && dir == ""
 			case len(args) == 4 && slices.Equal(args[:3], []string{"-I", "-c", ValidatorSnippet}):
@@ -401,6 +484,7 @@ func (approved approvedRunnerCommand) execute(ctx context.Context) (CommandResul
 	cmd := &exec.Cmd{
 		Path: approved.path, Args: append([]string{approved.path}, approved.args...),
 		Env: approved.env, Dir: approved.dir, Stdout: &stdout, Stderr: &stderr,
+		WaitDelay: 500 * time.Millisecond,
 	}
 	if err := cmd.Start(); err != nil {
 		if cause := context.Cause(ctx); cause != nil {

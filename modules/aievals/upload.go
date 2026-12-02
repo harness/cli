@@ -286,7 +286,15 @@ func collectUploadFilesFromRoot(pinnedRoot *os.Root, limits Limits) ([]uploadFil
 		if walkErr != nil {
 			return fmt.Errorf("upload tree could not be read")
 		}
-		if rel == "." || entry.Type()&os.ModeSymlink != 0 || entry.IsDir() {
+		if entry.Type()&os.ModeSymlink != 0 {
+			agentPath := strings.Split(filepath.ToSlash(rel), "/")
+			if rel == "agents" || len(agentPath) == 2 && agentPath[0] == "agents" ||
+				len(agentPath) == 3 && agentPath[0] == "agents" && agentPath[2] == "agent.yaml" {
+				return fmt.Errorf("upload tree contains a symlink at a required agent path")
+			}
+			return nil
+		}
+		if rel == "." || entry.IsDir() {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(entry.Name()))
