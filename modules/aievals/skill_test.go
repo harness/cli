@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -345,6 +346,109 @@ func TestWriteSkillAtomicUnsupportedFallbackDoesNotReplaceConcurrentPublisher(t 
 	got, err := os.ReadFile(path)
 	if err != nil || (string(got) != string(payloads[0]) && string(got) != string(payloads[1])) {
 		t.Fatalf("fallback destination is not one complete version: got %q err=%v", got, err)
+	}
+}
+
+type faultingExclusiveSkillFile struct {
+	*os.File
+	writeErr, chmodErr, closeErr error
+	shortWrite                   bool
+	afterClose                   func() error
+}
+
+func (file *faultingExclusiveSkillFile) Write(data []byte) (int, error) {
+	if file.writeErr != nil || file.shortWrite {
+		n, err := file.File.Write(data[:1])
+		if err != nil {
+			return n, err
+		}
+		return n, file.writeErr
+	}
+	return file.File.Write(data)
+}
+
+func (file *faultingExclusiveSkillFile) Chmod(mode os.FileMode) error {
+	if file.chmodErr != nil {
+		return file.chmodErr
+	}
+	return file.File.Chmod(mode)
+}
+
+func (file *faultingExclusiveSkillFile) Close() error {
+	if err := file.File.Close(); err != nil {
+		return err
+	}
+	if file.afterClose != nil {
+		if err := file.afterClose(); err != nil {
+			return err
+		}
+	}
+	return file.closeErr
+}
+
+func TestCreateSkillExclusiveReportsRecoveryForEveryWritePhase(t *testing.T) {
+	fault := errors.New("injected skill I/O failure")
+	for _, tc := range []struct {
+		name string
+		file faultingExclusiveSkillFile
+		want error
+	}{
+		{name: "write", file: faultingExclusiveSkillFile{writeErr: fault}, want: fault},
+		{name: "short write", file: faultingExclusiveSkillFile{shortWrite: true}, want: io.ErrShortWrite},
+		{name: "chmod", file: faultingExclusiveSkillFile{chmodErr: fault}, want: fault},
+		{name: "close", file: faultingExclusiveSkillFile{closeErr: fault}, want: fault},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "SKILL.md")
+			created, err := createSkillExclusiveWithOpen(path, []byte("skill"), func(path string, flags int, mode os.FileMode) (exclusiveSkillFile, error) {
+				file, err := os.OpenFile(path, flags, mode)
+				if err != nil {
+					return nil, err
+				}
+				tc.file.File = file
+				return &tc.file, nil
+			})
+			if !created || !errors.Is(err, tc.want) {
+				t.Fatalf("created=%v err=%v, want original phase error %v", created, err, tc.want)
+			}
+			for _, guidance := range []string{path, "may be incomplete", "inspect and back it up", "retrying"} {
+				if !strings.Contains(err.Error(), guidance) {
+					t.Errorf("error %q lacks recovery guidance %q", err, guidance)
+				}
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("failed publication removed destination: %v", err)
+			}
+			if _, err := tc.file.File.Stat(); !errors.Is(err, os.ErrClosed) {
+				t.Fatalf("failed publication left file open: %v", err)
+			}
+		})
+	}
+}
+
+func TestCreateSkillExclusiveCloseFailurePreservesConcurrentReplacement(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "SKILL.md")
+	replacement := filepath.Join(dir, "replacement.md")
+	if err := os.WriteFile(replacement, []byte("concurrent customized skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fault := errors.New("injected close failure")
+	created, err := createSkillExclusiveWithOpen(path, []byte("original skill"), func(path string, flags int, mode os.FileMode) (exclusiveSkillFile, error) {
+		file, err := os.OpenFile(path, flags, mode)
+		if err != nil {
+			return nil, err
+		}
+		return &faultingExclusiveSkillFile{File: file, closeErr: fault, afterClose: func() error {
+			return os.Rename(replacement, path)
+		}}, nil
+	})
+	if !created || !errors.Is(err, fault) {
+		t.Fatalf("created=%v err=%v, want original close failure", created, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "concurrent customized skill" {
+		t.Fatalf("concurrent replacement was removed or modified: contents=%q err=%v", got, err)
 	}
 }
 
