@@ -83,6 +83,7 @@ type SampleCase struct {
 
 	expectedPresent          bool
 	expectedOutputPresent    bool
+	contextPresent           bool
 	precomputedOutputPresent bool
 }
 
@@ -137,7 +138,7 @@ func (item *SampleCase) UnmarshalJSON(data []byte) error {
 	if item.ExpectedOutput, item.expectedOutputPresent, err = decodeAny("expected_output"); err != nil {
 		return err
 	}
-	if item.Context, _, err = decodeAny("context"); err != nil {
+	if item.Context, item.contextPresent, err = decodeAny("context"); err != nil {
 		return err
 	}
 	if item.PrecomputedOutput, item.precomputedOutputPresent, err = decodeAny("precomputed_output"); err != nil {
@@ -202,7 +203,7 @@ func (item SampleCase) MarshalJSON() ([]byte, error) {
 	if item.expectedOutputPresent || item.ExpectedOutput != nil {
 		row["expected_output"] = item.ExpectedOutput
 	}
-	if item.Context != nil {
+	if item.contextPresent || item.Context != nil {
 		row["context"] = item.Context
 	}
 	if item.ExpectedTools != nil {
@@ -227,19 +228,21 @@ func (item SampleCase) MarshalJSON() ([]byte, error) {
 // Wire is set when the file is an onboarding/v1 document. Flat fields remain
 // for flags and for a legacy file that maps onto that document.
 type Candidate struct {
-	AgentID       string         `json:"agent_id,omitempty"`
-	EndpointURL   string         `json:"endpoint_url,omitempty"`
-	Method        string         `json:"method,omitempty"`
-	RequestField  string         `json:"request_field,omitempty"`
-	RequestFields string         `json:"request_fields,omitempty"`
-	ResponsePath  string         `json:"response_path,omitempty"`
-	AuthHeader    string         `json:"auth_header,omitempty"`
-	AuthEnv       string         `json:"auth_env,omitempty"`
-	InputText     string         `json:"input_text,omitempty"`
-	Expected      string         `json:"expected,omitempty"`
-	Metrics       []any          `json:"metrics,omitempty"`
-	Cases         []SampleCase   `json:"cases,omitempty"`
-	Wire          map[string]any `json:"-"`
+	AgentID                string         `json:"agent_id,omitempty"`
+	EndpointURL            string         `json:"endpoint_url,omitempty"`
+	Method                 string         `json:"method,omitempty"`
+	RequestField           string         `json:"request_field,omitempty"`
+	RequestFields          string         `json:"request_fields,omitempty"`
+	ResponsePath           string         `json:"response_path,omitempty"`
+	AuthHeader             string         `json:"auth_header,omitempty"`
+	AuthEnv                string         `json:"auth_env,omitempty"`
+	InputText              string         `json:"input_text,omitempty"`
+	Expected               string         `json:"expected,omitempty"`
+	Metrics                []any          `json:"metrics,omitempty"`
+	Cases                  []SampleCase   `json:"cases,omitempty"`
+	Wire                   map[string]any `json:"-"`
+	legacyInputTextPresent bool
+	legacyExpectedPresent  bool
 }
 
 // WriteOptions validates a candidate and writes the .harness/evals tree.
@@ -452,6 +455,15 @@ func LoadCandidateFile(path string) (Candidate, error) {
 	}
 	// Reuse the normalized v1 number representation for legacy metric fields.
 	candidate.Metrics, _ = raw["metrics"].([]any)
+	_, candidate.legacyInputTextPresent = raw["input_text"]
+	_, candidate.legacyExpectedPresent = raw["expected"]
+	_, hasCases := raw["cases"]
+	if (candidate.legacyInputTextPresent || candidate.legacyExpectedPresent) && hasCases {
+		return Candidate{}, fmt.Errorf("legacy input_text/expected cannot be combined with explicit cases")
+	}
+	if candidate.legacyExpectedPresent && !candidate.legacyInputTextPresent {
+		return Candidate{}, fmt.Errorf("legacy expected requires input_text to form a sample case")
+	}
 	return candidate, nil
 }
 
@@ -518,9 +530,11 @@ func (c Candidate) WithOverrides(override Candidate) Candidate {
 	}
 	if override.InputText != "" {
 		c.InputText = override.InputText
+		c.legacyInputTextPresent = true
 	}
 	if override.Expected != "" {
 		c.Expected = override.Expected
+		c.legacyExpectedPresent = true
 	}
 	if len(override.Cases) > 0 {
 		c.Cases = override.Cases
@@ -534,7 +548,11 @@ func (c Candidate) WithOverrides(override Candidate) Candidate {
 // committed; otherwise only in-process validation is performed.
 func WriteCandidate(opts WriteOptions) (int, error) {
 	if opts.Candidate.Wire == nil {
-		normalized, err := normalizeCandidate(opts.Candidate)
+		candidate, err := mapLegacySampleFields(opts.Candidate)
+		if err != nil {
+			return 2, err
+		}
+		normalized, err := normalizeCandidate(candidate)
 		if err != nil {
 			return 2, err
 		}
@@ -551,6 +569,42 @@ func WriteCandidate(opts WriteOptions) (int, error) {
 		opts.Candidate.Cases = normalized.Cases
 	}
 	return writeV1Candidate(opts)
+}
+
+func mapLegacySampleFields(candidate Candidate) (Candidate, error) {
+	hasInputText := candidate.legacyInputTextPresent || candidate.InputText != ""
+	hasExpected := candidate.legacyExpectedPresent || candidate.Expected != ""
+	if (hasInputText || hasExpected) && len(candidate.Cases) > 0 {
+		return Candidate{}, fmt.Errorf("legacy input_text/expected cannot be combined with explicit cases")
+	}
+	if hasExpected && !hasInputText {
+		return Candidate{}, fmt.Errorf("legacy expected requires input_text to form a sample case")
+	}
+	if !hasInputText {
+		return candidate, nil
+	}
+	// Legacy templates select a named field, so a scalar sample would fail when
+	// rendering the request. Require explicit cases when that mapping is ambiguous.
+	fields := requestFieldList(candidate.RequestField, candidate.RequestFields)
+	if len(fields) != 1 || !inputSelector.MatchString(fields[0]) || strings.Contains(fields[0], ".") ||
+		(fields[0][0] >= '0' && fields[0][0] <= '9') {
+		return Candidate{}, fmt.Errorf("legacy input_text requires one plain request field; use explicit cases for nested or multiple request fields")
+	}
+	input, err := json.Marshal(map[string]any{fields[0]: candidate.InputText})
+	if err != nil {
+		return Candidate{}, err
+	}
+	item := SampleCase{ID: "case-1", Input: input}
+	if hasExpected {
+		item.Expected = candidate.Expected
+		item.expectedPresent = true
+	}
+	candidate.Cases = []SampleCase{item}
+	candidate.InputText = ""
+	candidate.Expected = ""
+	candidate.legacyInputTextPresent = false
+	candidate.legacyExpectedPresent = false
+	return candidate, nil
 }
 
 func normalizeCandidate(candidate Candidate) (Candidate, error) {
@@ -578,6 +632,9 @@ func normalizeCandidate(candidate Candidate) (Candidate, error) {
 	}
 	candidate.AuthHeader = header
 	candidate.AuthEnv = envName
+	if envName != "" && header == "" {
+		return Candidate{}, &StatusError{Code: 2, Msg: "auth_env without auth_header does not map to onboarding/v1. Declare a target.auth_headers entry for the environment source."}
+	}
 	if candidate.RequestField == "" && candidate.RequestFields != "" {
 		candidate.RequestField = strings.TrimSpace(strings.Split(candidate.RequestFields, ",")[0])
 	}
@@ -702,8 +759,14 @@ func writeV1Candidate(opts WriteOptions) (int, error) {
 		if err != nil {
 			return 2, err
 		}
-		if err := scanStagedValue(decoded, "cases"); err != nil {
-			return 2, err
+		rows, ok := decoded.([]any)
+		if !ok {
+			return 2, fmt.Errorf("cases must be a list")
+		}
+		for index, row := range rows {
+			if err := scanStagedCase(row, index); err != nil {
+				return 2, err
+			}
 		}
 	}
 	if !opts.Confirm {
@@ -943,7 +1006,7 @@ func addGeneratedTreeRefs(files map[string]string, doc map[string]any, contents,
 
 func relativeTreePath(rel string) error {
 	clean := filepath.Clean(rel)
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || filepath.IsAbs(clean) || filepath.VolumeName(clean) != "" || strings.Contains(rel, "\\") {
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || filepath.IsAbs(clean) || filepath.VolumeName(clean) != "" || strings.Contains(rel, "\\") {
 		return fmt.Errorf("candidate path escapes the tree: %s", rel)
 	}
 	return nil
