@@ -165,7 +165,7 @@ func verifyRunner(home string, run CommandFunc, persistHandshake bool) (RunnerLa
 }
 
 func requirePinned(home string, layout RunnerLayout, run CommandFunc) error {
-	probed, err := run(layout.Python, []string{"-c", runnerVersionProbe}, nil, "")
+	probed, err := run(layout.Python, []string{"-I", "-c", runnerVersionProbe}, nil, "")
 	if err != nil {
 		return err
 	}
@@ -337,7 +337,7 @@ func approveRunnerCommand(home, name string, args, env []string, dir string) (ap
 		switch name {
 		case layout.Python:
 			switch {
-			case slices.Equal(args, []string{"-c", runnerVersionProbe}),
+			case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}),
 				slices.Equal(args, []string{"-I", "-c", metricCatalogSnippet}):
 				allowed = len(env) == 0 && dir == ""
 			case len(args) == 4 && slices.Equal(args[:3], []string{"-I", "-c", ValidatorSnippet}):

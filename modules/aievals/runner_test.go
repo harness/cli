@@ -35,7 +35,7 @@ func TestVerifyRunnerRejectsVersionMismatchWithFreshHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := VerifyRunner(home, func(name string, args []string, env []string, dir string) (CommandResult, error) {
-		if len(args) == 2 && strings.Contains(args[1], "importlib.metadata") {
+		if slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}) {
 			return CommandResult{Stdout: RunnerVersion + "\n"}, nil
 		}
 		return CommandResult{Code: 0}, nil
@@ -67,9 +67,9 @@ func TestVerifyRunnerRejectsInstalledMismatchWithMatchingHandshake(t *testing.T)
 				}
 			}
 			const wrongVersion = "999.0.0"
-			_, err := VerifyRunner(home, func(executable string, _ []string, _ []string, _ string) (CommandResult, error) {
-				if executable != pythonBin(home) {
-					t.Fatal("runner invoked despite installed package mismatch")
+			_, err := VerifyRunner(home, func(executable string, args []string, _ []string, _ string) (CommandResult, error) {
+				if executable != pythonBin(home) || !slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}) {
+					t.Fatal("runner invoked despite installed package mismatch or with an unexpected probe")
 				}
 				return CommandResult{Stdout: wrongVersion + "\n"}, nil
 			})
@@ -97,7 +97,7 @@ func TestVerifyRunnerRecordsMissingHandshakeAfterPinnedProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := VerifyRunner(home, func(name string, args []string, env []string, dir string) (CommandResult, error) {
-		if len(args) == 2 && strings.Contains(args[1], "importlib.metadata") {
+		if slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}) {
 			return CommandResult{Stdout: RunnerVersion + "\n"}, nil
 		}
 		return CommandResult{Code: 0}, nil
@@ -178,7 +178,7 @@ func TestMetricCatalogUsesVerifiedRunnerWithoutWritingHandshake(t *testing.T) {
 	}
 	run := func(name string, args []string, _ []string, _ string) (CommandResult, error) {
 		switch {
-		case name == pythonBin(home) && len(args) == 2 && strings.Contains(args[1], "importlib.metadata"):
+		case name == pythonBin(home) && slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
 			return CommandResult{Stdout: RunnerVersion + "\n"}, nil
 		case name == bin(home, "ai-evals") && len(args) == 2 && args[0] == OnboardCommand && args[1] == "--help":
 			return CommandResult{}, nil
@@ -344,7 +344,7 @@ func TestRunnerCommandPolicyAcceptsOnlyOwnedShapes(t *testing.T) {
 			env  []string
 			dir  string
 		}{
-			{layout.Python, []string{"-c", runnerVersionProbe}, nil, ""},
+			{layout.Python, []string{"-I", "-c", runnerVersionProbe}, nil, ""},
 			{layout.Python, []string{"-I", "-c", metricCatalogSnippet}, nil, ""},
 			{layout.Python, ValidatorArgs(layout.Python, root)[1:], nil, filepath.Dir(root)},
 			{layout.Python, append([]string{"-I", "-c", onboardBootstrap}, OnboardArgs(layout.AIEvals, root, "agent-1", "local")[1:]...), []string{"APP_SELECTED=with spaces=ok"}, filepath.Dir(root)},
@@ -382,18 +382,19 @@ func TestRunnerCommandPolicyRejectsBeforeSpawnOrStageWrite(t *testing.T) {
 		dir   string
 	}{
 		{"shell", "sh", []string{"-c", payload}, nil, ""},
-		{"foreign python", pythonBin(t.TempDir()), []string{"-c", runnerVersionProbe}, nil, ""},
-		{"relative python", "python", []string{"-c", runnerVersionProbe}, nil, ""},
-		{"path prefix", python + "-other", []string{"-c", runnerVersionProbe}, nil, ""},
+		{"foreign python", pythonBin(t.TempDir()), []string{"-I", "-c", runnerVersionProbe}, nil, ""},
+		{"relative python", "python", []string{"-I", "-c", runnerVersionProbe}, nil, ""},
+		{"path prefix", python + "-other", []string{"-I", "-c", runnerVersionProbe}, nil, ""},
 		{"arbitrary source", python, []string{"-I", "-c", payload}, nil, ""},
-		{"modified probe", python, []string{"-c", runnerVersionProbe + ";" + payload}, nil, ""},
+		{"modified probe", python, []string{"-I", "-c", runnerVersionProbe + ";" + payload}, nil, ""},
+		{"nonisolated probe", python, []string{"-c", runnerVersionProbe}, nil, ""},
 		{"extra option", python, []string{"-B", "-I", "-c", metricCatalogSnippet}, nil, ""},
 		{"nonisolated catalog", python, []string{"-c", metricCatalogSnippet}, nil, ""},
 		{"catalog trailing arg", python, []string{"-I", "-c", metricCatalogSnippet, root}, nil, ""},
 		{"relative validator root", python, ValidatorArgs(python, "relative")[1:], nil, ""},
 		{"validator trailing arg", python, append(ValidatorArgs(python, root)[1:], "--other"), nil, ""},
-		{"probe credentials", python, []string{"-c", runnerVersionProbe}, []string{"APP_SELECTED=fixture"}, ""},
-		{"probe cwd", python, []string{"-c", runnerVersionProbe}, nil, root},
+		{"probe credentials", python, []string{"-I", "-c", runnerVersionProbe}, []string{"APP_SELECTED=fixture"}, ""},
+		{"probe cwd", python, []string{"-I", "-c", runnerVersionProbe}, nil, root},
 		{"runner execution", bin(home, "ai-evals"), OnboardArgs("", root, "agent", "local")[1:], nil, ""},
 		{"relative cwd", python, onboard, nil, "."},
 		{"reserved env", python, onboard, []string{"PYTHONPATH=" + root}, filepath.Dir(root)},
@@ -490,7 +491,7 @@ func init() {
 	}
 	args := os.Args[1:]
 	switch {
-	case slices.Equal(args, []string{"-c", runnerVersionProbe}):
+	case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
 		fmt.Fprint(os.Stdout, RunnerVersion)
 	case slices.Equal(args, []string{OnboardCommand, "--help"}):
 	case slices.Equal(args, []string{"-I", "-c", metricCatalogSnippet}):
@@ -556,6 +557,145 @@ func TestRunnerDefaultsBindEveryWorkflowToCustomHome(t *testing.T) {
 				t.Fatalf("custom-home upload: %v", err)
 			}
 		})
+	}
+}
+
+func TestRunnerVersionProbeIsolatedFromHostileWorkingDirectory(t *testing.T) {
+	python := os.Getenv("AIEVALS_METRIC_CATALOG_PYTHON")
+	if python == "" {
+		t.Skip("set AIEVALS_METRIC_CATALOG_PYTHON to an installed ai-evals-runner Python executable")
+	}
+
+	hostileDir := t.TempDir()
+	marker := filepath.Join(hostileDir, "shadowed-module-executed")
+	shadow := fmt.Sprintf("open(%q, 'w').write('executed')\n", marker)
+	if err := os.WriteFile(filepath.Join(hostileDir, "csv.py"), []byte(shadow), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runProbe := func(args ...string) (string, error) {
+		cmd := exec.Command(python, args...)
+		cmd.Dir = hostileDir
+		cmd.Env = []string{}
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+
+	safeProbe := exec.Command(python, "-I", "-c", runnerVersionProbe)
+	safeProbe.Dir = t.TempDir()
+	safeProbe.Env = []string{}
+	expectedOutput, err := safeProbe.Output()
+	if err != nil {
+		t.Fatalf("isolated version probe failed outside the hostile directory: %v", err)
+	}
+	expectedVersion := strings.TrimSpace(string(expectedOutput))
+	if expectedVersion == "" {
+		t.Fatal("isolated version probe returned an empty version")
+	}
+
+	_, _ = runProbe("-c", runnerVersionProbe)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("non-isolated probe did not load the shadow stdlib module: %v", err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := runProbe("-I", "-c", runnerVersionProbe)
+	if err != nil {
+		t.Fatalf("isolated version probe failed: %v: %s", err, output)
+	}
+	if got := strings.TrimSpace(output); got != expectedVersion {
+		t.Fatalf("isolated version probe returned %q, want %q", got, expectedVersion)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("isolated version probe executed the shadow module: %v", err)
+	}
+}
+
+func TestResolveWorkflowRootCanonicalizesRelativeAndAbsolutePaths(t *testing.T) {
+	workingDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	separator := string(filepath.Separator)
+	absoluteBase := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		root string
+		want string
+	}{
+		{"default root", "", filepath.Join(workingDir, ".harness", "evals")},
+		{"relative trailing parent", "evals" + separator + "nested" + separator + ".." + separator, filepath.Join(workingDir, "evals")},
+		{"absolute trailing parent", absoluteBase + separator + "nested" + separator + ".." + separator, absoluteBase},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveWorkflowRoot(tc.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want || !filepath.IsAbs(got) {
+				t.Fatalf("resolveWorkflowRoot(%q) = %q, want canonical absolute %q", tc.root, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTreeRequiresV1RunnerUsesLiteralRootPath(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "evals [] * ?")
+	writeWorkflowAgent(t, filepath.Join(root, "agents", "agent", "agent.yaml"), fmt.Sprintf("schema_version: %q\n", SchemaVersionV1))
+
+	required, err := treeRequiresV1Runner(root)
+	if err != nil || !required {
+		t.Fatalf("treeRequiresV1Runner() = (%t, %v), want v1 required", required, err)
+	}
+}
+
+func TestTreeRequiresV1RunnerPreservesNoAgentAndInvalidDocumentBehavior(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	if required, err := treeRequiresV1Runner(missing); err != nil || required {
+		t.Fatalf("missing agent tree = (%t, %v), want no v1 requirement", required, err)
+	}
+	if required, err := treeRequiresV1Runner(t.TempDir()); err != nil || required {
+		t.Fatalf("empty agent tree = (%t, %v), want no v1 requirement", required, err)
+	}
+
+	legacy := t.TempDir()
+	writeWorkflowAgent(t, filepath.Join(legacy, "agents", "legacy", "agent.yaml"), "schema_version: legacy\n")
+	if required, err := treeRequiresV1Runner(legacy); err != nil || required {
+		t.Fatalf("legacy agent tree = (%t, %v), want no v1 requirement", required, err)
+	}
+
+	invalid := t.TempDir()
+	writeWorkflowAgent(t, filepath.Join(invalid, "agents", "broken", "agent.yaml"), "schema_version: [unterminated\n")
+	if required, err := treeRequiresV1Runner(invalid); err == nil || required {
+		t.Fatalf("invalid agent document = (%t, %v), want a fail-closed parse error", required, err)
+	}
+}
+
+func TestTreeRequiresV1RunnerFollowsAgentDirectorySymlinks(t *testing.T) {
+	root, target := t.TempDir(), t.TempDir()
+	writeWorkflowAgent(t, filepath.Join(target, "agent.yaml"), fmt.Sprintf("schema_version: %q\n", SchemaVersionV1))
+	agentsDir := filepath.Join(root, "agents")
+	if err := os.MkdirAll(agentsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(agentsDir, "linked-agent")); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+
+	required, err := treeRequiresV1Runner(root)
+	if err != nil || !required {
+		t.Fatalf("symlinked agent tree = (%t, %v), want v1 required", required, err)
+	}
+}
+
+func writeWorkflowAgent(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 

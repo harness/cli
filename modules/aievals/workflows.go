@@ -60,12 +60,48 @@ func RunnerV1Remediation() string {
 }
 
 func treeRequiresV1Runner(root string) (bool, error) {
-	matches, err := filepath.Glob(filepath.Join(root, "agents", "*", "agent.yaml"))
+	rootInfo, err := os.Stat(root)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	for _, path := range matches {
-		data, err := os.ReadFile(path)
+	if !rootInfo.IsDir() {
+		return false, nil
+	}
+
+	agentsDir := filepath.Join(root, "agents")
+	agentsInfo, err := os.Stat(agentsDir)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !agentsInfo.IsDir() {
+		return false, nil
+	}
+	entries, err := os.ReadDir(agentsDir)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		agentDir := filepath.Join(agentsDir, entry.Name())
+		info, err := os.Stat(agentDir)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(agentDir, "agent.yaml"))
+		if os.IsNotExist(err) {
+			continue
+		}
 		if err != nil {
 			return false, err
 		}
@@ -298,17 +334,24 @@ func workflowRepo(ctx *cmdctx.Ctx) (string, error) {
 	return os.Getwd()
 }
 
-func runWorkflow(ctx *cmdctx.Ctx) error {
-	root := cmdctx.GetString(ctx.FlagValues, "root")
+func resolveWorkflowRoot(root string) (string, error) {
 	if root == "" {
 		root = ".harness/evals"
 	}
 	if !filepath.IsAbs(root) {
 		wd, err := os.Getwd()
 		if err != nil {
-			return err
+			return "", err
 		}
 		root = filepath.Join(wd, root)
+	}
+	return filepath.Clean(root), nil
+}
+
+func runWorkflow(ctx *cmdctx.Ctx) error {
+	root, err := resolveWorkflowRoot(cmdctx.GetString(ctx.FlagValues, "root"))
+	if err != nil {
+		return err
 	}
 	code, err := runAgent(ctx.Context, RunnerHome(), root, ctx.Id, cmdctx.GetString(ctx.FlagValues, "environment"), cmdctx.GetStringSlice(ctx.FlagValues, "env"), os.Stderr, nil)
 	return finish(code, err)
