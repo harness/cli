@@ -1284,6 +1284,9 @@ func semanticCaseID(body map[string]any) (string, error) {
 	if metadata, ok := clone["metadata"].(map[string]any); ok {
 		delete(metadata, "external_key")
 		delete(metadata, "item_identifier")
+		if len(metadata) == 0 {
+			delete(clone, "metadata")
+		}
 	}
 	encoded, err := json.Marshal(clone)
 	if err != nil {
@@ -1301,7 +1304,8 @@ func requireIdentifier(value any, label string) (string, error) {
 }
 
 func requireRelativePath(raw, label string, suffixes ...string) error {
-	if raw == "" || raw != strings.TrimSpace(raw) || strings.Contains(raw, "\\") || strings.HasPrefix(raw, "/") || strings.Contains(raw, "..") {
+	parsed, parseErr := url.Parse(raw)
+	if raw == "" || raw != strings.TrimSpace(raw) || strings.Contains(raw, "\\") || strings.HasPrefix(raw, "/") || strings.Contains(raw, "..") || (parseErr == nil && parsed.IsAbs()) {
 		return fmt.Errorf("%s must be a relative path inside .harness/evals", label)
 	}
 	lower := strings.ToLower(raw)
