@@ -115,7 +115,7 @@ func TestStageLegacyJSONPreservesNumericThreshold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, err := WriteCandidate(WriteOptions{Repo: repo, Candidate: candidate, Confirm: true}); code != 0 || err != nil {
+	if code, err := WriteCandidate(confirmedStageOptions(t, repo, candidate)); code != 0 || err != nil {
 		t.Fatalf("WriteCandidate() = (%d, %v), want success", code, err)
 	}
 	staged, err := os.ReadFile(filepath.Join(repo, ".harness", "evals", "metric-sets", "support.yaml"))
@@ -136,7 +136,7 @@ func TestWriteV1CandidateRejectsConflictingGeneratedPaths(t *testing.T) {
 			wire["evals"].([]any)[0].(map[string]any)["metric_set"] = tc.ref
 			wire["cases"] = []any{map[string]any{"id": "case-1", "input": "hello"}}
 			wire["metrics"] = []any{map[string]any{"kind": "contains", "threshold": 0.8}}
-			code, err := WriteCandidate(WriteOptions{Repo: repo, Candidate: Candidate{Wire: wire}, Confirm: true})
+			code, err := WriteCandidate(confirmedStageOptions(t, repo, Candidate{Wire: wire}))
 			if code != 2 || err == nil || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("WriteCandidate() = (%d, %v), want a path collision", code, err)
 			}
@@ -158,7 +158,7 @@ func TestWriteV1CandidateAllowsNormalizedSharedRefs(t *testing.T) {
 	})
 	wire["cases"] = []any{map[string]any{"id": "case-1", "input": "hello"}}
 	wire["metrics"] = []any{map[string]any{"kind": "contains", "threshold": 0.8}}
-	if code, err := WriteCandidate(WriteOptions{Repo: repo, Candidate: Candidate{Wire: wire}, Confirm: true}); code != 0 || err != nil {
+	if code, err := WriteCandidate(confirmedStageOptions(t, repo, Candidate{Wire: wire})); code != 0 || err != nil {
 		t.Fatalf("WriteCandidate() = (%d, %v), want a shared dataset and metric set", code, err)
 	}
 }
@@ -177,6 +177,54 @@ func TestWriteV1CandidateRequiresConfirmationBeforeWriting(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(repo, ".harness", "evals")); !os.IsNotExist(statErr) {
 		t.Fatalf("confirmation failure created staging tree: %v", statErr)
+	}
+}
+
+func confirmedStageOptions(t *testing.T, repo string, candidate Candidate) WriteOptions {
+	t.Helper()
+	return WriteOptions{
+		Repo: repo, Candidate: candidate, Confirm: true,
+		VerifyRunner: func(string, CommandFunc) (RunnerLayout, error) {
+			return RunnerLayout{Python: "test-python"}, nil
+		},
+		Run: func(name string, args, _ []string, _ string) (CommandResult, error) {
+			if name != "test-python" || len(args) != 4 || args[0] != "-I" || args[2] != ValidatorSnippet {
+				t.Fatal("staging did not use the expected validator")
+			}
+			return CommandResult{}, nil
+		},
+	}
+}
+
+func TestWriteV1CandidateRequiresPinnedExecutor(t *testing.T) {
+	for _, missing := range []string{"both", "python", "executor", "empty verified layout"} {
+		t.Run(missing, func(t *testing.T) {
+			repo := t.TempDir()
+			wire := CanonicalOnboardingV1Candidate()
+			wire["cases"] = []any{map[string]any{"id": "case-1", "input": "hello"}}
+			wire["metrics"] = []any{map[string]any{"kind": "contains"}}
+			opts := WriteOptions{Repo: repo, Candidate: Candidate{Wire: wire}, Confirm: true}
+			if missing != "both" && missing != "executor" {
+				opts.Run = func(string, []string, []string, string) (CommandResult, error) {
+					t.Fatal("missing pinned runner must not launch a process")
+					return CommandResult{}, nil
+				}
+			}
+			if missing == "executor" {
+				opts.Python = "test-python"
+			}
+			if missing == "empty verified layout" {
+				opts.VerifyRunner = func(string, CommandFunc) (RunnerLayout, error) { return RunnerLayout{}, nil }
+			}
+			code, err := WriteCandidate(opts)
+			if code != 1 || err == nil || !strings.Contains(err.Error(), "pinned runner executor") {
+				t.Fatalf("WriteCandidate() = %d, %v; want pinned executor rejection", code, err)
+			}
+			entries, err := os.ReadDir(repo)
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("unvalidated staging changed the repository: %v, %v", entries, err)
+			}
+		})
 	}
 }
 

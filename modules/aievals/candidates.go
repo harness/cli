@@ -721,6 +721,9 @@ func writeV1Candidate(opts WriteOptions) (int, error) {
 		}
 		python = layout.Python
 	}
+	if python == "" || opts.Run == nil {
+		return 1, fmt.Errorf("staging requires the pinned runner executor")
+	}
 	var definitions map[string]MetricDefinition
 	if opts.ResolveMetrics != nil {
 		definitions, err = opts.ResolveMetrics(python, opts.Run)
@@ -732,12 +735,7 @@ func writeV1Candidate(opts WriteOptions) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if python != "" {
-		result, err = Stage(opts.Repo, files, python, opts.Run)
-	} else {
-		// In-process callers may choose structural validation without a runner.
-		result, err = commitRepoFiles(opts.Repo, files)
-	}
+	result, err = Stage(opts.Repo, files, python, opts.Run)
 	if err != nil {
 		return 1, err
 	}
