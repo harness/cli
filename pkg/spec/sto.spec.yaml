@@ -1,6 +1,6 @@
 spec_version: 1
 module_type: builtin
-module_desc: Harness Security Testing Orchestration — security issues, exemptions and pipeline execution scans
+module_desc: Harness Security Testing Orchestration — security issues, filters, exemptions and pipeline execution scans
 help_text: |
   ## Security Testing Orchestration (sto)
 
@@ -17,6 +17,7 @@ help_text: |
   An exemption is a request to waive an issue; it is approved or rejected with
   `execute exemption:approve|reject`; `execute exemption:promote` approves at a wider scope.
 
+  `list remediation_diff` compares a remediation validation scan with the original scan.
   `list issue:execution <execution_id>` and `list execution_step:scan <execution_id>` show
   the issues and scan steps of one pipeline execution.
 
@@ -112,6 +113,28 @@ nouns:
       - id: occurrences
         expr: it.numOccurrences
         align: right
+
+  - noun: remediation_diff
+    short_desc: An occurrence that remains from, or was introduced after, a remediation validation scan.
+    noun_aliases: [remediation_diffs]
+    fields:
+      - id: partition
+        expr: it.partition
+      - id: issue_id
+        label: Issue ID
+        expr: it.occurrence.issueId
+      - id: title
+        expr: it.occurrence.issueTitle
+        width_max: 50
+      - id: type
+        expr: it.occurrence.issueType
+      - id: severity
+        expr: it.occurrence.severityCode
+      - id: occurrence
+        expr: it.occurrence.occurrenceInternalId
+      - id: details
+        expr: it.occurrence.occurrenceDetails
+        width_max: 60
 
   - noun: pipeline_issue
     short_desc: A security issue on a pipeline execution's Security tab, tagged new or existing.
@@ -444,6 +467,64 @@ commands:
       item_expr: it
       no_fields: true
 
+  - command: list remediation_diff
+    verb: list
+    noun: remediation_diff
+    short: Diff a remediation validation scan against the original scan
+    long: |
+      Removes the original scan's ignored occurrences from the validation execution,
+      then splits the rest into existing (still present from the original scan) and
+      new (introduced by the remediation); the partition column tells them apart.
+    requires_parentid: true
+    id_formats: ["<scan_id>/<validation_execution_id>"]
+    handler_type: endpoint
+    flags:
+      - name: issue-type
+        is_multi: true
+        comma_separated: true
+        description: "Issue types to scope: SAST, SECRET, SCA (default: SAST, SECRET)"
+        completion_values: [SAST, SECRET, SCA]
+      - name: only-true-positive-issue-type
+        is_multi: true
+        comma_separated: true
+        description: "Issue types that must have a TRUE_POSITIVE verdict to stay in scope: SAST, SECRET, SCA"
+        completion_values: [SAST, SECRET, SCA]
+      - name: exclude-unreachable
+        is_bool: true
+        description: Exclude occurrences whose reachability is unreachable (SAST)
+      - name: max-occurrences
+        description: Server-side cap on occurrences returned (1-10000, default 1000); results beyond the cap are silently omitted, so --all and --count only cover the returned rows
+      - name: severity
+        is_multi: true
+        comma_separated: true
+        description: "Severities to scope: CRITICAL, HIGH, MEDIUM, LOW, INFO (default: all)"
+        completion_values: [CRITICAL, HIGH, MEDIUM, LOW, INFO]
+      - name: exclude-repo-pattern
+        is_multi: true
+        comma_separated: true
+        description: Glob patterns matched against repository target names to exclude
+    endpoint:
+      method: GET
+      path: /sto/api/v2/remediation-agent/diff-occurrences
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+        scanId: ctx.ids.scan_id
+        validationExecutionId: ctx.ids.validation_execution_id
+        issueTypes: 'multiparam(len(flags["issue-type"]) > 0 ? map(flags["issue-type"], {upper(#)}) : ["SAST", "SECRET"])'
+        onlyTruePositiveIssueTypes: 'multiparam(map(flags["only-true-positive-issue-type"], {upper(#)}))'
+        excludeUnreachable: 'flags["exclude-unreachable"] ? "true" : nil'
+        limit: flags["max-occurrences"]
+        severityCodes: 'multiparam(map(flags.severity, {upper(#)}))'
+        excludeRepoPatterns: 'multiparam(flags["exclude-repo-pattern"])'
+      items_expr: 'concat(map(it.existingOccurrences ?? it.existing ?? [], {{partition: "existing", occurrence: #}}), map(it.newOccurrences ?? it.new ?? [], {{partition: "new", occurrence: #}}))'
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [partition, issue_id, severity, type, title, occurrence]
+
   - command: list issue:execution
     verb: list
     noun: issue
@@ -578,4 +659,3 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [stage, step, scan_tool, target, target_type, variant, target_id]
-
