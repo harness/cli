@@ -445,7 +445,7 @@ commands:
   - command: delete exemption
     verb: delete
     noun: exemption
-    confirm_mode: confirm_id
+    confirm_mode: prompt
     short: "Delete an exemption: harness delete exemption <exemption_id>"
     handler_type: endpoint
     endpoint:
