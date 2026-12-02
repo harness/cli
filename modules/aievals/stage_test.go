@@ -37,6 +37,18 @@ func TestCommitFilesChecksCollisionsBeforeWriting(t *testing.T) {
 	}
 }
 
+func TestStageRequiresPinnedExecutorBeforeWriting(t *testing.T) {
+	repo := t.TempDir()
+	result, err := Stage(repo, map[string]string{"agents/agent/agent.yaml": "content"}, "sh", nil)
+	if err == nil || !strings.Contains(err.Error(), "pinned runner executor") || len(result.Wrote) != 0 {
+		t.Fatalf("Stage() = %+v, %v; want missing pinned executor rejection", result, err)
+	}
+	entries, err := os.ReadDir(repo)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("rejected staging changed the repository: %v, %v", entries, err)
+	}
+}
+
 func TestStageAllowsSymlinkedRepoPaths(t *testing.T) {
 	for _, linkedRoot := range []bool{true, false} {
 		name := "ancestor"
