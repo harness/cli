@@ -241,8 +241,15 @@ func selectRatioFallbacks(files []uploadFile, encodings []uploadEncoding, payloa
 }
 
 func normalizeUploadLimits(limits Limits) Limits {
+	defaults := DefaultLimits()
 	if limits.Members <= 0 {
-		return DefaultLimits()
+		limits.Members = defaults.Members
+	}
+	if limits.MemberBytes <= 0 {
+		limits.MemberBytes = defaults.MemberBytes
+	}
+	if limits.Compressed <= 0 {
+		limits.Compressed = defaults.Compressed
 	}
 	return limits
 }

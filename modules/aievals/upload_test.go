@@ -75,6 +75,46 @@ func TestBuildArchiveUsesExactRootAndCanonicalPaths(t *testing.T) {
 	}
 }
 
+func TestBuildArchiveDefaultsEachLimitWithoutDroppingOverrides(t *testing.T) {
+	root := t.TempDir()
+	writeUploadFile(t, filepath.Join(root, "agents", "chosen", "agent.yaml"), "identifier: chosen\n")
+	writeUploadFile(t, filepath.Join(root, "datasets", "cases.jsonl"), `{"input":"selected"}`+"\n")
+	for _, tc := range []struct {
+		name   string
+		limits Limits
+		want   string
+	}{
+		{"zero defaults", Limits{}, ""},
+		{"negative defaults", Limits{Members: -1, MemberBytes: -1, Compressed: -1}, ""},
+		{"member count only", Limits{Members: 2}, ""},
+		{"member bytes only", Limits{MemberBytes: 1024}, ""},
+		{"compressed bytes only", Limits{Compressed: 1024}, ""},
+		{"negative byte defaults with member override", Limits{Members: 2, MemberBytes: -1, Compressed: -1}, ""},
+		{"member count override enforced", Limits{Members: 1}, "file count limit"},
+		{"member bytes override enforced", Limits{MemberBytes: 8}, "per-file limit"},
+		{"compressed override enforced", Limits{Compressed: 1}, "compressed archive exceeds"},
+		{"member bytes survives negative fields", Limits{Members: -1, MemberBytes: 8, Compressed: -1}, "per-file limit"},
+		{"compressed survives negative fields", Limits{Members: -1, MemberBytes: -1, Compressed: 1}, "compressed archive exceeds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, err := BuildArchive(root, tc.limits)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("BuildArchive() error = %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("BuildArchive() error = %v", err)
+			}
+			archive, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
+			if err != nil || len(archive.File) != 2 {
+				t.Fatalf("BuildArchive() did not retain both non-empty files: %v", err)
+			}
+		})
+	}
+}
+
 func TestUploadValidatorUsesCollectedSnapshotAndPinnedArgs(t *testing.T) {
 	root := t.TempDir()
 	agentPath := filepath.Join(root, "agents", "captured", "agent.yaml")
