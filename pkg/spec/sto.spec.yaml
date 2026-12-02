@@ -442,6 +442,24 @@ commands:
       no_fields: true
       text_header: "\nRejected exemption {{ctx.id}}\n"
 
+  - command: delete exemption
+    verb: delete
+    noun: exemption
+    confirm_mode: prompt
+    short: "Delete an exemption: harness delete exemption <exemption_id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /sto/api/v2/exemptions/{{ctx.id}}
+      no_account_id: true
+      query_params:
+        accountId: auth.account
+        orgId: auth.org
+        projectId: auth.project
+      item_expr: it
+      no_fields: true
+      text_header: "\nDeleted exemption {{ctx.id}}\n"
+
   - command: create exemption:bulk
     verb: create
     noun: exemption
