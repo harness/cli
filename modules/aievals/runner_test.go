@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -21,28 +22,51 @@ import (
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
-func TestVerifyRunnerRejectsVersionMismatchWithFreshHandshake(t *testing.T) {
+func TestVerifyRunnerRefreshesStaleHandshakeAfterSuccessfulProbes(t *testing.T) {
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Dir(pythonBin(home)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(pythonBin(home), []byte("python"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bin(home, "ai-evals"), []byte("runner"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeAtomic(handshakePath(home), []byte(`{"package":"ai-evals-runner","version":"0.7.12","schema":"onboarding/v1","command":"onboard-run"}`)); err != nil {
-		t.Fatal(err)
-	}
-	_, err := VerifyRunner(home, func(name string, args []string, env []string, dir string) (CommandResult, error) {
-		if slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}) {
-			return CommandResult{Stdout: RunnerVersion + "\n"}, nil
+	for _, path := range []string{pythonBin(home), bin(home, "ai-evals")} {
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
 		}
-		return CommandResult{Code: 0}, nil
+	}
+	stale := handshake{Package: RunnerPackage, Version: "0.7.12", Schema: SchemaVersion, Command: OnboardCommand}
+	data, err := json.Marshal(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	if err := writeAtomic(handshakePath(home), data); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	_, err = VerifyRunner(home, func(name string, args []string, env []string, dir string) (CommandResult, error) {
+		switch {
+		case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
+			calls = append(calls, "version")
+			return CommandResult{Stdout: RunnerVersion + "\n"}, nil
+		case slices.Equal(args, []string{OnboardCommand, "--help"}):
+			calls = append(calls, "help")
+			return CommandResult{}, nil
+		case isCapabilityProbeArgs(args):
+			calls = append(calls, "capability")
+			return CommandResult{Stdout: runnerCapabilityProbeSuccess}, nil
+		default:
+			t.Fatalf("unexpected runner invocation: %s %v", name, args)
+			return CommandResult{}, nil
+		}
 	})
-	if err == nil || !strings.Contains(err.Error(), "0.7.12") {
-		t.Fatalf("VerifyRunner() error = %v, want stale-handshake rejection", err)
+	if err != nil {
+		t.Fatalf("VerifyRunner() error = %v, want stale record refresh", err)
+	}
+	if !slices.Equal(calls, []string{"version", "help", "capability"}) {
+		t.Fatalf("probe order = %v, want version, help, capability", calls)
+	}
+	recorded, err := readHandshake(home)
+	if err != nil || recorded != wantedHandshake() {
+		t.Fatalf("refreshed handshake = %+v, %v; want %+v", recorded, err, wantedHandshake())
 	}
 }
 
@@ -159,6 +183,108 @@ func TestVerifyRunnerRejectsCapabilityFailureWithoutHandshake(t *testing.T) {
 	}
 	if _, err := readHandshake(home); !os.IsNotExist(err) {
 		t.Fatalf("unsupported runner was recorded; handshake read error = %v", err)
+	}
+}
+
+func TestVerifyRunnerRejectsStaleHandshakeWhenInstalledPinIsWrong(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(pythonBin(home)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{pythonBin(home), bin(home, "ai-evals")} {
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := []byte(`{"package":"ai-evals-runner","version":"0.7.12","schema":"onboarding/v1","command":"onboard-run"}`)
+	if err := writeAtomic(handshakePath(home), stale); err != nil {
+		t.Fatal(err)
+	}
+	const installedVersion = "0.7.12"
+	_, err := VerifyRunner(home, func(_ string, args []string, _ []string, _ string) (CommandResult, error) {
+		if !slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}) {
+			t.Fatalf("runner proceeded past wrong installed version: %v", args)
+		}
+		return CommandResult{Stdout: installedVersion + "\n"}, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), installedVersion) {
+		t.Fatalf("VerifyRunner() error = %v, want installed pin rejection", err)
+	}
+	got, readErr := os.ReadFile(handshakePath(home))
+	if readErr != nil || !bytes.Equal(got, stale) {
+		t.Fatalf("failed verification changed stale handshake: read error = %v", readErr)
+	}
+}
+
+func TestVerifyRunnerLeavesStaleHandshakeUntouchedWhenCapabilityFails(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(pythonBin(home)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{pythonBin(home), bin(home, "ai-evals")} {
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := []byte(`{"package":"ai-evals-runner","version":"0.7.12","schema":"onboarding/v1","command":"onboard-run"}`)
+	if err := writeAtomic(handshakePath(home), stale); err != nil {
+		t.Fatal(err)
+	}
+	_, err := VerifyRunner(home, func(_ string, args []string, _ []string, _ string) (CommandResult, error) {
+		switch {
+		case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
+			return CommandResult{Stdout: RunnerVersion}, nil
+		case slices.Equal(args, []string{OnboardCommand, "--help"}):
+			return CommandResult{}, nil
+		case isCapabilityProbeArgs(args):
+			return CommandResult{Code: 1}, nil
+		default:
+			t.Fatalf("unexpected runner invocation: %v", args)
+			return CommandResult{}, nil
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), "does not support onboarding/v1") {
+		t.Fatalf("VerifyRunner() error = %v, want capability failure", err)
+	}
+	got, readErr := os.ReadFile(handshakePath(home))
+	if readErr != nil || !bytes.Equal(got, stale) {
+		t.Fatalf("failed capability probe changed stale handshake: read error = %v", readErr)
+	}
+}
+
+func TestVerifyRunnerDoesNotRefreshStaleHandshakeWhenPersistenceIsDisabled(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(pythonBin(home)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{pythonBin(home), bin(home, "ai-evals")} {
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := []byte(`{"package":"ai-evals-runner","version":"0.7.12","schema":"onboarding/v1","command":"onboard-run"}`)
+	if err := writeAtomic(handshakePath(home), stale); err != nil {
+		t.Fatal(err)
+	}
+	run := func(_ string, args []string, _ []string, _ string) (CommandResult, error) {
+		switch {
+		case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
+			return CommandResult{Stdout: RunnerVersion}, nil
+		case slices.Equal(args, []string{OnboardCommand, "--help"}):
+			return CommandResult{}, nil
+		case isCapabilityProbeArgs(args):
+			return CommandResult{Stdout: runnerCapabilityProbeSuccess}, nil
+		default:
+			t.Fatalf("unexpected runner invocation: %v", args)
+			return CommandResult{}, nil
+		}
+	}
+	if _, err := verifyRunner(home, run, false); err != nil {
+		t.Fatalf("non-persisting verification rejected correct installed pin: %v", err)
+	}
+	got, readErr := os.ReadFile(handshakePath(home))
+	if readErr != nil || !bytes.Equal(got, stale) {
+		t.Fatalf("non-persisting verification changed stale handshake: read error = %v", readErr)
 	}
 }
 
@@ -788,8 +914,8 @@ func TestRunnerInstallersRequireAbsolutePATHResolutionAndExactPin(t *testing.T) 
 	} {
 		approved, err := approveRunnerCommand(home, tc.name, tc.args, tc.env, "")
 		if err != nil || approved.path != filepath.Join(tools, tc.name+exeSuffix()) ||
-			!slices.Equal(approved.args, tc.args) || !slices.Equal(approved.env, sanitizedRunnerEnv(tc.env)) {
-			t.Fatalf("installer approval did not preserve its command: %+v, %v", approved, err)
+			!slices.Equal(approved.args, tc.args) || !slices.Equal(approved.env, sanitizedInstallerEnv(tc.env)) {
+			t.Fatalf("installer approval did not preserve its approved command or environment: %v", err)
 		}
 		if _, err := approveRunnerCommand(home, approved.path, tc.args, tc.env, ""); err == nil {
 			t.Fatal("accepted an arbitrary absolute installer path")
@@ -816,14 +942,165 @@ func TestRunnerInstallersRequireAbsolutePATHResolutionAndExactPin(t *testing.T) 
 	}
 }
 
+func TestInstallerCommandsUseMinimalEnvironmentAndResolvedPATHExecutable(t *testing.T) {
+	home, tools := t.TempDir(), t.TempDir()
+	pin := RunnerPackage + "==" + RunnerVersion
+	for _, name := range []string{"uv", "pipx"} {
+		copyTestExecutable(t, filepath.Join(tools, name+exeSuffix()))
+	}
+	t.Setenv("PATH", tools)
+	t.Setenv("HOME", "/synthetic/home")
+	t.Setenv("USERPROFILE", "/synthetic/profile")
+	t.Setenv("HTTP_PROXY", "http://proxy.invalid:8080")
+	t.Setenv("HTTPS_PROXY", "http://secure-proxy.invalid:8443")
+	t.Setenv("NO_PROXY", "localhost,.internal.invalid")
+	t.Setenv("SSL_CERT_FILE", "/synthetic/ca.pem")
+	if runtime.GOOS != "windows" {
+		t.Setenv("http_proxy", "http://lower-proxy.invalid:8080")
+		t.Setenv("https_proxy", "http://lower-secure-proxy.invalid:8443")
+		t.Setenv("no_proxy", "lower.internal.invalid")
+		t.Setenv("ssl_cert_file", "/synthetic/lower-ca.pem")
+	}
+	for _, name := range []string{"HARNESS_TOKEN", "AWS_SECRET_ACCESS_KEY", "PYTHONPATH", "PYTHONHOME", "UV_INDEX_URL", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "UNRELATED_SECRET"} {
+		t.Setenv(name, "synthetic-must-not-inherit")
+	}
+
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		extra []string
+	}{
+		{name: "uv", args: []string{"venv", home}},
+		{name: "pipx", args: []string{"install", pin}, extra: []string{"PIPX_HOME=" + home, "PIPX_BIN_DIR=" + filepath.Join(home, runnerBinName())}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := runnerCommand(context.Background(), home)(tc.name, tc.args, tc.extra, "")
+			if err != nil || result.Code != 0 {
+				t.Fatalf("installer command = (%+v, %v)", result, err)
+			}
+			var report struct {
+				Values     map[string]string `json:"values"`
+				Unexpected []string          `json:"unexpected"`
+			}
+			if err := json.Unmarshal([]byte(result.Stdout), &report); err != nil {
+				t.Fatalf("installer child returned invalid report: %v", err)
+			}
+			want := map[string]string{
+				"PATH": tools, "HOME": "/synthetic/home",
+				"HTTP_PROXY": "http://proxy.invalid:8080", "HTTPS_PROXY": "http://secure-proxy.invalid:8443",
+				"NO_PROXY": "localhost,.internal.invalid", "SSL_CERT_FILE": "/synthetic/ca.pem",
+				"PYTHON_DOTENV_DISABLED": "1",
+			}
+			if runtime.GOOS == "windows" {
+				want["USERPROFILE"] = "/synthetic/profile"
+			} else {
+				want["http_proxy"] = "http://lower-proxy.invalid:8080"
+				want["https_proxy"] = "http://lower-secure-proxy.invalid:8443"
+				want["no_proxy"] = "lower.internal.invalid"
+				want["ssl_cert_file"] = "/synthetic/lower-ca.pem"
+			}
+			for _, extra := range tc.extra {
+				key, value, _ := strings.Cut(extra, "=")
+				want[key] = value
+			}
+			for name, value := range want {
+				if report.Values[name] != value {
+					t.Errorf("installer child %s = %q, want synthetic value", name, report.Values[name])
+				}
+			}
+			if len(report.Values) != len(want) {
+				t.Errorf("installer child received unexpected allowlisted variables: %v", report.Values)
+			}
+			if len(report.Unexpected) != 0 {
+				t.Errorf("installer child inherited disallowed variables: %v", report.Unexpected)
+			}
+			strictEnv := sanitizedRunnerEnv(nil)
+			for _, name := range []string{"PATH", "HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "http_proxy", "https_proxy", "no_proxy", "ssl_cert_file"} {
+				for _, entry := range strictEnv {
+					if strings.HasPrefix(entry, name+"=") {
+						t.Errorf("strict runner environment unexpectedly inherited %s", name)
+					}
+				}
+			}
+		})
+	}
+}
+
+func copyTestExecutable(t *testing.T, destination string) {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(executable, destination); err == nil {
+		return
+	}
+	source, err := os.Open(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	output, err := os.OpenFile(destination, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(output, source); err != nil {
+		_ = output.Close()
+		t.Fatal(err)
+	}
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // These copies of the Go test binary answer the real runner's approved probes
 // before testing's flag parser sees Python arguments. No Python install is needed.
 func init() {
 	name := filepath.Base(os.Args[0])
+	args := os.Args[1:]
+	if name == "uv"+exeSuffix() || name == "pipx"+exeSuffix() {
+		report := struct {
+			Values     map[string]string `json:"values"`
+			Unexpected []string          `json:"unexpected"`
+		}{Values: make(map[string]string)}
+		seen := make(map[string]struct{})
+		variables := []string{
+			"PATH", "HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE",
+			"http_proxy", "https_proxy", "no_proxy", "ssl_cert_file", "PYTHON_DOTENV_DISABLED", "PIPX_HOME", "PIPX_BIN_DIR",
+		}
+		if runtime.GOOS == "windows" {
+			variables = append(variables, "USERPROFILE")
+		}
+		for _, variable := range variables {
+			canonical := variable
+			if runtime.GOOS == "windows" {
+				canonical = strings.ToUpper(variable)
+			}
+			if _, ok := seen[canonical]; ok {
+				continue
+			}
+			value, ok := os.LookupEnv(variable)
+			if !ok {
+				continue
+			}
+			seen[canonical] = struct{}{}
+			report.Values[variable] = value
+		}
+		blocked := []string{"HARNESS_TOKEN", "AWS_SECRET_ACCESS_KEY", "PYTHONPATH", "PYTHONHOME", "UV_INDEX_URL", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "UNRELATED_SECRET"}
+		if runtime.GOOS != "windows" {
+			blocked = append(blocked, "USERPROFILE")
+		}
+		for _, variable := range blocked {
+			if _, ok := os.LookupEnv(variable); ok {
+				report.Unexpected = append(report.Unexpected, variable)
+			}
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(report)
+		os.Exit(0)
+	}
 	if name != pythonName() && name != "ai-evals"+exeSuffix() {
 		return
 	}
-	args := os.Args[1:]
 	switch {
 	case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
 		fmt.Fprint(os.Stdout, RunnerVersion)

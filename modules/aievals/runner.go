@@ -143,14 +143,10 @@ func verifyRunner(home string, run CommandFunc, persistHandshake bool) (RunnerLa
 	if err != nil && !missing {
 		return RunnerLayout{}, fmt.Errorf("%s", Remediation(home))
 	}
-	if !missing && recorded != wantedHandshake() {
-		return RunnerLayout{}, fmt.Errorf("%s", PinMismatchRemediation(home, recorded.Version))
-	}
 	if err := verifyInstalledRunner(home, layout, run); err != nil {
 		return RunnerLayout{}, err
 	}
-	// A manually installed runner has no handshake until all compatibility probes succeed.
-	if missing && persistHandshake {
+	if persistHandshake && (missing || recorded != wantedHandshake()) {
 		if err := writeHandshake(home); err != nil {
 			return RunnerLayout{}, err
 		}
@@ -435,7 +431,8 @@ func approveRunnerCommand(home, name string, args, env []string, dir string) (ap
 			allowed = slices.Equal(args, []string{OnboardCommand, "--help"}) && len(env) == 0 && dir == ""
 		}
 	}
-	if name == "uv" || name == "pipx" {
+	installer := name == "uv" || name == "pipx"
+	if installer {
 		pin := RunnerPackage + "==" + RunnerVersion
 		if name == "uv" {
 			allowed = dir == "" && len(env) == 0 && (slices.Equal(args, []string{"venv", home}) ||
@@ -457,7 +454,11 @@ func approveRunnerCommand(home, name string, args, env []string, dir string) (ap
 	if !allowed {
 		return reject()
 	}
-	return approvedRunnerCommand{path: name, args: slices.Clone(args), env: sanitizedRunnerEnv(env), dir: dir}, nil
+	approvedEnv := sanitizedRunnerEnv(env)
+	if installer {
+		approvedEnv = sanitizedInstallerEnv(env)
+	}
+	return approvedRunnerCommand{path: name, args: slices.Clone(args), env: approvedEnv, dir: dir}, nil
 }
 
 func validRunnerApplicationEnv(env []string) bool {
@@ -552,6 +553,39 @@ func sanitizedRunnerEnv(extra []string) []string {
 		if value, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+value)
 		}
+	}
+	return append(env, extra...)
+}
+
+func installerEnvironmentNames() []string {
+	names := []string{
+		"SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
+		"PATH", "HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE",
+		"http_proxy", "https_proxy", "no_proxy", "ssl_cert_file",
+	}
+	if runtime.GOOS == "windows" {
+		names = append(names, "USERPROFILE")
+	}
+	return names
+}
+
+func sanitizedInstallerEnv(extra []string) []string {
+	env := []string{"PYTHON_DOTENV_DISABLED=1"}
+	seen := make(map[string]struct{})
+	for _, name := range installerEnvironmentNames() {
+		canonical := name
+		if runtime.GOOS == "windows" {
+			canonical = strings.ToUpper(name)
+		}
+		if _, ok := seen[canonical]; ok {
+			continue
+		}
+		value, ok := os.LookupEnv(name)
+		if !ok {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		env = append(env, name+"="+value)
 	}
 	return append(env, extra...)
 }
