@@ -1248,8 +1248,34 @@ func caseExternalKeys(body map[string]any) []caseExternalAlias {
 	return aliases
 }
 
-func isCaseExternalKey(label, key string) bool {
-	return strings.HasSuffix(label, ".metadata") && (key == "external_key" || key == "item_identifier")
+func isCaseExternalKey(path []string, key string) bool {
+	return len(path) == 4 && path[0] == "candidate" && path[1] == "cases" &&
+		strings.HasPrefix(path[2], "[") && strings.HasSuffix(path[2], "]") && path[3] == "metadata" &&
+		(key == "external_key" || key == "item_identifier")
+}
+
+func isEnvironmentBodyPath(path []string) bool {
+	return len(path) == 3 && path[0] == "candidate" && path[1] == "environments"
+}
+
+func isEnvironmentSecretsPath(path []string) bool {
+	return len(path) == 4 && path[0] == "candidate" && path[1] == "environments" && path[3] == "secrets"
+}
+
+func isTargetBodyPath(path []string) bool {
+	return len(path) == 2 && path[0] == "candidate" && path[1] == "target"
+}
+
+func isValidatedTargetReferencePath(path []string) bool {
+	return len(path) >= 3 && path[0] == "candidate" && path[1] == "target" &&
+		(path[2] == "request_template" || path[2] == "headers" || path[2] == "auth_headers")
+}
+
+func appendStagedPath(path []string, segment string) []string {
+	childPath := make([]string, len(path)+1)
+	copy(childPath, path)
+	childPath[len(path)] = segment
+	return childPath
 }
 
 func semanticCaseID(body map[string]any) (string, error) {
@@ -1311,10 +1337,20 @@ func publicUnknownKey(key string) string {
 }
 
 func scanStagedValue(value any, label string) error {
+	return scanStagedValueAt(value, label, []string{label})
+}
+
+func scanStagedCase(value any, index int) error {
+	label := fmt.Sprintf("cases[%d]", index)
+	path := []string{"candidate", "cases", fmt.Sprintf("[%d]", index)}
+	return scanStagedValueAt(value, label, path)
+}
+
+func scanStagedValueAt(value any, label string, path []string) error {
 	switch typed := value.(type) {
 	case map[string]any:
-		// Secret-ref keys are names. Their values are env names, not literals.
-		secretRefs := strings.HasPrefix(label, "candidate.environments.")
+		// Ref-shaped values are exempt only where the earlier schema validators interpret them.
+		secretRefs := isEnvironmentSecretsPath(path)
 		for key, child := range typed {
 			childLabel := label + "." + publicUnknownKey(key)
 			if secretShaped(key) {
@@ -1322,19 +1358,21 @@ func scanStagedValue(value any, label string) error {
 			}
 			// Schema names such as secrets and auth_headers tokenize as credential
 			// words. They are containers, not literal secret fields.
-			schemaContainer := (key == "secrets" && strings.HasPrefix(label, "candidate.environments.")) ||
-				(key == "auth_headers" && label == "candidate.target")
-			if !secretRefs && !schemaContainer && !isCaseExternalKey(label, key) && isCredentialName(key) && !approvedSecretSource(child) {
+			schemaContainer := (key == "secrets" && isEnvironmentBodyPath(path)) ||
+				(key == "auth_headers" && isTargetBodyPath(path))
+			targetReference := isValidatedTargetReferencePath(path) && approvedSecretSource(child)
+			if !secretRefs && !schemaContainer && !isCaseExternalKey(path, key) && isCredentialName(key) && !targetReference {
 				return rejectLiteralCredential(childLabel)
 			}
-			if err := scanStagedValue(child, childLabel); err != nil {
+			if err := scanStagedValueAt(child, childLabel, appendStagedPath(path, key)); err != nil {
 				return err
 			}
 		}
 		return nil
 	case []any:
 		for index, child := range typed {
-			if err := scanStagedValue(child, fmt.Sprintf("%s[%d]", label, index)); err != nil {
+			childLabel := fmt.Sprintf("%s[%d]", label, index)
+			if err := scanStagedValueAt(child, childLabel, appendStagedPath(path, fmt.Sprintf("[%d]", index))); err != nil {
 				return err
 			}
 		}

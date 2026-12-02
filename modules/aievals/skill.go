@@ -4,7 +4,9 @@
 package aievals
 
 import (
+	"bytes"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -115,17 +117,17 @@ func writeSkillAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
+	if identical, err := existingSkillMatches(path, data); err != nil {
+		return err
+	} else if identical {
+		return nil
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".aievals-skill-*")
 	if err != nil {
 		return err
 	}
 	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
+	defer func() { _ = os.Remove(tmpName) }()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err
@@ -138,9 +140,67 @@ func writeSkillAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
+	for attempt := 0; attempt < 3; attempt++ {
+		// The temporary file is in the same directory, so linking publishes it without replacing a concurrent destination.
+		if err := os.Link(tmpName, path); err == nil {
+			return nil
+		} else if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if identical, err := existingSkillMatches(path, data); err != nil {
+			return err
+		} else if identical {
+			return nil
+		}
 	}
-	cleanup = false
-	return nil
+	return fmt.Errorf("skill destination %q kept changing while publishing; refusing to overwrite", path)
+}
+
+func existingSkillMatches(path string, data []byte) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("skill destination %q is a symlink; refusing to overwrite", path)
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("skill destination %q is not a regular file; refusing to overwrite", path)
+	}
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return false, err
+	}
+	currentInfo, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if currentInfo.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("skill destination %q changed to a symlink; refusing to overwrite", path)
+	}
+	if !currentInfo.Mode().IsRegular() || !os.SameFile(openedInfo, currentInfo) {
+		return false, fmt.Errorf("skill destination %q changed while checking; refusing to overwrite", path)
+	}
+	current, err := io.ReadAll(file)
+	if err != nil {
+		return false, err
+	}
+	if !bytes.Equal(current, data) {
+		return false, fmt.Errorf("skill destination %q already exists with different content; refusing to overwrite", path)
+	}
+	return true, nil
 }
