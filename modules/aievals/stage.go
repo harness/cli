@@ -4,11 +4,9 @@
 package aievals
 
 import (
-	"bytes"
 	_ "embed"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -52,13 +50,14 @@ type StageResult struct {
 
 // Stage copies files into a temporary .harness/evals tree, runs the validator,
 // and writes only missing or identical destination files. It validates the
-// same bytes it writes, including v1 candidates supplied by the CLI.
+// same bytes it writes, including v1 candidates supplied by the CLI. Callers must
+// supply the pinned runner executor; staging never launches an arbitrary binary.
 func Stage(repo string, files map[string]string, python string, run CommandFunc) (StageResult, error) {
 	if len(files) == 0 {
 		return StageResult{}, fmt.Errorf("no candidate files to stage")
 	}
 	if run == nil {
-		run = stageCommand
+		return StageResult{}, fmt.Errorf("staging requires the pinned runner executor")
 	}
 	tmp, err := os.MkdirTemp("", "aievals-stage-")
 	if err != nil {
@@ -89,6 +88,19 @@ func Stage(repo string, files map[string]string, python string, run CommandFunc)
 		}
 		return StageResult{}, fmt.Errorf("onboarding validator failed: %s", msg)
 	}
+	return commitRepoFiles(repo, files)
+}
+
+func commitRepoFiles(repo string, files map[string]string) (StageResult, error) {
+	repo, err := filepath.Abs(repo)
+	if err != nil {
+		return StageResult{}, err
+	}
+	// Only the selected repo may be an alias; its staging subtree must not be.
+	repo, err = filepath.EvalSymlinks(repo)
+	if err != nil {
+		return StageResult{}, err
+	}
 	return commitFiles(filepath.Join(repo, ".harness", "evals"), files)
 }
 
@@ -99,13 +111,13 @@ func writeTreeFile(root, rel string, data []byte) error {
 	}
 	dest := filepath.Join(root, clean)
 	parent := filepath.Dir(dest)
-	if err := ensureNoSymlink(parent); err != nil {
+	if err := ensureNoSymlink(dest); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
-	if err := ensureNoSymlink(parent); err != nil {
+	if err := ensureNoSymlink(dest); err != nil {
 		return err
 	}
 	return writeAtomic(dest, data)
@@ -126,6 +138,9 @@ func commitFiles(destRoot string, files map[string]string) (StageResult, error) 
 	for _, rel := range rels {
 		body := files[rel]
 		dest := filepath.Join(destRoot, filepath.Clean(rel))
+		if err := ensureNoSymlink(dest); err != nil {
+			return StageResult{}, err
+		}
 		existing, err := os.ReadFile(dest)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -182,27 +197,4 @@ func ensureNoSymlink(path string) error {
 		}
 	}
 	return nil
-}
-
-func stageCommand(name string, args []string, env []string, dir string) (CommandResult, error) {
-	cmd := exec.Command(name, args...)
-	if dir != "" {
-		cmd.Dir = dir
-	}
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	result := CommandResult{Stdout: stdout.String(), Stderr: stderr.String()}
-	if err == nil {
-		return result, nil
-	}
-	if exit, ok := err.(*exec.ExitError); ok {
-		result.Code = exit.ExitCode()
-		return result, nil
-	}
-	return result, err
 }

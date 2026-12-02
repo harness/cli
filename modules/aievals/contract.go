@@ -32,8 +32,9 @@ var (
 	tokenSplit         = regexp.MustCompile(`[^a-z0-9]+`)
 	queryInputTemplate = regexp.MustCompile(`\{\{\s*(?:input|metadata)\b`)
 	templateDelimiter  = regexp.MustCompile(`\{\{|\}\}`)
+	authSchemeValue    = regexp.MustCompile(`(?i)^\s*(?:bearer|basic)\s+[A-Za-z0-9._~+/-]+=*\s*$`)
 	secretShapedValue  = regexp.MustCompile(`(?i)(?:` +
-		`\bbearer\s+\S+|\bbasic\s+\S+|\bakia[0-9a-z]{16}|\basia[0-9a-z]{16}|` +
+		`\bakia[0-9a-z]{16}|\basia[0-9a-z]{16}|` +
 		`\bsk-[A-Za-z0-9]|\bsk_live_[A-Za-z0-9]|\bghp_[A-Za-z0-9]|\bxox[baprs]-[A-Za-z0-9]|` +
 		`\b(?:x-api-key|api[_-]?key|access[_-]?token|aws_secret_access_key|password|secret|token|authorization)\s*[:=]\s*\S+` +
 		`)`)
@@ -110,7 +111,8 @@ func isCredentialName(name string) bool {
 }
 
 func secretShaped(value string) bool {
-	return secretShapedValue.MatchString(value)
+	// Full scheme-token values avoid matching prose without exempting short credentials.
+	return authSchemeValue.MatchString(value) || secretShapedValue.MatchString(value)
 }
 
 func matchesPattern(pattern *regexp.Regexp, value string) bool {
@@ -404,7 +406,6 @@ func validateTemplateNode(node any, label string, header bool) error {
 		if _, ok := node.(string); !ok {
 			return fmt.Errorf("%s must be a string", label)
 		}
-		return nil
 	}
 	return ensureJSONScalar(node, label)
 }
@@ -1142,7 +1143,7 @@ func validateStagingMetrics(raw any) error {
 			}
 			for key := range fields {
 				if isCredentialName(key) || secretShaped(key) {
-					return rejectLiteralCredential(label + ".config." + key)
+					return rejectLiteralCredential(label + ".config." + publicUnknownKey(key))
 				}
 				switch key {
 				case "metadata", "criteria", "rubric", "prompt_instructions", "allowed_topics", "role_description":
