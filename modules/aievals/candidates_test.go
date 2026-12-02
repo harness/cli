@@ -80,8 +80,30 @@ func TestLegacyCandidateRetainsSampleFieldPresenceUntilWrite(t *testing.T) {
 	}
 }
 
+func TestRequestFieldOverridesTakePrecedenceOverFileDefaults(t *testing.T) {
+	file := Candidate{RequestField: "text", RequestFields: "text,region"}
+	for _, tc := range []struct {
+		name     string
+		override Candidate
+		want     []string
+	}{
+		{name: "single override clears inherited list", override: Candidate{RequestField: "prompt"}, want: []string{"prompt"}},
+		{name: "no override retains file list", want: []string{"text", "region"}},
+		{name: "listed override replaces file list", override: Candidate{RequestFields: "question,locale"}, want: []string{"question", "locale"}},
+		{name: "explicit list retains precedence when both are supplied", override: Candidate{RequestField: "prompt", RequestFields: "question,locale"}, want: []string{"question", "locale"}},
+		{name: "unrelated override retains file list", override: Candidate{Method: "PUT"}, want: []string{"text", "region"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := file.WithOverrides(tc.override)
+			if got := requestFieldList(candidate.RequestField, candidate.RequestFields); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("effective request fields = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestLegacyFileOverridesApplyBeforeSampleConversion(t *testing.T) {
-	body := `{"agent_id":"support","endpoint_url":"https://example.test/chat","method":"POST","request_field":"text","response_path":"output.text","input_text":"file question","expected":"file answer","metrics":[{"kind":"contains","threshold":0.8}]}`
+	body := `{"agent_id":"support","endpoint_url":"https://example.test/chat","method":"POST","request_fields":"text,region","response_path":"output.text","input_text":"file question","expected":"file answer","metrics":[{"kind":"contains","threshold":0.8}]}`
 	candidate := loadCandidateTestFile(t, body).WithOverrides(Candidate{
 		RequestField: "prompt",
 		InputText:    "override question",

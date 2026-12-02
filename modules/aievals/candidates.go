@@ -515,6 +515,9 @@ func (c Candidate) WithOverrides(override Candidate) Candidate {
 	}
 	if override.RequestField != "" {
 		c.RequestField = override.RequestField
+		if override.RequestFields == "" {
+			c.RequestFields = ""
+		}
 	}
 	if override.RequestFields != "" {
 		c.RequestFields = override.RequestFields
