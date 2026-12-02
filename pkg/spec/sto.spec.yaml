@@ -114,35 +114,44 @@ nouns:
         align: right
 
   - noun: pipeline_issue
-    short_desc: A security issue on a pipeline execution's Security tab, tagged existing or new.
+    short_desc: A security issue on a pipeline execution's Security tab, tagged new or existing.
     noun_aliases: [pipeline_issues]
     fields:
       - id: id
-        expr: it.issue.id
-      - id: partition
-        expr: it.partition
+        expr: it.id
+      - id: detection
+        expr: 'it.isNew ? "new" : "existing"'
       - id: title
-        expr: it.issue.title
+        expr: it.title
         width_max: 60
       - id: severity
-        expr: it.issue.severityCode
+        expr: it.severityCode
       - id: type
-        expr: it.issue.type
+        expr: it.type
       - id: status
-        expr: it.issue.status
+        expr: it.status
       - id: exemption
         label: Exemption
-        expr: it.issue.currentStatus
+        expr: it.currentStatus
       - id: target
         label: Target
-        expr: it.issue.targetVariantName
+        expr: it.targetVariantName
         width_max: 50
       - id: occurrences
-        expr: it.issue.numOccurrences
+        expr: it.numOccurrences
         align: right
+      - id: ai_triaged
+        label: AI Triaged
+        expr: it.aiTriaged
+      - id: category
+        expr: it.category
+        width_max: 40
+      - id: in_kev
+        label: In KEV
+        expr: it.inKev
       - id: last_detected
         label: Last Detected
-        expr: epochMs(it.issue.lastDetected * 1000)
+        expr: epochMs(it.lastDetected * 1000)
 
   - noun: pipeline_step
     short_desc: A scan step that ran in a pipeline execution.
@@ -440,8 +449,8 @@ commands:
     noun: pipeline_issue
     short: "List security issues of a pipeline execution: harness list pipeline_issue <execution_id>"
     long: |
-      Lists the issues on an execution's Security tab. The existing and new
-      issue sets are paged independently; rows are tagged in the partition column.
+      Lists the issues on an execution's Security tab as one combined list,
+      new issues first, then existing ones. The detection column tells them apart.
     handler_type: endpoint
     requires_parentid: true
     parentid_label: "<execution_id>"
@@ -464,9 +473,12 @@ commands:
       - name: search
         description: Free-text search over issue title, CWE and CVE
       - name: issue-type
-        description: "Comma-separated issue types: SAST, DAST, SCA, IAC, SECRET, MISCONFIG, BUG_SMELLS, CODE_SMELLS, CODE_COVERAGE, EXTERNAL_POLICY, UNKNOWN"
+        description: "Comma-separated issue types: SAST, DAST, SCA, IAC, SECRET, MISCONFIG, BUG_SMELLS, CODE_SMELLS, CODE_COVERAGE, EXTERNAL_POLICY, AI_SKILLS, UNKNOWN"
       - name: issue-status
         description: "Comma-separated statuses: ACTIVE, REMEDIATED, PENDING_EXEMPTION, EXEMPTED, PARTIALLY_EXEMPTED, REJECTED"
+      - name: detection-type
+        description: "Comma-separated detection types: new, existing"
+        completion_values: [new, existing, "new,existing"]
       - name: origin
         description: "Comma-separated origin layers: app, base, no_layer"
       - name: origin-status
@@ -477,6 +489,8 @@ commands:
       - name: epss-percentile
         description: "EPSS percentile bucket: all, gte_99, gte_90, gte_80, na"
         completion_values: [all, gte_99, gte_90, gte_80, na]
+      - name: in-kev
+        description: "Comma-separated CISA KEV filter: all, true, false"
       - name: severity-overridden
         description: "Filter by manual severity override: Yes or No"
         completion_values: ["Yes", "No"]
@@ -486,17 +500,18 @@ commands:
       - name: exploitability
         description: "Exploitability: yes or no"
         completion_values: ["yes", "no"]
-      - name: page-existing
-        description: Page number (0-based) of the existing issues
-      - name: page-size-existing
-        description: Page size of the existing issues (1-100, default 50)
-      - name: page-new
-        description: Page number (0-based) of the new issues
-      - name: page-size-new
-        description: Page size of the new issues (1-100, default 50)
+      - name: ai-triaged
+        description: "Comma-separated AI triage verdicts: LikelyFP, LikelyTP, NotEvaluatedYet"
+      - name: category
+        description: "Comma-separated issue categories; use (Blank) for issues without one"
+      - name: remediation-agent
+        description: Only issues touched by the remediation agent (true or false)
+        completion_values: ["true", "false"]
+      - name: remediation-agent-summary
+        description: With --remediation-agent, restrict to one remediation agent summary ID
     endpoint:
       method: GET
-      path: /sto/api/v2/frontend/pipeline-security/issues
+      path: /sto/api/v2/frontend/pipeline-security/v2/issues
       no_account_id: true
       query_params:
         accountId: auth.account
@@ -513,22 +528,30 @@ commands:
         search: flags.search
         issueTypes: flags["issue-type"]
         status: flags["issue-status"]
+        detectionType: flags["detection-type"]
         origins: flags.origin
         originStatuses: flags["origin-status"]
         epss: flags.epss
         epssPercentile: flags["epss-percentile"]
+        inKev: flags["in-kev"]
         severityOverridden: flags["severity-overridden"]
         reachability: flags.reachability
         exploitability: flags.exploitability
-        pageExisting: flags["page-existing"]
-        pageSizeExisting: flags["page-size-existing"]
-        pageNew: flags["page-new"]
-        pageSizeNew: flags["page-size-new"]
-      items_expr: 'concat(map(it.existing.issues ?? [], {{partition: "existing", issue: #}}), map(it.new.issues ?? [], {{partition: "new", issue: #}}))'
-      get_id_expr: "-"
+        aiTriaged: flags["ai-triaged"]
+        categories: flags.category
+        isRemediationAgentTab: flags["remediation-agent"]
+        remAgentSummaryId: flags["remediation-agent-summary"]
+      items_expr: it.issues.issues ?? []
+      get_id_expr: it.id
       paging:
-        paging_strategy: flat_list
-      columns: [id, partition, severity, type, title, status, exemption, target, occurrences]
+        paging_strategy: page_index
+        countable: true
+        page_index_param: page
+        page_size_param: pageSize
+        page_size_default: 30
+        page_size_max: 100
+        total_expr: it.issues.pagination.totalItems
+      columns: [id, detection, severity, type, title, status, exemption, target, occurrences]
 
   - command: list pipeline_step
     verb: list
