@@ -171,16 +171,37 @@ func writeSkillAtomicWithLink(path string, data []byte, link func(string, string
 	return fmt.Errorf("skill destination %q kept changing while publishing; refusing to overwrite", path)
 }
 
+type exclusiveSkillFile interface {
+	io.WriteCloser
+	Chmod(os.FileMode) error
+}
+
 // createSkillExclusive preserves no-overwrite behavior where hard links are unsupported.
 // Unlike link publication, readers may see partial content while it writes.
 func createSkillExclusive(path string, data []byte) (bool, error) {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	return createSkillExclusiveWithOpen(path, data, func(path string, flags int, mode os.FileMode) (exclusiveSkillFile, error) {
+		return os.OpenFile(path, flags, mode)
+	})
+}
+
+func createSkillExclusiveWithOpen(path string, data []byte, open func(string, int, os.FileMode) (exclusiveSkillFile, error)) (created bool, err error) {
+	file, err := open(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
+	defer func() {
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			// Exclusive creation owns the opened file, not a path another writer can replace.
+			// Never unlink here: even a final identity check would race with replacement.
+			err = fmt.Errorf("skill write failed: %w; %q may be incomplete; inspect and back it up before removing it and retrying", err, path)
+		}
+	}()
 	n, err := file.Write(data)
 	if err == nil && n != len(data) {
 		err = io.ErrShortWrite
@@ -188,14 +209,7 @@ func createSkillExclusive(path string, data []byte) (bool, error) {
 	if err == nil {
 		err = file.Chmod(0o644)
 	}
-	if err != nil {
-		_ = file.Close()
-		return true, err
-	}
-	if err := file.Close(); err != nil {
-		return true, err
-	}
-	return true, nil
+	return true, err
 }
 
 func existingSkillMatches(path string, data []byte) (bool, error) {
