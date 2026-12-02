@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -89,6 +90,27 @@ func TestPlaceSkillSkipsSymlinkedDetectedDirectory(t *testing.T) {
 				t.Fatalf("symlink target was changed: %v (%v)", entries, err)
 			}
 		})
+	}
+}
+
+func TestWriteSkillInstallsReadableGuidance(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not preserved on Windows")
+	}
+	path, err := writeSkill(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Fatalf("installed skill permissions = %o, want 644", got)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != SkillText() {
+		t.Fatalf("installed skill differs from embedded guidance: %v", err)
 	}
 }
 
