@@ -34,10 +34,10 @@ import (
 )
 
 const (
-	archiveImportPath      = "/ai-evals/api/v1/orgs/%s/projects/%s/evals/import-archive"
-	archiveRequestTimeout  = 30 * time.Second
-	maxArchiveResponseSize = 1 << 20
-	uploadDeflateLevel     = 5
+	archiveImportPath            = "/ai-evals/api/v1/orgs/%s/projects/%s/evals/import-archive"
+	archiveResponseHeaderTimeout = 30 * time.Second
+	maxArchiveResponseSize       = 1 << 20
+	uploadDeflateLevel           = 5
 )
 
 var (
@@ -617,6 +617,18 @@ func UploadArchiveWithBasePath(a *auth.ResolvedAuth, payload []byte, apiBasePath
 	return UploadArchiveContext(context.Background(), a, payload, apiBasePath, do)
 }
 
+func newArchiveHTTPClient(responseHeaderTimeout time.Duration) *http.Client {
+	// Clone the default transport so proxy, TLS, and its dial/handshake timeouts remain intact.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = responseHeaderTimeout
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 // UploadArchiveContext sends one bounded archive and returns only validated, in-scope links.
 func UploadArchiveContext(ctx context.Context, a *auth.ResolvedAuth, payload []byte, apiBasePath string, do func(*http.Request) (*http.Response, error)) (string, error) {
 	if ctx == nil {
@@ -630,12 +642,8 @@ func UploadArchiveContext(ctx context.Context, a *auth.ResolvedAuth, payload []b
 		return "", err
 	}
 	if do == nil {
-		client := &http.Client{
-			Timeout: archiveRequestTimeout,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
+		client := newArchiveHTTPClient(archiveResponseHeaderTimeout)
+		defer client.CloseIdleConnections()
 		do = func(req *http.Request) (*http.Response, error) {
 			return httpclient.DoWithProxyCheck(client, req)
 		}

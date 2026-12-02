@@ -117,7 +117,7 @@ func treeRequiresV1Runner(root string) (bool, error) {
 }
 
 // runAgent verifies the pinned runner before handing an explicitly selected environment to it.
-func runAgent(ctx context.Context, home, root, agent, environment string, envNames []string, stderr io.Writer, run CommandFunc) (int, error) {
+func runAgent(ctx context.Context, home, root, agent, environment string, envNames []string, stdout, stderr io.Writer, run CommandFunc) (int, error) {
 	env, err := selectedRunnerEnv(envNames)
 	if err != nil {
 		return 2, err
@@ -143,8 +143,15 @@ func runAgent(ctx context.Context, home, root, agent, environment string, envNam
 	if err != nil {
 		return 1, err
 	}
-	if result.Stdout != "" && stderr != nil {
-		fmt.Fprint(stderr, result.Stdout)
+	if result.Stdout != "" && stdout != nil {
+		if _, err := io.WriteString(stdout, result.Stdout); err != nil {
+			return 1, err
+		}
+	}
+	if result.Stderr != "" && stderr != nil {
+		if _, err := io.WriteString(stderr, result.Stderr); err != nil {
+			return 1, err
+		}
 	}
 	if result.Code != 0 {
 		msg := strings.TrimSpace(result.Stderr)
@@ -353,7 +360,7 @@ func runWorkflow(ctx *cmdctx.Ctx) error {
 	if err != nil {
 		return err
 	}
-	code, err := runAgent(ctx.Context, RunnerHome(), root, ctx.Id, cmdctx.GetString(ctx.FlagValues, "environment"), cmdctx.GetStringSlice(ctx.FlagValues, "env"), os.Stderr, nil)
+	code, err := runAgent(ctx.Context, RunnerHome(), root, ctx.Id, cmdctx.GetString(ctx.FlagValues, "environment"), cmdctx.GetStringSlice(ctx.FlagValues, "env"), os.Stdout, os.Stderr, nil)
 	return finish(code, err)
 }
 

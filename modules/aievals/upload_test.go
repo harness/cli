@@ -20,6 +20,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
@@ -310,6 +311,131 @@ func TestUploadArchiveUsesMultipartScopeContextAndSafeLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestArchiveHTTPClientAllowsSlowUploadAndBoundsResponseHeaders(t *testing.T) {
+	const headerTimeout = 50 * time.Millisecond
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Errorf("reading slow request body: %v", err)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+
+	client := newArchiveHTTPClient(headerTimeout)
+	defer client.CloseIdleConnections()
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || client.Timeout != 0 || transport.ResponseHeaderTimeout != headerTimeout ||
+		transport.DialContext == nil || transport.TLSHandshakeTimeout <= 0 {
+		t.Fatalf("archive HTTP client lost bounded transport phases: timeout=%v transport=%#v", client.Timeout, client.Transport)
+	}
+
+	const bodyBytes = 8
+	request, err := http.NewRequest(http.MethodPost, server.URL, &slowRequestBody{remaining: bodyBytes, delay: 15 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.ContentLength = bodyBytes
+	started := time.Now()
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("slow upload exceeded the response-header budget: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusCreated {
+		t.Fatalf("slow upload response status = %d, want %d", response.StatusCode, http.StatusCreated)
+	}
+	if elapsed := time.Since(started); elapsed <= headerTimeout {
+		t.Fatalf("slow upload took %s, want longer than the %s header timeout", elapsed, headerTimeout)
+	}
+}
+
+func TestArchiveHTTPClientBoundsHeaderWaitAndHonorsRequestCancellation(t *testing.T) {
+	const headerTimeout = 50 * time.Millisecond
+	t.Run("response header timeout", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(200 * time.Millisecond)
+			w.WriteHeader(http.StatusCreated)
+		}))
+		defer server.Close()
+		client := newArchiveHTTPClient(headerTimeout)
+		defer client.CloseIdleConnections()
+		request, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader("zip"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		response, err := client.Do(request)
+		if response != nil {
+			_ = response.Body.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "timeout awaiting response headers") {
+			t.Fatalf("client.Do() error = %v, want bounded response-header timeout", err)
+		}
+		if elapsed := time.Since(started); elapsed >= time.Second {
+			t.Fatalf("response-header timeout took %s, want under one second", elapsed)
+		}
+	})
+
+	t.Run("caller cancellation", func(t *testing.T) {
+		started := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			close(started)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(time.Second):
+			}
+		}))
+		defer server.Close()
+		client := newArchiveHTTPClient(time.Second)
+		defer client.CloseIdleConnections()
+		ctx, cancel := context.WithCancel(context.Background())
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, strings.NewReader("zip"))
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			response, err := client.Do(request)
+			if response != nil {
+				_ = response.Body.Close()
+			}
+			done <- err
+		}()
+		<-started
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("client.Do() error = %v, want request-context cancellation", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("request did not stop after context cancellation")
+		}
+	})
+}
+
+type slowRequestBody struct {
+	remaining int
+	delay     time.Duration
+}
+
+func (body *slowRequestBody) Read(data []byte) (int, error) {
+	if len(data) == 0 {
+		return 0, nil
+	}
+	if body.remaining == 0 {
+		return 0, io.EOF
+	}
+	time.Sleep(body.delay)
+	data[0] = 'x'
+	body.remaining--
+	return 1, nil
+}
+
+func (*slowRequestBody) Close() error { return nil }
 
 func TestFormatArchiveImportCanonicalLinksAcrossServerVersions(t *testing.T) {
 	const (

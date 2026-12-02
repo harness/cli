@@ -473,6 +473,35 @@ func validRunnerApplicationEnv(env []string) bool {
 	return true
 }
 
+const (
+	runnerOutputCaptureLimit = 4 << 20
+	runnerOutputTruncated    = "\n[runner output truncated; 4194304-byte capture limit reached]\n"
+)
+
+type boundedOutputCapture struct {
+	buffer    bytes.Buffer
+	truncated bool
+}
+
+// Write reports the full input length even after the cap so exec keeps draining child pipes.
+func (capture *boundedOutputCapture) Write(data []byte) (int, error) {
+	written := len(data)
+	remaining := runnerOutputCaptureLimit - capture.buffer.Len()
+	if len(data) > remaining {
+		data = data[:remaining]
+		capture.truncated = true
+	}
+	_, _ = capture.buffer.Write(data)
+	return written, nil
+}
+
+func (capture *boundedOutputCapture) String() string {
+	if capture.truncated {
+		return capture.buffer.String() + runnerOutputTruncated
+	}
+	return capture.buffer.String()
+}
+
 func (approved approvedRunnerCommand) execute(ctx context.Context) (CommandResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -480,7 +509,7 @@ func (approved approvedRunnerCommand) execute(ctx context.Context) (CommandResul
 	if cause := context.Cause(ctx); cause != nil {
 		return CommandResult{}, cause
 	}
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr boundedOutputCapture
 	cmd := &exec.Cmd{
 		Path: approved.path, Args: append([]string{approved.path}, approved.args...),
 		Env: approved.env, Dir: approved.dir, Stdout: &stdout, Stderr: &stderr,

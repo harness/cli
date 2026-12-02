@@ -4,6 +4,7 @@
 package aievals
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -274,8 +275,62 @@ func TestRunAgentPassesOptedInEnvOnlyToExecution(t *testing.T) {
 			return CommandResult{Code: 0}, nil
 		}
 	}
-	if code, err := runAgent(context.Background(), home, root, "agent", "local", []string{"TARGET_AUTH_TEST"}, nil, run); code != 0 || err != nil || !called {
+	if code, err := runAgent(context.Background(), home, root, "agent", "local", []string{"TARGET_AUTH_TEST"}, nil, nil, run); code != 0 || err != nil || !called {
 		t.Fatalf("runAgent() = (%d, %v), execution called: %t", code, err, called)
+	}
+}
+
+func TestRunAgentForwardsStdoutAndStderrSeparately(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(pythonBin(home)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{pythonBin(home), bin(home, "ai-evals")} {
+		if err := os.WriteFile(file, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := t.TempDir()
+	for _, tc := range []struct {
+		name    string
+		result  CommandResult
+		wantErr string
+	}{
+		{name: "success JSON output", result: CommandResult{Stdout: "{\"status\":\"ok\"}\n", Stderr: "diagnostic\n"}},
+		{name: "failure output", result: CommandResult{Code: 7, Stdout: "partial output\n", Stderr: "failure details\n"}, wantErr: "failure details"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			run := func(name string, args []string, _ []string, _ string) (CommandResult, error) {
+				switch {
+				case slices.Equal(args, []string{"-I", "-c", runnerVersionProbe}):
+					return CommandResult{Stdout: RunnerVersion}, nil
+				case slices.Equal(args, []string{OnboardCommand, "--help"}):
+					return CommandResult{}, nil
+				case isCapabilityProbeArgs(args):
+					return CommandResult{Stdout: runnerCapabilityProbeSuccess}, nil
+				case len(args) > 2 && args[2] == onboardBootstrap:
+					return tc.result, nil
+				default:
+					t.Fatalf("unexpected runner invocation: %s %v", name, args)
+					return CommandResult{}, nil
+				}
+			}
+			code, err := runAgent(context.Background(), home, root, "agent", "local", nil, &stdout, &stderr, run)
+			if string(stdout.Bytes()) != tc.result.Stdout || string(stderr.Bytes()) != tc.result.Stderr {
+				t.Fatalf("runAgent() streams = (%q, %q), want (%q, %q)", stdout.String(), stderr.String(), tc.result.Stdout, tc.result.Stderr)
+			}
+			if code != tc.result.Code {
+				t.Fatalf("runAgent() code = %d, want %d", code, tc.result.Code)
+			}
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("runAgent() error = %v, want nil", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("runAgent() error = %v, want %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -466,6 +521,13 @@ func runnerHelperCommand(t *testing.T, mode, marker string) approvedRunnerComman
 	}
 }
 
+func writeRunnerHelperOverflow(file *os.File) {
+	data := strings.Repeat("o", runnerOutputCaptureLimit+1)
+	if written, err := io.WriteString(file, data); err != nil || written != len(data) {
+		os.Exit(95)
+	}
+}
+
 func TestRunnerCommandHelper(t *testing.T) {
 	if os.Getenv("AIEVALS_COMMAND_HELPER") != "1" {
 		return
@@ -505,6 +567,18 @@ func TestRunnerCommandHelper(t *testing.T) {
 			os.Exit(98)
 		}
 		os.Exit(0)
+	case "overflow-output":
+		writeRunnerHelperOverflow(os.Stdout)
+		writeRunnerHelperOverflow(os.Stderr)
+		os.Exit(7)
+	case "overflow-sleep":
+		writeRunnerHelperOverflow(os.Stdout)
+		writeRunnerHelperOverflow(os.Stderr)
+		if err := os.WriteFile(os.Args[4], nil, 0o600); err != nil {
+			os.Exit(98)
+		}
+		time.Sleep(30 * time.Second)
+		os.Exit(99)
 	}
 	dir, _ := os.Getwd()
 	_ = json.NewEncoder(os.Stdout).Encode(struct {
@@ -514,6 +588,49 @@ func TestRunnerCommandHelper(t *testing.T) {
 	}{os.Args[1:], os.Environ(), dir})
 	fmt.Fprint(os.Stderr, "helper stderr")
 	os.Exit(7)
+}
+
+func TestApprovedRunnerCommandBoundsCapturedOutputAndPreservesExit(t *testing.T) {
+	result, err := runnerHelperCommand(t, "overflow-output", "unused").execute(nil)
+	if err != nil || result.Code != 7 {
+		t.Fatalf("execute() = (%+v, %v), want exit code 7", result, err)
+	}
+	for name, output := range map[string]string{"stdout": result.Stdout, "stderr": result.Stderr} {
+		if len(output) != runnerOutputCaptureLimit+len(runnerOutputTruncated) || !strings.HasSuffix(output, runnerOutputTruncated) {
+			t.Fatalf("%s capture length = %d, truncated marker present: %t", name, len(output), strings.HasSuffix(output, runnerOutputTruncated))
+		}
+	}
+}
+
+func TestApprovedRunnerCommandPreservesCancellationAfterOutputTruncation(t *testing.T) {
+	parent, deadline := context.WithTimeout(context.Background(), 5*time.Second)
+	defer deadline()
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	cause := errors.New("cancel after output overflow")
+	marker := filepath.Join(t.TempDir(), "output-ready")
+	type completion struct {
+		result CommandResult
+		err    error
+	}
+	done := make(chan completion, 1)
+	go func() {
+		result, err := runnerHelperCommand(t, "overflow-sleep", marker).execute(ctx)
+		done <- completion{result: result, err: err}
+	}()
+	waitForTestFile(t, marker, 2*time.Second)
+	cancel(cause)
+	select {
+	case got := <-done:
+		if !errors.Is(got.err, cause) {
+			t.Fatalf("execute() error = %v, want cancellation cause", got.err)
+		}
+		if !strings.HasSuffix(got.result.Stdout, runnerOutputTruncated) || !strings.HasSuffix(got.result.Stderr, runnerOutputTruncated) {
+			t.Fatal("cancellation result did not retain both truncation markers")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("child did not stop after cancellation")
+	}
 }
 
 func TestApprovedRunnerCommandPreservesProcessResults(t *testing.T) {
@@ -768,7 +885,7 @@ func TestRunnerDefaultsBindEveryWorkflowToCustomHome(t *testing.T) {
 				t.Fatalf("custom-home VerifyRunner() = %+v, %v", got, err)
 			}
 			root := t.TempDir()
-			if code, err := runAgent(context.Background(), home, root, "agent", "local", nil, nil, nil); err != nil || code != 0 {
+			if code, err := runAgent(context.Background(), home, root, "agent", "local", nil, nil, nil, nil); err != nil || code != 0 {
 				t.Fatalf("custom-home runAgent() = %d, %v", code, err)
 			}
 			writeUploadFile(t, filepath.Join(root, "agents", "agent", "agent.yaml"), "identifier: agent\n")
