@@ -120,7 +120,7 @@ func writeTreeFile(root, rel string, data []byte) error {
 	if err := ensureNoSymlink(dest); err != nil {
 		return err
 	}
-	return writeAtomic(dest, data)
+	return writeAtomicMode(dest, data, 0o644)
 }
 
 func commitFiles(destRoot string, files map[string]string) (StageResult, error) {

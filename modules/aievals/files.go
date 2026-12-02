@@ -8,8 +8,12 @@ import (
 	"path/filepath"
 )
 
-// writeAtomic is shared by setup, staging, and runner handshake persistence.
+// Keep runner state private; public staged definitions opt into readable permissions.
 func writeAtomic(path string, data []byte) error {
+	return writeAtomicMode(path, data, 0o600)
+}
+
+func writeAtomicMode(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -25,6 +29,10 @@ func writeAtomic(path string, data []byte) error {
 		}
 	}()
 	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
 		return err
 	}
