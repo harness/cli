@@ -89,6 +89,19 @@ func Stage(repo string, files map[string]string, python string, run CommandFunc)
 		}
 		return StageResult{}, fmt.Errorf("onboarding validator failed: %s", msg)
 	}
+	return commitRepoFiles(repo, files)
+}
+
+func commitRepoFiles(repo string, files map[string]string) (StageResult, error) {
+	repo, err := filepath.Abs(repo)
+	if err != nil {
+		return StageResult{}, err
+	}
+	// Only the selected repo may be an alias; its staging subtree must not be.
+	repo, err = filepath.EvalSymlinks(repo)
+	if err != nil {
+		return StageResult{}, err
+	}
 	return commitFiles(filepath.Join(repo, ".harness", "evals"), files)
 }
 
@@ -99,13 +112,13 @@ func writeTreeFile(root, rel string, data []byte) error {
 	}
 	dest := filepath.Join(root, clean)
 	parent := filepath.Dir(dest)
-	if err := ensureNoSymlink(parent); err != nil {
+	if err := ensureNoSymlink(dest); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
-	if err := ensureNoSymlink(parent); err != nil {
+	if err := ensureNoSymlink(dest); err != nil {
 		return err
 	}
 	return writeAtomic(dest, data)
@@ -126,6 +139,9 @@ func commitFiles(destRoot string, files map[string]string) (StageResult, error) 
 	for _, rel := range rels {
 		body := files[rel]
 		dest := filepath.Join(destRoot, filepath.Clean(rel))
+		if err := ensureNoSymlink(dest); err != nil {
+			return StageResult{}, err
+		}
 		existing, err := os.ReadFile(dest)
 		if err != nil {
 			if os.IsNotExist(err) {

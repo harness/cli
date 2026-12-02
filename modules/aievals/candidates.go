@@ -736,7 +736,7 @@ func writeV1Candidate(opts WriteOptions) (int, error) {
 		result, err = Stage(opts.Repo, files, python, opts.Run)
 	} else {
 		// In-process callers may choose structural validation without a runner.
-		result, err = commitFiles(filepath.Join(opts.Repo, ".harness", "evals"), files)
+		result, err = commitRepoFiles(opts.Repo, files)
 	}
 	if err != nil {
 		return 1, err
