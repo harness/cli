@@ -9,9 +9,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -156,6 +158,223 @@ func TestDoRaw_NoRedirectIsOptIn(t *testing.T) {
 	if redirectRequests.Load() != 1 || redirectChecks.Load() != 1 {
 		t.Fatalf("redirect target requests = %d, configured redirect checks = %d; want 1 and 1", redirectRequests.Load(), redirectChecks.Load())
 	}
+}
+
+func TestDoRaw_NoRedirectPreservesMalformedLocation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status, err := strconv.Atoi(r.URL.Query().Get("status"))
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Location", r.URL.Query().Get("location"))
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("original response"))
+	}))
+	t.Cleanup(server.Close)
+	c := testClient(server.URL)
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		for _, location := range []string{"http://%zz", "http://[::1", "/bad%escape"} {
+			t.Run(http.StatusText(status)+"/"+location, func(t *testing.T) {
+				t.Parallel()
+				resp, err := c.DoRaw(Request{
+					Method: http.MethodGet, Path: "/redirect", NoRedirect: true,
+					QueryParams: map[string]string{"status": strconv.Itoa(status), "location": location},
+				})
+				if err != nil {
+					t.Fatalf("DoRaw: %v", err)
+				}
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					t.Fatalf("read response: %v", err)
+				}
+				if resp.StatusCode != status || resp.Header.Get("Location") != location || string(body) != "original response" {
+					t.Fatalf("response = status %d, location %q, body %q; want original %d response", resp.StatusCode, resp.Header.Get("Location"), body, status)
+				}
+			})
+		}
+	}
+}
+
+func TestDoRaw_NoRedirectPreservesCookiesAndProxyTransport(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("http_proxy", "")
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Host != "api.example.test" {
+			t.Errorf("proxy target = %q, want api.example.test", r.URL.Host)
+		}
+		for _, name := range []string{"stored", "manual"} {
+			if cookie, err := r.Cookie(name); err != nil || cookie.Value != "before" {
+				t.Errorf("request cookie %q = %v, %v; want before", name, cookie, err)
+			}
+		}
+		http.SetCookie(w, &http.Cookie{Name: "stored", Value: "after", Path: "/"})
+		w.Header().Add("Location", "http://%zz")
+		w.Header().Add("Location", "/another")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = http.ProxyURL(proxyURL)
+	defer transport.CloseIdleConnections()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiURL, err := url.Parse("http://api.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar.SetCookies(apiURL, []*http.Cookie{{Name: "stored", Value: "before", Path: "/"}})
+	c := testClient(apiURL.String())
+	c.http.Transport = transport
+	c.http.Jar = jar
+	c.http.Timeout = 5 * time.Second
+	configuredClient := *c.http
+
+	resp, err := c.DoRaw(Request{
+		Method: http.MethodGet, Path: "/redirect", NoRedirect: true,
+		Headers: map[string]string{"Cookie": "manual=before"},
+	})
+	if err != nil {
+		t.Fatalf("DoRaw: %v", err)
+	}
+	defer resp.Body.Close()
+	if got := resp.Header.Values("Location"); !reflect.DeepEqual(got, []string{"http://%zz", "/another"}) {
+		t.Errorf("Location headers = %q, want original values", got)
+	}
+	if got := jar.Cookies(apiURL); len(got) != 1 || got[0].Name != "stored" || got[0].Value != "after" {
+		t.Errorf("stored cookies = %v, want updated response cookie", got)
+	}
+	if !reflect.DeepEqual(*c.http, configuredClient) {
+		t.Error("DoRaw mutated the configured HTTP client")
+	}
+}
+
+func TestDoRaw_NoRedirectChecksProxyEnv(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://proxy.example.test/%zz")
+	c := testClient("https://api.example.test")
+	c.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("transport must not run when proxy validation fails")
+		return nil, nil
+	})
+	resp, err := c.DoRaw(Request{Method: http.MethodGet, Path: "/redirect", NoRedirect: true})
+	if resp != nil || err == nil || !strings.Contains(err.Error(), "HTTPS_PROXY is not a valid proxy URL") {
+		t.Fatalf("DoRaw = %v, %v; want proxy validation error", resp, err)
+	}
+}
+
+func TestDoRaw_NoRedirectTimeoutAndCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		cancelContext bool
+		streamBody    bool
+	}{
+		{name: "timeout_before_headers"},
+		{name: "timeout_during_body", streamBody: true},
+		{name: "cancel_before_headers", cancelContext: true},
+		{name: "cancel_during_body", cancelContext: true, streamBody: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(started)
+				if tc.streamBody {
+					w.Header().Set("Location", "http://%zz")
+					w.Header().Set("Content-Length", "10")
+					w.WriteHeader(http.StatusFound)
+					w.(http.Flusher).Flush()
+				}
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c := testClient(server.URL)
+			c.ctx = ctx
+			c.http.Timeout = 100 * time.Millisecond
+			wantErr := context.DeadlineExceeded
+			if tc.cancelContext {
+				c.http.Timeout = 5 * time.Second
+				wantErr = context.Canceled
+				if !tc.streamBody {
+					go func() {
+						select {
+						case <-started:
+							cancel()
+						case <-ctx.Done():
+						}
+					}()
+				}
+			}
+
+			resp, err := c.DoRaw(Request{Method: http.MethodGet, Path: "/redirect", NoRedirect: true})
+			if tc.streamBody {
+				if err != nil {
+					t.Fatalf("DoRaw: %v", err)
+				}
+				defer resp.Body.Close()
+				if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "http://%zz" {
+					t.Fatalf("response = status %d, location %q; want original redirect", resp.StatusCode, resp.Header.Get("Location"))
+				}
+				if tc.cancelContext {
+					cancel()
+				}
+				_, err = io.ReadAll(resp.Body)
+			} else if resp != nil {
+				resp.Body.Close()
+				t.Fatal("DoRaw returned a response before headers arrived")
+			}
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("error = %v, want %v", err, wantErr)
+			}
+		})
+	}
+}
+
+func TestDoRaw_NoRedirectPreservesLegacyTransportTimeout(t *testing.T) {
+	transport := &legacyCancelTransport{canceled: make(chan struct{})}
+	c := testClient("https://localhost")
+	c.http.Transport = transport
+	c.http.Timeout = 20 * time.Millisecond
+	resp, err := c.DoRaw(Request{Method: http.MethodGet, Path: "/redirect", NoRedirect: true})
+	if resp != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("DoRaw = %v, %v; want client timeout", resp, err)
+	}
+	select {
+	case <-transport.canceled:
+	default:
+		t.Fatal("client timeout did not reach transport.CancelRequest")
+	}
+}
+
+type legacyCancelTransport struct {
+	canceled chan struct{}
+}
+
+func (t *legacyCancelTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	select {
+	case <-t.canceled:
+		return nil, errors.New("legacy transport canceled")
+	case <-time.After(time.Second):
+		return nil, errors.New("transport cancellation was not propagated")
+	}
+}
+
+func (t *legacyCancelTransport) CancelRequest(*http.Request) {
+	close(t.canceled)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
 func TestDoRequest_APIErrorFields(t *testing.T) {

@@ -307,11 +307,15 @@ func (c *Client) DoRaw(r Request) (*http.Response, error) {
 		return nil, err
 	}
 	httpClient := c.http
+	var noRedirect *noRedirectTransport
 	if r.NoRedirect {
 		clientCopy := *c.http
-		clientCopy.CheckRedirect = func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
+		transport := clientCopy.Transport
+		if transport == nil {
+			transport = http.DefaultTransport
 		}
+		noRedirect = &noRedirectTransport{base: transport}
+		clientCopy.Transport = noRedirect
 		httpClient = &clientCopy
 	}
 	resp, err := DoWithProxyCheck(httpClient, req)
@@ -320,9 +324,38 @@ func (c *Client) DoRaw(r Request) (*http.Response, error) {
 		hlog.Info(r.Method+" "+u.Path, "error", nerr)
 		return nil, fmt.Errorf("API request failed: %w", nerr)
 	}
+	if noRedirect != nil {
+		resp.Header = noRedirect.header
+	}
 	hlog.Info(r.Method+" "+u.Path, "status", resp.StatusCode, "url", u.String(), "jwt", c.resolved.AuthType == auth.AuthTypeSSO)
 	logCorrelationIDs(r.Method, u.Path, resp.Header, nil)
 	return resp, nil
+}
+
+type noRedirectTransport struct {
+	base   http.RoundTripper
+	header http.Header
+}
+
+func (t *noRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || resp == nil {
+		return resp, err
+	}
+	// http.Client parses Location before CheckRedirect. Hide it until Do returns,
+	// retaining Client timeout/cookie handling even for malformed redirect URLs.
+	t.header = resp.Header
+	copy := *resp
+	copy.Header = resp.Header.Clone()
+	copy.Header.Del("Location")
+	return &copy, nil
+}
+
+// Client.Timeout uses this hook for transports predating request contexts.
+func (t *noRedirectTransport) CancelRequest(req *http.Request) {
+	if canceler, ok := t.base.(interface{ CancelRequest(*http.Request) }); ok {
+		canceler.CancelRequest(req)
+	}
 }
 
 // DoStream executes a Request using a long-lived HTTP client suitable for streaming responses
