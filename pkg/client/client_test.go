@@ -198,6 +198,46 @@ func TestDoRaw_NoRedirectPreservesMalformedLocation(t *testing.T) {
 	}
 }
 
+func TestDoRaw_NoRedirectPreservesLateTrailers(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusFound} {
+		for _, declared := range []bool{false, true} {
+			t.Run(strconv.Itoa(status)+"/declared="+strconv.FormatBool(declared), func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Location", "/unused")
+					if declared {
+						w.Header().Set("Trailer", "Final-Result")
+					}
+					w.WriteHeader(status)
+					w.(http.Flusher).Flush()
+					_, _ = io.WriteString(w, "body")
+					if declared {
+						w.Header().Set("Final-Result", "complete")
+					} else {
+						w.Header().Set(http.TrailerPrefix+"Final-Result", "complete")
+					}
+				}))
+				t.Cleanup(server.Close)
+				c := testClient(server.URL)
+				c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+				for _, noRedirect := range []bool{false, true} {
+					resp, err := c.DoRaw(Request{Method: http.MethodGet, Path: "/trailers", NoRedirect: noRedirect})
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, readErr := io.Copy(io.Discard, resp.Body)
+					_ = resp.Body.Close()
+					if readErr != nil {
+						t.Fatal(readErr)
+					}
+					if resp.StatusCode != status || resp.Header.Get("Location") != "/unused" || resp.Trailer.Get("Final-Result") != "complete" {
+						t.Fatalf("NoRedirect=%t: response = status %d, location %q, trailers %v", noRedirect, resp.StatusCode, resp.Header.Get("Location"), resp.Trailer)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestDoRaw_NoRedirectPreservesCookiesAndProxyTransport(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "")
 	t.Setenv("http_proxy", "")

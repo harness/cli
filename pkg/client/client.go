@@ -345,10 +345,10 @@ func (t *noRedirectTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	// http.Client parses Location before CheckRedirect. Hide it until Do returns,
 	// retaining Client timeout/cookie handling even for malformed redirect URLs.
 	t.header = resp.Header
-	copy := *resp
-	copy.Header = resp.Header.Clone()
-	copy.Header.Del("Location")
-	return &copy, nil
+	// Keep the response identity: its body can populate Trailer only after EOF.
+	resp.Header = resp.Header.Clone()
+	resp.Header.Del("Location")
+	return resp, nil
 }
 
 // Client.Timeout uses this hook for transports predating request contexts.
