@@ -271,6 +271,22 @@ func TestValidateStagingCases(t *testing.T) {
 			map[string]any{"id": "first", "input": map[string]any{"text": "hello"}, "metadata": map[string]any{"external_key": "external-first"}},
 			map[string]any{"id": "second", "input": map[string]any{"text": "hello"}, "metadata": map[string]any{"item_identifier": "external-second"}},
 		}, present: true, want: "duplicate_semantic_identity"},
+		{name: "external alias on one otherwise-equivalent case", raw: []any{
+			map[string]any{"id": "first", "input": "hello", "metadata": map[string]any{"external_key": "external-first"}},
+			map[string]any{"id": "second", "input": "hello"},
+		}, present: true, want: "duplicate_semantic_identity"},
+		{name: "item alias on one otherwise-equivalent case", raw: []any{
+			map[string]any{"id": "first", "input": "hello", "metadata": map[string]any{"item_identifier": "item-first"}},
+			map[string]any{"id": "second", "input": "hello"},
+		}, present: true, want: "duplicate_semantic_identity"},
+		{name: "absent and empty metadata", raw: []any{
+			map[string]any{"id": "first", "input": "hello"},
+			map[string]any{"id": "second", "input": "hello", "metadata": map[string]any{}},
+		}, present: true, want: "duplicate_semantic_identity"},
+		{name: "meaningful metadata stays distinct", raw: []any{
+			map[string]any{"id": "first", "input": "hello", "metadata": map[string]any{"cohort": "control"}},
+			map[string]any{"id": "second", "input": "hello", "metadata": map[string]any{"cohort": "treatment"}},
+		}, present: true},
 		{name: "valid distinct cases", raw: []any{
 			caseEntry("first", "hello", "fixture-external-first", ""),
 			caseEntry("second", "goodbye", "fixture-external-second", ""),
@@ -298,6 +314,85 @@ func TestValidateStagingCases(t *testing.T) {
 				if strings.Contains(err.Error(), value) {
 					t.Fatal("validateStagingCases() exposed an external key")
 				}
+			}
+		})
+	}
+}
+
+func TestSemanticCaseIDDoesNotMutateInput(t *testing.T) {
+	input := map[string]any{
+		"id":    "case-one",
+		"input": map[string]any{"text": "hello"},
+		"metadata": map[string]any{
+			"external_key":    "external-one",
+			"item_identifier": "item-one",
+			"cohort":          "control",
+		},
+	}
+	before, err := json.Marshal(input)
+	if err != nil {
+		t.Fatalf("json.Marshal(input) error = %v", err)
+	}
+	if _, err := semanticCaseID(input); err != nil {
+		t.Fatalf("semanticCaseID() error = %v", err)
+	}
+	after, err := json.Marshal(input)
+	if err != nil {
+		t.Fatalf("json.Marshal(input) after semanticCaseID() error = %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("semanticCaseID() mutated input: before %s, after %s", before, after)
+	}
+}
+
+func TestValidateV1Evals(t *testing.T) {
+	entry := func(identifier, dataset, metricSet string, extra map[string]any) map[string]any {
+		body := map[string]any{
+			"identifier": identifier,
+			"dataset":    dataset,
+			"metric_set": metricSet,
+		}
+		for key, value := range extra {
+			body[key] = value
+		}
+		return body
+	}
+	valid := entry("answer-quality", "datasets/release.notes.JSONL", "metric-sets/quality.v2.YML", map[string]any{
+		"dataset_identifier": "support-dataset",
+		"required":           false,
+	})
+	for _, test := range []struct {
+		name  string
+		evals []any
+		want  string
+	}{
+		{name: "valid nested paths", evals: []any{valid}},
+		{name: "valid true required", evals: []any{entry("answer-quality", "answers.jsonl", "quality.yaml", map[string]any{"required": true})}},
+		{name: "duplicate eval identifiers", evals: []any{
+			entry("answer-quality", "answers.jsonl", "quality.yaml", nil),
+			entry("answer-quality", "other.jsonl", "other.yaml", nil),
+		}, want: "duplicate eval identifier answer-quality"},
+		{name: "invalid dataset extension", evals: []any{entry("answer-quality", "answers.json", "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
+		{name: "invalid metric set extension", evals: []any{entry("answer-quality", "answers.jsonl", "quality.json", nil)}, want: "evals[0].metric_set must be a relative path inside .harness/evals"},
+		{name: "absolute dataset path", evals: []any{entry("answer-quality", "/tmp/answers.jsonl", "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
+		{name: "absolute metric set URI", evals: []any{entry("answer-quality", "answers.jsonl", "https://example.test/quality.yaml", nil)}, want: "evals[0].metric_set must be a relative path inside .harness/evals"},
+		{name: "absolute drive path", evals: []any{entry("answer-quality", "C:/answers.jsonl", "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
+		{name: "dataset traversal", evals: []any{entry("answer-quality", "datasets/../answers.jsonl", "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
+		{name: "metric set traversal", evals: []any{entry("answer-quality", "answers.jsonl", "metric-sets/../../quality.yaml", nil)}, want: "evals[0].metric_set must be a relative path inside .harness/evals"},
+		{name: "backslash path", evals: []any{entry("answer-quality", `datasets\answers.jsonl`, "quality.yaml", nil)}, want: "evals[0].dataset must be a relative path inside .harness/evals"},
+		{name: "nonboolean required", evals: []any{entry("answer-quality", "answers.jsonl", "quality.yaml", map[string]any{"required": "yes"})}, want: "evals[0].required must be a boolean"},
+		{name: "invalid dataset identifier", evals: []any{entry("answer-quality", "answers.jsonl", "quality.yaml", map[string]any{"dataset_identifier": "bad identifier"})}, want: "evals[0].dataset_identifier must be a stable identifier"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := validateV1Evals(test.evals)
+			if test.want == "" {
+				if err != nil {
+					t.Fatalf("validateV1Evals() error = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("validateV1Evals() error = %v, want %q", err, test.want)
 			}
 		})
 	}
