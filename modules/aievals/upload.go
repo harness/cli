@@ -519,8 +519,12 @@ func validateUploadSnapshot(ctx context.Context, files []uploadFile, layout Runn
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
-	if err != nil || result.Code != 0 {
-		return fmt.Errorf("pinned onboarding validator rejected the upload snapshot")
+	if err != nil {
+		return fmt.Errorf("pinned onboarding validator could not run: %w", err)
+	}
+	if result.Code != 0 {
+		// Python tracebacks may echo customer file values; expose status, not raw stderr.
+		return fmt.Errorf("pinned onboarding validator rejected the upload snapshot (exit code %d); check the staged YAML and dataset/metric-set references", result.Code)
 	}
 	return nil
 }

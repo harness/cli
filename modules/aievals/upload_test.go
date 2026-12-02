@@ -779,6 +779,38 @@ func TestBuildValidatedUploadArchivePreservesRunnerVerifyError(t *testing.T) {
 	}
 }
 
+func TestValidateUploadSnapshotPreservesExecutionErrorsAndKeepsDiagnosticsPrivate(t *testing.T) {
+	const privateValue = "do-not-echo-customer-configuration"
+	files := []uploadFile{{archivePath: ".harness/evals/agents/example/agent.yaml", data: []byte("identifier: example\n")}}
+	layout := RunnerLayout{Python: filepath.Join(t.TempDir(), "python")}
+	policyErr := errors.New("pinned runner policy rejected command")
+	for _, tc := range []struct {
+		name   string
+		result CommandResult
+		runErr error
+		want   string
+	}{
+		{name: "spawn or policy failure", result: CommandResult{Stderr: privateValue}, runErr: policyErr, want: "could not run"},
+		{name: "schema failure", result: CommandResult{Code: 2, Stderr: "ValidationError: input_value='" + privateValue + "'"}, want: "exit code 2"},
+		{name: "failure without stderr", result: CommandResult{Code: 1}, want: "exit code 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateUploadSnapshot(context.Background(), files, layout, func(string, []string, []string, string) (CommandResult, error) {
+				return tc.result, tc.runErr
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validation error = %v, want %q", err, tc.want)
+			}
+			if tc.runErr != nil && !errors.Is(err, tc.runErr) {
+				t.Fatalf("validator execution cause was discarded: %v", err)
+			}
+			if strings.Contains(err.Error(), privateValue) {
+				t.Error("validation error exposed customer configuration")
+			}
+		})
+	}
+}
+
 func TestBuildValidatedUploadArchivePropagatesValidatorCause(t *testing.T) {
 	root := t.TempDir()
 	writeUploadFile(t, filepath.Join(root, "agents", "validator", "agent.yaml"), "identifier: validator\n")
