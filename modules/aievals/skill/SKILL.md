@@ -51,7 +51,6 @@ Example candidate file, illustrating the `onboarding/v1` shape only. Replace the
     "method": "POST",
     "response_path": "output.text",
     "request_template": {"text": {"source": "input", "selector": "text"}},
-    "query_params": {"region": {"source": "env", "name": "REGION"}},
     "auth_headers": {"Authorization": {"source": "env", "name": "SUPPORT_TOKEN"}}
   },
   "environments": {"local": {"endpoint": "https://agent.example.com/api/chat", "secrets": {}}},
@@ -64,7 +63,7 @@ Example candidate file, illustrating the `onboarding/v1` shape only. Replace the
 }
 ```
 
-The tree the command writes is `.harness/evals/agents/<identifier>/agent.yaml`, `.harness/evals/datasets/<identifier>.jsonl`, and `.harness/evals/metric-sets/<identifier>.yaml`. The agent file references that dataset and metric set and declares the suite. Include every user-selected metric, its options, threshold, and score name in the candidate. A missing or empty metrics list is rejected rather than defaulting to exact match. If `execute eval_onboarding:stage` reports that a destination differs and was left unchanged, show that message and ask how to proceed. Do not overwrite the file by hand, delete existing files, or promise that re-staging will replace a non-identical tree.
+The tree the command writes is `.harness/evals/agents/<identifier>/agent.yaml`, `.harness/evals/datasets/<identifier>.jsonl`, and `.harness/evals/metric-sets/<identifier>.yaml`. The candidate JSON above is staging input, not the generated agent schema. The generated agent file uses `apiVersion: harness.ai.evals.config/v1alpha1`, `kind: AgentEvaluationConfiguration`, `agent.request`/`agent.response`, `evals[].metricSets`, `evals[].test.dataset.itemsPath`, and `suites[].acceptance`. Dataset and metric-set references are relative to the agent file, normally `../../datasets/<identifier>.jsonl` and `../../metric-sets/<identifier>.yaml`. The metric-set file contains inline `metrics`, each with `identifier`, `name`, a full proto `type` such as `METRIC_TYPE_HEURISTIC`, `config.kind`, options, and threshold. Separate `target.query_params` cannot be represented by this proto; put fixed parameters in the confirmed environment URL instead of silently dropping them. Include every user-selected metric, its options, threshold, and score name in the candidate. A missing or empty metrics list is rejected rather than defaulting to exact match. If `execute eval_onboarding:stage` reports that a destination differs and was left unchanged, show that message and ask how to proceed. Do not overwrite the file by hand, delete existing files, or promise that re-staging will replace a non-identical tree.
 
 ## Harness CLI setup
 
@@ -134,7 +133,7 @@ After the user confirms the agent and metrics, show the selected root (`<reposit
 
 Checkpoint: Write these files? Selected root: `<repository>/.harness/evals`.
 
-Only after yes, write a temporary JSON file outside the selected eval tree containing the complete confirmed `onboarding/v1` candidate, including all chosen agent settings, cases, and metrics; this is a full candidate, not a partial patch. Pass that file with `--file <path>` when calling `harness execute eval_onboarding:stage --confirm --file <path> --repo "<repository>"`. Do not write the tree with a standalone script or by hand. If catalog lookup, options validation, or schema validation fails, show the failure and correct the candidate with user approval; never silently retry without the selected metrics. After success, read back the three generated files and verify the chosen agent, case fields, metric kinds, options, thresholds, and references were preserved. Report the directory paths, then discard only the temporary candidate file.
+Only after yes, write a temporary JSON file outside the selected eval tree containing the complete confirmed `onboarding/v1` candidate, including all chosen agent settings, cases, and metrics; this is a full candidate, not a partial patch. Pass that file with `--file <path>` when calling `harness execute eval_onboarding:stage --confirm --file <path> --repo "<repository>"`. Do not write the tree with a standalone script or by hand. If catalog lookup, options validation, or schema validation fails, show the failure and correct the candidate with user approval; never silently retry without the selected metrics. After success, read back the three generated files and verify the `AgentEvaluationConfiguration` fields above, the chosen agent, case fields, metric kinds, options, thresholds, and agent-relative references were preserved. Report the directory paths, then discard only the temporary candidate file.
 
 ## Stage 3. Local run
 

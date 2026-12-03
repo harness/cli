@@ -1480,12 +1480,6 @@ func CanonicalOnboardingV1Candidate() map[string]any {
 					"deskLamp": "desk-lamp",
 				}},
 			},
-			"query_params": map[string]any{
-				"q":      map[string]any{"source": "literal", "value": "hello world"},
-				"flag":   map[string]any{"source": "literal", "value": true},
-				"empty":  map[string]any{"source": "literal", "value": nil},
-				"region": map[string]any{"source": "env", "name": "REGION"},
-			},
 			"auth_headers": map[string]any{
 				"Authorization": map[string]any{"source": "harness_secret", "ref": "account.supportToken", "env": "SUPPORT_TOKEN"},
 				"X-Request-Id":  map[string]any{"source": "env", "name": "REQUEST_ID"},

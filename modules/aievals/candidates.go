@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -823,11 +824,8 @@ func v1TreeFiles(candidate Candidate, definitions map[string]MetricDefinition) (
 	delete(doc, "metrics")
 	delete(doc, "cases")
 	agent, _ := doc["identifier"].(string)
-	encoded, err := yaml.Marshal(doc)
-	if err != nil {
-		return nil, err
-	}
-	files := map[string]string{fmt.Sprintf("agents/%s/agent.yaml", agent): string(encoded)}
+	agentPath := fmt.Sprintf("agents/%s/agent.yaml", agent)
+	files := map[string]string{agentPath: ""}
 	body, err := datasetBody(candidate.Cases, candidate.Wire)
 	if err != nil {
 		return nil, err
@@ -844,6 +842,15 @@ func v1TreeFiles(candidate Candidate, definitions map[string]MetricDefinition) (
 			return nil, err
 		}
 	}
+	agentDocument, err := agentConfigurationDocument(doc)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := yaml.Marshal(agentDocument)
+	if err != nil {
+		return nil, err
+	}
+	files[agentPath] = string(encoded)
 	// Preflight generated parents before either staging path can write files.
 	for rel := range files {
 		for parent := filepath.Dir(rel); parent != "."; parent = filepath.Dir(parent) {
@@ -853,6 +860,212 @@ func v1TreeFiles(candidate Candidate, definitions map[string]MetricDefinition) (
 		}
 	}
 	return files, nil
+}
+
+const (
+	agentConfigurationAPIVersion = "harness.ai.evals.config/v1alpha1"
+	agentConfigurationKind       = "AgentEvaluationConfiguration"
+)
+
+func agentConfigurationDocument(doc map[string]any) (map[string]any, error) {
+	target, _ := doc["target"].(map[string]any)
+	if query, _ := target["query_params"].(map[string]any); len(query) != 0 {
+		return nil, fmt.Errorf("target.query_params cannot be represented by %s; put fixed parameters in the environment URL", agentConfigurationKind)
+	}
+	body, err := agentConfigurationValue(target["request_template"])
+	if err != nil {
+		return nil, err
+	}
+	headers, err := agentConfigurationHeaders(target)
+	if err != nil {
+		return nil, err
+	}
+	environments := map[string]any{}
+	rawEnvironments, _ := doc["environments"].(map[string]any)
+	for name, raw := range rawEnvironments {
+		environment, _ := raw.(map[string]any)
+		endpoint, _ := environment["endpoint"].(string)
+		environments[name] = map[string]any{
+			"url":     map[string]any{"value": endpoint},
+			"headers": map[string]any{},
+		}
+	}
+	agent := map[string]any{
+		"identifier":         doc["identifier"],
+		"name":               doc["name"],
+		"defaultEnvironment": "local",
+		"environments":       environments,
+		"request": map[string]any{
+			"method":  target["method"],
+			"body":    body,
+			"headers": headers,
+		},
+		"response": map[string]any{"path": target["response_path"]},
+	}
+	if timeout, ok := target["timeout_ms"]; ok {
+		agent["timeoutMs"] = timeout
+	}
+	evals, err := agentConfigurationEvals(doc["evals"])
+	if err != nil {
+		return nil, err
+	}
+	suite, err := agentConfigurationSuite(doc["suite"])
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"apiVersion": agentConfigurationAPIVersion,
+		"kind":       agentConfigurationKind,
+		"agent":      agent,
+		"evals":      evals,
+		"suites":     []any{suite},
+	}, nil
+}
+
+func agentConfigurationValue(value any) (any, error) {
+	switch typed := value.(type) {
+	case map[string]any:
+		if source, ok := typed["source"].(string); ok {
+			switch source {
+			case "literal":
+				return typed["value"], nil
+			case "input":
+				if template, ok := typed["template"].(string); ok {
+					return template, nil
+				}
+				if selector, ok := typed["selector"].(string); ok {
+					return "{{input." + selector + "}}", nil
+				}
+				return "{{input}}", nil
+			case "env":
+				name, _ := typed["name"].(string)
+				return "{{env." + name + "}}", nil
+			case "harness_secret":
+				name, _ := typed["env"].(string)
+				if name == "" {
+					return nil, fmt.Errorf("request-template Harness secret sources must declare env for %s", agentConfigurationKind)
+				}
+				return "{{env." + name + "}}", nil
+			}
+		}
+		result := make(map[string]any, len(typed))
+		for key, child := range typed {
+			converted, err := agentConfigurationValue(child)
+			if err != nil {
+				return nil, err
+			}
+			result[key] = converted
+		}
+		return result, nil
+	case []any:
+		result := make([]any, len(typed))
+		for index, child := range typed {
+			converted, err := agentConfigurationValue(child)
+			if err != nil {
+				return nil, err
+			}
+			result[index] = converted
+		}
+		return result, nil
+	default:
+		return value, nil
+	}
+}
+
+func agentConfigurationHeaders(target map[string]any) (map[string]any, error) {
+	result := map[string]any{}
+	for _, field := range []string{"headers", "auth_headers"} {
+		headers, _ := target[field].(map[string]any)
+		for name, raw := range headers {
+			source, _ := raw.(map[string]any)
+			switch source["source"] {
+			case "env":
+				result[name] = map[string]any{"envRef": source["name"]}
+			case "harness_secret":
+				result[name] = map[string]any{"secretRef": source["ref"]}
+			case "input":
+				value, err := agentConfigurationValue(source)
+				if err != nil {
+					return nil, err
+				}
+				result[name] = map[string]any{"value": value}
+			case "literal":
+				result[name] = map[string]any{"value": source["value"]}
+			default:
+				if text, ok := raw.(string); ok {
+					result[name] = map[string]any{"value": text}
+				} else {
+					return nil, fmt.Errorf("header %s cannot be represented by %s", publicKey(name), agentConfigurationKind)
+				}
+			}
+		}
+	}
+	return result, nil
+}
+
+func agentConfigurationEvals(raw any) ([]any, error) {
+	items, _ := raw.([]any)
+	result := make([]any, 0, len(items))
+	for index, item := range items {
+		eval, _ := item.(map[string]any)
+		identifier, _ := eval["identifier"].(string)
+		if required, ok := eval["required"].(bool); ok && !required {
+			return nil, fmt.Errorf("evals[%d].required=false cannot be represented by %s", index, agentConfigurationKind)
+		}
+		name, _ := eval["name"].(string)
+		if name == "" {
+			name = identifier
+		}
+		dataset, _ := eval["dataset"].(string)
+		metricSet, _ := eval["metric_set"].(string)
+		result = append(result, map[string]any{
+			"identifier": identifier,
+			"name":       name,
+			"metricSets": []any{agentConfigurationReference(metricSet)},
+			"test": map[string]any{
+				"dataset": map[string]any{"itemsPath": agentConfigurationReference(dataset)},
+			},
+		})
+	}
+	return result, nil
+}
+
+func agentConfigurationSuite(raw any) (map[string]any, error) {
+	suite, _ := raw.(map[string]any)
+	strategy, _ := suite["pass_strategy"].(string)
+	acceptance := map[string]any{}
+	switch strategy {
+	case "", "all_must_pass":
+		acceptance["strategy"] = "all_required"
+	case "threshold":
+		acceptance["strategy"] = "weighted_threshold"
+		acceptance["threshold"] = suite["pass_threshold"]
+	default:
+		return nil, fmt.Errorf("suite.pass_strategy cannot be represented by %s", agentConfigurationKind)
+	}
+	rawEvals, _ := suite["evals"].([]any)
+	evals := make([]any, 0, len(rawEvals))
+	for _, rawEval := range rawEvals {
+		switch typed := rawEval.(type) {
+		case string:
+			evals = append(evals, typed)
+		case map[string]any:
+			if required, ok := typed["required"].(bool); ok && !required {
+				return nil, fmt.Errorf("suite eval required=false cannot be represented by %s", agentConfigurationKind)
+			}
+			evals = append(evals, typed["identifier"])
+		}
+	}
+	return map[string]any{
+		"identifier": suite["identifier"],
+		"name":       suite["name"],
+		"evals":      evals,
+		"acceptance": acceptance,
+	}, nil
+}
+
+func agentConfigurationReference(rootRelative string) string {
+	return path.Join("../..", rootRelative)
 }
 
 func datasetBody(cases []SampleCase, doc map[string]any) (string, error) {
@@ -924,30 +1137,30 @@ func metricSetBody(raw any, agent string, definitions map[string]MetricDefinitio
 		if strings.TrimSpace(kind) == "" {
 			return "", fmt.Errorf("metrics[%d].kind is required", index)
 		}
-		metricDefinition := map[string]any{
-			"name": kind,
-			"kind": kind,
-		}
+		definition := MetricDefinition{Type: "heuristic"}
 		if definitions != nil {
-			definition, ok := definitions[kind]
+			var ok bool
+			definition, ok = definitions[kind]
 			if !ok || !definition.Supported {
 				return "", fmt.Errorf("metrics[%d].kind is not supported by the pinned runner", index)
 			}
-			metricDefinition["type"] = definition.Type
-			if definition.Dimension != "" {
-				metricDefinition["dimension"] = definition.Dimension
-			}
 		}
-		entry := map[string]any{"metric": metricDefinition}
-		// The candidate is flat, but the pinned loader expects options inside the entry config.
-		config := map[string]any{}
+		metricType, err := protoMetricType(definition.Type)
+		if err != nil {
+			return "", fmt.Errorf("metrics[%d]: %w", index, err)
+		}
+		config := map[string]any{"kind": kind}
 		if fields, ok := metric["config"].(map[string]any); ok {
 			for key, value := range fields {
 				config[key] = value
 			}
 		}
-		if _, exists := config["kind"]; exists {
+		if _, exists := config["kind"]; exists && config["kind"] != kind {
 			return "", fmt.Errorf("metrics[%d].config.kind cannot override the selected kind", index)
+		}
+		config["kind"] = kind
+		if definition.Dimension != "" {
+			config["dimension"] = definition.Dimension
 		}
 		if options, ok := metric["options"].(map[string]any); ok {
 			mergedOptions := map[string]any{}
@@ -961,26 +1174,46 @@ func metricSetBody(raw any, agent string, definitions map[string]MetricDefinitio
 			}
 			config["options"] = mergedOptions
 		}
-		if len(config) != 0 {
-			entry["config"] = config
+		identifier, _ := metric["score_name"].(string)
+		if identifier == "" {
+			identifier = kind
 		}
-		for _, key := range []string{"threshold", "score_name"} {
-			if value, ok := metric[key]; ok {
-				entry[key] = value
-			}
+		entry := map[string]any{
+			"identifier": identifier,
+			"name":       kind,
+			"type":       metricType,
+			"config":     config,
+		}
+		if threshold, ok := metric["threshold"]; ok {
+			entry["threshold"] = threshold
 		}
 		entries = append(entries, entry)
 	}
 	data := map[string]any{
 		"identifier": agent + "-metrics",
 		"name":       displayName(agent) + " Metrics",
-		"entries":    entries,
+		"metrics":    entries,
 	}
 	encoded, err := yaml.Marshal(data)
 	if err != nil {
 		return "", err
 	}
 	return string(encoded), nil
+}
+
+func protoMetricType(metricType string) (string, error) {
+	switch metricType {
+	case "heuristic":
+		return "METRIC_TYPE_HEURISTIC", nil
+	case "llm":
+		return "METRIC_TYPE_LLM", nil
+	case "code":
+		return "METRIC_TYPE_CODE", nil
+	case "composite":
+		return "METRIC_TYPE_COMPOSITE", nil
+	default:
+		return "", fmt.Errorf("metric type %q is not supported by %s", metricType, agentConfigurationKind)
+	}
 }
 
 func addGeneratedTreeRefs(files map[string]string, doc map[string]any, contents, field string) error {

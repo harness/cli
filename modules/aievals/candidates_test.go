@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func TestSampleCasePreservesExplicitNullContext(t *testing.T) {
@@ -206,7 +208,7 @@ func TestLegacyCandidatePreservesValidAuthPair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fragment := range []string{"auth_headers:", "Authorization:", "source: env", "name: TEST_TOKEN"} {
+	for _, fragment := range []string{"Authorization:", "envRef: TEST_TOKEN"} {
 		if !strings.Contains(string(agent), fragment) {
 			t.Errorf("agent YAML missing %q:\n%s", fragment, agent)
 		}
@@ -271,10 +273,11 @@ func TestV1TreeFilesWritesConfirmedMetrics(t *testing.T) {
 			"metric_set": "metric-sets/support.yaml",
 		}},
 		"metrics": []any{map[string]any{
-			"kind":      "contains",
-			"threshold": 0.8,
-			"options":   map[string]any{"case_sensitive": true},
-			"config":    map[string]any{"options": map[string]any{"case_sensitive": false}},
+			"kind":       "contains",
+			"threshold":  0.8,
+			"score_name": "contains-custom",
+			"options":    map[string]any{"case_sensitive": true},
+			"config":     map[string]any{"options": map[string]any{"case_sensitive": false}},
 		}},
 	}
 	files, err := v1TreeFiles(Candidate{
@@ -287,15 +290,158 @@ func TestV1TreeFilesWritesConfirmedMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("v1TreeFiles() error = %v", err)
 	}
-	metricSet, ok := files["metric-sets/support.yaml"]
-	if !ok {
-		t.Fatalf("metric-set file missing: %v", files)
+	var metricSet struct {
+		Metrics []struct {
+			Identifier string         `yaml:"identifier"`
+			Name       string         `yaml:"name"`
+			Type       string         `yaml:"type"`
+			Threshold  float64        `yaml:"threshold"`
+			Config     map[string]any `yaml:"config"`
+		} `yaml:"metrics"`
 	}
-	for _, fragment := range []string{"kind: contains", "type: heuristic", "dimension: correctness", "- config:\n        options:\n            case_sensitive: true"} {
-		if !strings.Contains(metricSet, fragment) {
-			t.Errorf("missing %q from generated metric set:\n%s", fragment, metricSet)
+	if err := yaml.Unmarshal([]byte(files["metric-sets/support.yaml"]), &metricSet); err != nil {
+		t.Fatalf("generated metric set is invalid YAML: %v", err)
+	}
+	if len(metricSet.Metrics) != 1 {
+		t.Fatalf("generated metrics = %+v, want one inline proto metric", metricSet.Metrics)
+	}
+	metric := metricSet.Metrics[0]
+	if metric.Identifier != "contains-custom" || metric.Name != "contains" || metric.Type != "METRIC_TYPE_HEURISTIC" || metric.Threshold != 0.8 {
+		t.Errorf("generated metric identity = %+v", metric)
+	}
+	if metric.Config["kind"] != "contains" || metric.Config["dimension"] != "correctness" {
+		t.Errorf("generated metric config = %+v", metric.Config)
+	}
+	options, _ := metric.Config["options"].(map[string]any)
+	if options["case_sensitive"] != true {
+		t.Errorf("explicit options must override nested config options: %+v", options)
+	}
+}
+
+func TestV1TreeFilesWritesAgentEvaluationConfiguration(t *testing.T) {
+	wire := CanonicalOnboardingV1Candidate()
+	delete(wire["target"].(map[string]any), "query_params")
+	wire["cases"] = []any{map[string]any{"id": "case-1", "input": map[string]any{"text": "hello"}}}
+	wire["metrics"] = []any{map[string]any{"kind": "contains", "threshold": 0.8}}
+	files, err := v1TreeFiles(Candidate{Wire: wire, Cases: []SampleCase{{ID: "case-1", Input: json.RawMessage(`{"text":"hello"}`)}}}, map[string]MetricDefinition{
+		"contains": {Type: "heuristic", Dimension: "correctness", Supported: true},
+	})
+	if err != nil {
+		t.Fatalf("v1TreeFiles() error = %v", err)
+	}
+	var document map[string]any
+	if err := yaml.Unmarshal([]byte(files["agents/support-agent/agent.yaml"]), &document); err != nil {
+		t.Fatalf("generated agent is invalid YAML: %v", err)
+	}
+	if document["apiVersion"] != agentConfigurationAPIVersion || document["kind"] != agentConfigurationKind {
+		t.Fatalf("generated apiVersion/kind = %v/%v", document["apiVersion"], document["kind"])
+	}
+	for _, removed := range []string{"schema_version", "target", "suite", "candidate"} {
+		if _, exists := document[removed]; exists {
+			t.Errorf("legacy top-level field %q remains in generated agent", removed)
 		}
 	}
+	agent := document["agent"].(map[string]any)
+	request := agent["request"].(map[string]any)
+	body := request["body"].(map[string]any)
+	if body["message"] != "{{input.items.0}}" || body["region"] != "{{env.REGION}}" {
+		t.Errorf("generated request body = %+v", body)
+	}
+	headers := request["headers"].(map[string]any)
+	if headers["Content-Type"].(map[string]any)["value"] != "application/json" ||
+		headers["Authorization"].(map[string]any)["secretRef"] != "account.supportToken" ||
+		headers["X-Request-Id"].(map[string]any)["envRef"] != "REQUEST_ID" {
+		t.Errorf("generated request headers = %+v", headers)
+	}
+	if agent["response"].(map[string]any)["path"] != "output.text" || agent["defaultEnvironment"] != "local" {
+		t.Errorf("generated response/default environment = %+v", agent)
+	}
+	eval := document["evals"].([]any)[0].(map[string]any)
+	if !reflect.DeepEqual(eval["metricSets"], []any{"../../metric-sets/quality.yaml"}) {
+		t.Errorf("metricSets = %+v", eval["metricSets"])
+	}
+	dataset := eval["test"].(map[string]any)["dataset"].(map[string]any)
+	if dataset["itemsPath"] != "../../datasets/answers.jsonl" {
+		t.Errorf("itemsPath = %+v", dataset["itemsPath"])
+	}
+	suite := document["suites"].([]any)[0].(map[string]any)
+	if suite["acceptance"].(map[string]any)["strategy"] != "all_required" {
+		t.Errorf("suite acceptance = %+v", suite["acceptance"])
+	}
+}
+
+func TestAgentConfigurationSuiteAcceptance(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		suite         map[string]any
+		wantStrategy  string
+		wantThreshold any
+	}{
+		{
+			name:         "all required",
+			suite:        map[string]any{"identifier": "gate", "name": "Gate", "evals": []any{"quality"}, "pass_strategy": "all_must_pass"},
+			wantStrategy: "all_required",
+		},
+		{
+			name:          "weighted threshold",
+			suite:         map[string]any{"identifier": "gate", "name": "Gate", "evals": []any{"quality"}, "pass_strategy": "threshold", "pass_threshold": 0.75},
+			wantStrategy:  "weighted_threshold",
+			wantThreshold: 0.75,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			generated, err := agentConfigurationSuite(tc.suite)
+			if err != nil {
+				t.Fatal(err)
+			}
+			acceptance := generated["acceptance"].(map[string]any)
+			if acceptance["strategy"] != tc.wantStrategy || acceptance["threshold"] != tc.wantThreshold {
+				t.Fatalf("acceptance = %+v, want strategy %q threshold %v", acceptance, tc.wantStrategy, tc.wantThreshold)
+			}
+		})
+	}
+}
+
+func TestProtoMetricType(t *testing.T) {
+	for input, want := range map[string]string{
+		"heuristic": "METRIC_TYPE_HEURISTIC",
+		"llm":       "METRIC_TYPE_LLM",
+		"code":      "METRIC_TYPE_CODE",
+		"composite": "METRIC_TYPE_COMPOSITE",
+	} {
+		got, err := protoMetricType(input)
+		if err != nil || got != want {
+			t.Errorf("protoMetricType(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	if _, err := protoMetricType("embedding"); err == nil {
+		t.Fatal("protoMetricType accepted a type absent from the proto")
+	}
+}
+
+func TestV1TreeFilesRejectsUnrepresentableFields(t *testing.T) {
+	t.Run("query parameters", func(t *testing.T) {
+		wire := CanonicalOnboardingV1Candidate()
+		wire["target"].(map[string]any)["query_params"] = map[string]any{
+			"region": map[string]any{"source": "env", "name": "REGION"},
+		}
+		_, err := v1TreeFiles(Candidate{Wire: wire, Cases: []SampleCase{{ID: "case-1", Input: json.RawMessage(`{}`)}}}, map[string]MetricDefinition{})
+		if err == nil || !strings.Contains(err.Error(), "target.query_params cannot be represented") {
+			t.Fatalf("v1TreeFiles() error = %v", err)
+		}
+	})
+	t.Run("request body secret without env", func(t *testing.T) {
+		wire := CanonicalOnboardingV1Candidate()
+		target := wire["target"].(map[string]any)
+		delete(target, "query_params")
+		target["request_template"] = map[string]any{
+			"token": map[string]any{"source": "harness_secret", "ref": "account.supportToken"},
+		}
+		_, err := v1TreeFiles(Candidate{Wire: wire, Cases: []SampleCase{{ID: "case-1", Input: json.RawMessage(`{}`)}}}, map[string]MetricDefinition{})
+		if err == nil || !strings.Contains(err.Error(), "must declare env") {
+			t.Fatalf("v1TreeFiles() error = %v", err)
+		}
+	})
 }
 
 func TestLegacyOverridesDistinguishFlagsFromDocumentData(t *testing.T) {

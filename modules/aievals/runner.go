@@ -324,40 +324,46 @@ with tempfile.TemporaryDirectory(prefix="ai-evals-v1-probe-") as temporary:
     (root / "agents" / "probe").mkdir(parents=True)
     (root / "datasets").mkdir()
     (root / "metric-sets").mkdir()
-    (root / "agents" / "probe" / "agent.yaml").write_text("""identifier: capability-probe
-name: Capability Probe
-schema_version: onboarding/v1
-environments:
-  local:
-    endpoint: http://127.0.0.1:9/probe
-    secrets: {}
-suite:
-  identifier: capability-probe-suite
+    (root / "agents" / "probe" / "agent.yaml").write_text("""apiVersion: harness.ai.evals.config/v1alpha1
+kind: AgentEvaluationConfiguration
+agent:
+  identifier: capability-probe
   name: Capability Probe
-  evals: [capability-probe-eval]
-  pass_strategy: all_must_pass
+  defaultEnvironment: local
+  environments:
+    local:
+      url: {value: 'http://127.0.0.1:9/probe'}
+      headers: {}
+  request:
+    method: POST
+    body:
+      text: '{{input.text}}'
+    headers:
+      Authorization: {envRef: PROBE_TOKEN}
+  response:
+    path: output.text
 evals:
   - identifier: capability-probe-eval
     name: Capability Probe Eval
-    dataset: datasets/probe.jsonl
-    metric_set: metric-sets/probe.yaml
-target:
-  method: POST
-  query_params:
-    region: {name: PROBE_REGION, source: env}
-  auth_headers:
-    Authorization: {name: PROBE_TOKEN, source: env}
-  request_template:
-    text: {selector: text, source: input}
-  response_path: output.text
+    metricSets: [../../metric-sets/probe.yaml]
+    test:
+      dataset:
+        itemsPath: ../../datasets/probe.jsonl
+suites:
+  - identifier: capability-probe-suite
+    name: Capability Probe
+    evals: [capability-probe-eval]
+    acceptance:
+      strategy: all_required
 """, encoding="utf-8")
     (root / "datasets" / "probe.jsonl").write_text('{"id":"case-1","input":{"text":"hello"},"expected":{"text":"world"}}\n', encoding="utf-8")
     (root / "metric-sets" / "probe.yaml").write_text("""identifier: probe-metrics
 name: Probe Metrics
-entries:
-  - metric:
-      name: exact_match
-      type: heuristic
+metrics:
+  - identifier: exact-match
+    name: exact_match
+    type: METRIC_TYPE_HEURISTIC
+    config:
       kind: exact_match
       dimension: correctness
     threshold: 1
@@ -367,11 +373,7 @@ entries:
     plan = translation.request_plan.as_dict()
     if tree.agents["capability-probe"].schema_version != SCHEMA_VERSION_V1:
         raise SystemExit("installed onboarding API did not load v1 schema")
-    if plan.get("query_params") != {"region": "{{env.PROBE_REGION}}"}:
-        raise SystemExit("translated plan lost v1 query_params")
-    if plan.get("auth_headers") != {"Authorization": "{{env.PROBE_TOKEN}}"}:
-        raise SystemExit("translated plan lost v1 auth_headers")
-    if plan["headers"].get("Authorization") != plan["auth_headers"]["Authorization"]:
+    if plan["headers"].get("Authorization") != "{{env.PROBE_TOKEN}}":
         raise SystemExit("translated plan lost the auth header")
     if len(translation.suite.evals) != 1 or len(translation.items_by_eval["capability-probe-eval"]) != 1:
         raise SystemExit("installed onboarding API did not translate the valid eval case")
