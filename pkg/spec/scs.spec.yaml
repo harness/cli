@@ -241,7 +241,7 @@ nouns:
         expr: it.severity
       - id: cve
         label: CVE
-        expr: 'let c = first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id; c != nil ? "CVE-" + c : (it.cve ?? it.cve_id ?? it.vulnerability_id ?? it.id)'
+        expr: 'first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.vulnerability_id ?? it.id'
       - id: score
         expr: it.severity_score ?? it.cvss ?? it.cvss_score
         align: right
@@ -475,22 +475,18 @@ commands:
     verb: list
     noun: scs_component
     noun_variant: dependencies
-    short: "List what a component depends on, direct and transitive: harness list scs_component:dependencies [<source_id>/]<artifact_id> --purl <purl>"
+    short: "List what a component depends on, direct and transitive: harness list scs_component:dependencies <purl> --artifact <artifact_id>"
     handler_type: endpoint
     requires_parentid: true
-    id_formats: ["<source>/<artifact>", "<artifact>"]
-    completion_seq:
-      - completion_noun: scs_artifact_source
-      - completion_noun: scs_artifact
-        keep_order: true
+    id_formats: ["<purl...>"]
     flags:
-      - name: purl
-        description: "Package URL of the component, e.g. pkg:npm/express@4.18.0"
+      - name: artifact
+        description: Id of the scanned artifact containing the component
         required: true
     endpoint:
-      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/dependencies
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{flags.artifact}}/component/dependencies
       query_params:
-        purl: flags.purl
+        purl: ctx.ids.purl
       items_expr: it
       get_id_expr: it.purl
       paging:
