@@ -536,6 +536,22 @@ nouns:
       - id: score
         expr: it.severity_score ?? it.cvss ?? it.cvss_score
         align: right
+      - id: current_version
+        label: Current Version
+        expr: it.current_version
+      - id: recommended_version
+        label: Recommended Version
+        expr: it.recommended_version
+      - id: remediation_warnings
+        label: Warnings
+        expr: 'join(map(it.remediation_warnings ?? [], {.message}), "; ")'
+        width_max: 80
+      - id: dependency_changes
+        label: Dependency Changes
+        expr: it.dependency_changes
+      - id: code_preview
+        label: Code Preview
+        expr: it.code_preview
 
   - noun: scs_auto_pr_config
     short_desc: The project-level rules for automatically opening remediation PRs.
@@ -1033,6 +1049,24 @@ commands:
         purl: ctx.ids.purl
       item_expr: it
       fields_subset: [name, version, purl, license, vulnerabilities, outdated, unmaintained, deprecated, eol_status, eol_score, latest_version, description]
+
+  - command: get scs_component:remediation
+    verb: get
+    noun: scs_component
+    noun_variant: remediation
+    short: "Get the safe upgrade version of a component and the dependencies it changes. Repository artifacts only: harness get scs_component:remediation <artifact_id>/<purl>"
+    handler_type: endpoint
+    id_formats: ["<artifact>/<purl...>"]
+    flags:
+      - name: target-version
+        description: Evaluate an upgrade to this specific version instead of the recommended one
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation
+      query_params:
+        purl: ctx.ids.purl
+        targetVersion: 'flags["target-version"] != "" ? flags["target-version"] : nil'
+      item_expr: it
+      fields_subset: [purl, current_version, recommended_version, remediation_warnings, dependency_changes, code_preview]
 
   - command: list scs_component:vulnerability
     verb: list
