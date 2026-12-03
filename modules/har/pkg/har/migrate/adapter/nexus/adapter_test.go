@@ -177,3 +177,52 @@ func TestMavenVersionPathsResolveInFileTree(t *testing.T) {
 		}
 	}
 }
+
+func TestNPMVersionPathsResolveInFileTree(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/service/rest/v1/components" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[
+			{"name":"ui-toolbelt","version":"0.1.0","assets":[{"path":"ui-toolbelt/-/ui-toolbelt-0.1.0.tgz","fileSize":100}]},
+			{"name":"ui-toolbelt","version":"1.2.3","assets":[{"path":"ui-toolbelt/-/ui-toolbelt-1.2.3.tgz","fileSize":200}]}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	a := newTestAdapter(t, srv.URL)
+
+	var files []types.File
+	for _, uri := range []string{
+		"ui-toolbelt/-/ui-toolbelt-0.1.0.tgz",
+		"ui-toolbelt/-/ui-toolbelt-1.2.3.tgz",
+	} {
+		files = append(files, types.File{Name: uri[strings.LastIndex(uri, "/")+1:], Uri: uri})
+	}
+	root := tree.TransformToTree(files)
+
+	versions, err := a.GetVersions(types.Package{}, root, "npm-repo", "ui-toolbelt", types.NPM)
+	if err != nil {
+		t.Fatalf("GetVersions: %v", err)
+	}
+	if len(versions) != 2 {
+		t.Fatalf("got %d versions, want 2: %+v", len(versions), versions)
+	}
+	wantFiles := map[string]string{
+		"0.1.0": "ui-toolbelt/-/ui-toolbelt-0.1.0.tgz",
+		"1.2.3": "ui-toolbelt/-/ui-toolbelt-1.2.3.tgz",
+	}
+	for _, v := range versions {
+		node, err := tree.GetNodeForPath(root, v.Path)
+		if err != nil {
+			t.Errorf("version %s path %q not found in tree: %v", v.Name, v.Path, err)
+			continue
+		}
+		got, err := tree.GetAllFiles(node)
+		if err != nil {
+			t.Fatalf("GetAllFiles(%s): %v", v.Name, err)
+		}
+		if len(got) != 1 || got[0].Uri != wantFiles[v.Name] {
+			t.Errorf("version %s resolved to %+v, want only %s", v.Name, got, wantFiles[v.Name])
+		}
+	}
+}
