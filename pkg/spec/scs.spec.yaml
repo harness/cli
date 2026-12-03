@@ -375,6 +375,69 @@ nouns:
       - id: tags
         expr: join(it.tags ?? [], ", ")
 
+  - noun: scs_bom_violation
+    short_desc: A component that violated a deny-list or allow-list policy in a BOM enforcement run.
+    noun_aliases: [scs_bom_violations]
+    fields:
+      - id: id
+        expr: it.purl
+      - id: name
+        expr: it.name
+        width_max: 40
+      - id: version
+        expr: it.version
+      - id: purl
+        expr: it.purl
+        width_max: 60
+      - id: type
+        label: Violation
+        expr: it.violation_type
+      - id: details
+        expr: it.violation_details
+        width_max: 60
+      - id: license
+        expr: 'type(it.license) == "string" ? it.license : join(it.license ?? [], ", ")'
+        width_max: 40
+      - id: supplier
+        expr: it.supplier
+      - id: package_manager
+        label: Manager
+        expr: it.package_manager
+      - id: exempted
+        expr: it.is_exempted
+      - id: exemption_id
+        label: Exemption ID
+        expr: it.exemption_id
+      - id: artifact_id
+        label: Artifact ID
+        expr: it.artifact_id
+      - id: image
+        expr: 'it.image_name != nil ? it.image_name + (it.tag != nil ? ":" + it.tag : "") : ""'
+        width_max: 50
+      - id: layer
+        expr: join(it.filter_tags ?? [], ", ")
+      - id: enforcement_id
+        label: Enforcement ID
+        expr: it.enforcement_id
+      - id: status
+        expr: it.status
+      - id: deny_violations
+        label: Deny Violations
+        expr: it.deny_list_violation_count
+        align: right
+      - id: allow_violations
+        label: Allow Violations
+        expr: it.allow_list_violation_count
+        align: right
+      - id: exempted_components
+        label: Exempted Components
+        expr: it.exempted_component_count
+        align: right
+      - id: summary_artifact
+        label: Artifact
+        expr: it.artifact?.name
+        width_max: 60
+
   - noun: scs_component
     short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
     noun_aliases: [scs_components]
@@ -637,6 +700,53 @@ commands:
         page_size_default: 30
         page_size_max: 1000
       columns: [id, title, standards, severity, status, evaluated]
+
+  - command: list scs_bom_violation
+    verb: list
+    noun: scs_bom_violation
+    short: "List the deny-list and allow-list violations of a BOM enforcement run: harness list scs_bom_violation <enforcement_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    parentid_label: "<enforcement_id>"
+    flags:
+      - name: search
+        description: Filter violations by component name or purl
+      - name: layer
+        description: "Filter by image layer: BASE, APP or DISTRO"
+        completion_values: [BASE, APP, DISTRO]
+      - name: sort
+        description: "Sort key: name, identifier, created, updated, license or supplier"
+        completion_values: [name, identifier, created, updated, license, supplier]
+      - name: order
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
+    endpoint:
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/enforcement/{{ctx.parentId}}/policy-violations
+      query_params:
+        search_text: 'flags.search != "" ? flags.search : nil'
+        image_layer: 'flags.layer != "" ? upper(flags.layer) : nil'
+        sort: flags.sort
+        order: 'flags.order != "" ? upper(flags.order) : nil'
+      items_expr: it
+      get_id_expr: it.purl
+      paging:
+        paging_strategy: page_header
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [name, version, type, license, supplier, exempted]
+
+  - command: get scs_bom_violation:summary
+    verb: get
+    noun: scs_bom_violation
+    noun_variant: summary
+    short: "Get the violation counts of a BOM enforcement run: harness get scs_bom_violation:summary <enforcement_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/enforcement/{{ctx.id}}/summary
+      item_expr: it
+      fields_subset: [enforcement_id, status, deny_violations, allow_violations, exempted_components, summary_artifact]
 
   - command: list scs_code_repo
     verb: list
