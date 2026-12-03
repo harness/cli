@@ -109,6 +109,102 @@ nouns:
       - id: orchestration_id
         label: Orchestration ID
         expr: it.orchestration?.id ?? it.sbom_details?.orchestration_id
+      - id: status
+        expr: it.status
+      - id: name
+        expr: it.new_component?.package_name ?? it.old_component?.package_name
+        width_max: 40
+      - id: old_version
+        label: Old Version
+        expr: it.old_component?.package_version
+      - id: new_version
+        label: New Version
+        expr: it.new_component?.package_version
+      - id: purl
+        expr: it.new_component?.purl ?? it.old_component?.purl
+        width_max: 60
+      - id: license
+        expr: it.new_component?.package_license ?? it.old_component?.package_license
+        width_max: 40
+      - id: supplier
+        expr: it.new_component?.package_supplier ?? it.old_component?.package_supplier
+      - id: manager
+        expr: it.new_component?.package_manager ?? it.old_component?.package_manager
+
+  - noun: scs_component
+    short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
+    noun_aliases: [scs_components]
+    fields:
+      - id: name
+        expr: it.package_name ?? it.name
+        width_max: 40
+      - id: version
+        expr: it.package_version ?? it.version
+        width_max: 20
+      - id: purl
+        expr: it.purl ?? it.packageUrl
+        width_max: 70
+      - id: license
+        expr: it.package_license ?? it.license
+        width_max: 30
+      - id: supplier
+        expr: it.package_supplier ?? it.supplier
+        width_max: 30
+      - id: manager
+        label: Package Manager
+        expr: it.package_manager ?? it.packageManager
+      - id: dependency_type
+        label: Dependency
+        expr: it.dependency_type
+      - id: vulnerabilities
+        expr: it.vulnerability_count ?? it.vulnerabilities_count
+        align: right
+      - id: relationship
+        expr: it.relationship
+      - id: relationship_path
+        label: Path
+        expr: 'type(it.relationship_path) == "string" ? it.relationship_path : join(it.relationship_path ?? [], " > ")'
+        width_max: 60
+      - id: artifact
+        expr: it.artifact_name ?? it.artifactName
+        width_max: 40
+      - id: outdated
+        expr: it.is_outdated
+      - id: unmaintained
+        expr: it.is_unmaintained
+      - id: deprecated
+        expr: it.is_deprecated
+      - id: eol_status
+        label: EOL Status
+        expr: it.eol_status
+      - id: eol_score
+        label: EOL Score
+        expr: it.eol_score
+        align: right
+      - id: latest_version
+        label: Latest Version
+        expr: it.latest_version
+      - id: description
+        expr: it.description
+        width_max: 80
+      - id: severity
+        expr: it.severity
+      - id: cve
+        label: CVE
+        expr: 'first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.vulnerability_id ?? it.id'
+      - id: score
+        expr: it.severity_score ?? it.cvss ?? it.cvss_score
+        align: right
+
+  - noun: sbom
+    short_desc: The software bill of materials produced by an SCS orchestration.
+    noun_aliases: [sboms]
+    fields:
+      - id: sbom
+        expr: it.download_url ?? it.sbom
+      - id: expires_at
+        label: Expires
+        expr: 'it.expires_at != nil ? epochMs(it.expires_at) : ""'
       - id: drift_id
         label: Drift ID
         expr: it.sbom_details?.drift_id
@@ -375,9 +471,9 @@ nouns:
       - id: tags
         expr: join(it.tags ?? [], ", ")
 
-  - noun: scs_bom_violation
+  - noun: bom_violation
     short_desc: A component that violated a deny-list or allow-list policy in a BOM enforcement run.
-    noun_aliases: [scs_bom_violations]
+    noun_aliases: [bom_violations]
     fields:
       - id: id
         expr: it.purl
@@ -416,6 +512,14 @@ nouns:
         width_max: 50
       - id: layer
         expr: join(it.filter_tags ?? [], ", ")
+      - id: enforcement_id
+        label: Enforcement ID
+        expr: it.enforcement_id
+
+  - noun: bom_enforcement
+    short_desc: A BOM enforcement run, with its deny-list and allow-list violation counts.
+    noun_aliases: [bom_enforcements]
+    fields:
       - id: enforcement_id
         label: Enforcement ID
         expr: it.enforcement_id
@@ -477,102 +581,6 @@ nouns:
         label: Licenses Deleted
         expr: it.license_drift_summary?.deleted
         align: right
-      - id: status
-        expr: it.status
-      - id: name
-        expr: it.new_component?.package_name ?? it.old_component?.package_name
-        width_max: 40
-      - id: old_version
-        label: Old Version
-        expr: it.old_component?.package_version
-      - id: new_version
-        label: New Version
-        expr: it.new_component?.package_version
-      - id: purl
-        expr: it.new_component?.purl ?? it.old_component?.purl
-        width_max: 60
-      - id: license
-        expr: it.new_component?.package_license ?? it.old_component?.package_license
-        width_max: 40
-      - id: supplier
-        expr: it.new_component?.package_supplier ?? it.old_component?.package_supplier
-      - id: manager
-        expr: it.new_component?.package_manager ?? it.old_component?.package_manager
-
-  - noun: scs_component
-    short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
-    noun_aliases: [scs_components]
-    fields:
-      - id: name
-        expr: it.package_name ?? it.name
-        width_max: 40
-      - id: version
-        expr: it.package_version ?? it.version
-        width_max: 20
-      - id: purl
-        expr: it.purl ?? it.packageUrl
-        width_max: 70
-      - id: license
-        expr: it.package_license ?? it.license
-        width_max: 30
-      - id: supplier
-        expr: it.package_supplier ?? it.supplier
-        width_max: 30
-      - id: manager
-        label: Package Manager
-        expr: it.package_manager ?? it.packageManager
-      - id: dependency_type
-        label: Dependency
-        expr: it.dependency_type
-      - id: vulnerabilities
-        expr: it.vulnerability_count ?? it.vulnerabilities_count
-        align: right
-      - id: relationship
-        expr: it.relationship
-      - id: relationship_path
-        label: Path
-        expr: 'type(it.relationship_path) == "string" ? it.relationship_path : join(it.relationship_path ?? [], " > ")'
-        width_max: 60
-      - id: artifact
-        expr: it.artifact_name ?? it.artifactName
-        width_max: 40
-      - id: outdated
-        expr: it.is_outdated
-      - id: unmaintained
-        expr: it.is_unmaintained
-      - id: deprecated
-        expr: it.is_deprecated
-      - id: eol_status
-        label: EOL Status
-        expr: it.eol_status
-      - id: eol_score
-        label: EOL Score
-        expr: it.eol_score
-        align: right
-      - id: latest_version
-        label: Latest Version
-        expr: it.latest_version
-      - id: description
-        expr: it.description
-        width_max: 80
-      - id: severity
-        expr: it.severity
-      - id: cve
-        label: CVE
-        expr: 'first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.vulnerability_id ?? it.id'
-      - id: score
-        expr: it.severity_score ?? it.cvss ?? it.cvss_score
-        align: right
-
-  - noun: sbom
-    short_desc: The software bill of materials produced by an SCS orchestration.
-    noun_aliases: [sboms]
-    fields:
-      - id: sbom
-        expr: it.download_url ?? it.sbom
-      - id: expires_at
-        label: Expires
-        expr: 'it.expires_at != nil ? epochMs(it.expires_at) : ""'
 
 commands:
   - command: list scs_artifact_source
@@ -762,10 +770,10 @@ commands:
         page_size_max: 1000
       columns: [id, title, standards, severity, status, evaluated]
 
-  - command: list scs_bom_violation
+  - command: list bom_violation
     verb: list
-    noun: scs_bom_violation
-    short: "List the deny-list and allow-list violations of a BOM enforcement run: harness list scs_bom_violation <enforcement_id>"
+    noun: bom_violation
+    short: "List the deny-list and allow-list violations of a BOM enforcement run: harness list bom_violation <enforcement_id>"
     handler_type: endpoint
     requires_parentid: true
     parentid_label: "<enforcement_id>"
@@ -798,11 +806,11 @@ commands:
         page_size_max: 1000
       columns: [name, version, type, license, supplier, exempted]
 
-  - command: get scs_bom_violation:summary
+  - command: get bom_enforcement:summary
     verb: get
-    noun: scs_bom_violation
+    noun: bom_enforcement
     noun_variant: summary
-    short: "Get the violation counts of a BOM enforcement run: harness get scs_bom_violation:summary <enforcement_id>"
+    short: "Get the violation counts of a BOM enforcement run: harness get bom_enforcement:summary <enforcement_id>"
     handler_type: endpoint
     endpoint:
       path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/enforcement/{{ctx.id}}/summary
@@ -988,10 +996,11 @@ commands:
         page_size_max: 1000
       columns: [cve, severity, score]
 
-  - command: execute sbom_drift
+  - command: execute sbom:drift
     verb: execute
-    noun: sbom_drift
-    short: "Compare the SBOM of an orchestration step against a base version: harness execute sbom_drift <orchestration_id>"
+    noun: sbom
+    noun_variant: drift
+    short: "Compare the SBOM of an orchestration step against a base version: harness execute sbom:drift <orchestration_id>"
     handler_type: endpoint
     flags:
       - name: base
@@ -1050,3 +1059,4 @@ commands:
     endpoint:
       path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/orchestration/{{ctx.id}}/sbom-download
       item_expr: it
+      fields_subset: [sbom, expires_at]
