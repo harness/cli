@@ -800,6 +800,7 @@ commands:
       get_id_expr: it.purl
       paging:
         paging_strategy: page_header
+        countable: true
         page_index_param: page
         page_size_param: limit
         page_size_default: 30
@@ -1008,17 +1009,17 @@ commands:
         default: last_generated_sbom
         completion_values: [last_generated_sbom, baseline, repository]
       - name: variant-type
-        description: "With --base repository: the kind of version to compare against: tag, branch, gitTag or commit"
+        description: "The kind of version to compare against: tag, branch, gitTag or commit. Used only with --base repository"
         completion_values: [tag, branch, gitTag, commit]
       - name: variant-value
-        description: "With --base repository: the tag, branch or commit to compare against"
+        description: "The tag, branch or commit to compare against. Used only with --base repository"
     endpoint:
       method: POST
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/orchestration/{{ctx.id}}/sbom-drift
       body_params:
         base: flags.base
-        variant.type: 'flags["variant-type"] != "" ? flags["variant-type"] : nil'
-        variant.value: 'flags["variant-value"] != "" ? flags["variant-value"] : nil'
+        variant.type: 'flags.base == "repository" && flags["variant-type"] != "" ? flags["variant-type"] : nil'
+        variant.value: 'flags.base == "repository" && flags["variant-value"] != "" ? flags["variant-value"] : nil'
       item_expr: it
       fields_subset: [drift_id, artifact, tag, base_tag, total_drifts, components_added, components_deleted, components_modified, licenses_added, licenses_deleted]
 
@@ -1045,6 +1046,7 @@ commands:
       get_id_expr: it.new_component?.purl ?? it.old_component?.purl
       paging:
         paging_strategy: page_header
+        countable: true
         page_index_param: page
         page_size_param: limit
         page_size_default: 30
