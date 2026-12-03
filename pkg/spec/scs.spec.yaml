@@ -347,6 +347,34 @@ nouns:
         expr: it.deployment_summary?.artifacts_in_non_prod
         align: right
 
+  - noun: scs_compliance_result
+    short_desc: A CIS or OWASP benchmark check evaluated against a scanned artifact.
+    noun_aliases: [scs_compliance_results]
+    fields:
+      - id: id
+        label: Check
+        expr: it.compliance_id
+      - id: title
+        expr: it.title
+        width_max: 60
+      - id: standards
+        expr: join(it.standards ?? [], ", ")
+      - id: severity
+        expr: it.severity
+      - id: status
+        expr: it.status
+      - id: evaluated
+        expr: 'it.evaluation_time != nil ? epochMs(it.evaluation_time) : ""'
+      - id: reason
+        expr: it.reason
+        width_max: 60
+      - id: description
+        expr: it.description
+      - id: remediation
+        expr: it.remediation
+      - id: tags
+        expr: join(it.tags ?? [], ", ")
+
   - noun: scs_component
     short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
     noun_aliases: [scs_components]
@@ -561,6 +589,54 @@ commands:
     endpoint:
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/security-overview
       item_expr: it
+
+  - command: list scs_compliance_result
+    verb: list
+    noun: scs_compliance_result
+    short: "List CIS/OWASP compliance check results of a scanned artifact: harness list scs_compliance_result <artifact_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact...>"]
+    flags:
+      - name: standard
+        description: "Filter by standard: CIS or OWASP"
+        is_array: true
+        completion_values: [CIS, OWASP]
+      - name: status
+        description: "Filter by result status: PASSED, FAILED or UNKNOWN"
+        is_array: true
+        completion_values: [PASSED, FAILED, UNKNOWN]
+      - name: severity
+        description: "Filter by check severity: CRITICAL, HIGH, MEDIUM or LOW"
+        completion_values: [CRITICAL, HIGH, MEDIUM, LOW]
+      - name: search
+        description: Filter checks by title
+      - name: sort
+        description: "Sort key: title or severity"
+        completion_values: [title, severity]
+      - name: order
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifact/{{ctx.ids.artifact}}/compliance-results/list
+      query_params:
+        sort: flags.sort
+        order: 'flags.order != "" ? upper(flags.order) : nil'
+      body_params:
+        standards: 'len(flags.standard) > 0 ? map(flags.standard, {upper(#)}) : nil'
+        status: 'len(flags.status) > 0 ? map(flags.status, {upper(#)}) : nil'
+        severity: 'flags.severity != "" ? upper(flags.severity) : nil'
+        search_term: 'flags.search != "" ? flags.search : nil'
+      items_expr: it
+      get_id_expr: it.compliance_id
+      paging:
+        paging_strategy: page_header
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [id, title, standards, severity, status, evaluated]
 
   - command: list scs_code_repo
     verb: list
