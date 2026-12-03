@@ -1135,6 +1135,24 @@ commands:
         page_size_max: 100
       columns: [purl, current_version, target_version, status, pr_number, pr_url, created]
 
+  - command: create scs_remediation_pr
+    verb: create
+    noun: scs_remediation_pr
+    short: "Open a PR that upgrades a component of a repository artifact: harness create scs_remediation_pr <artifact_id>/<purl> --target-version <version>"
+    handler_type: endpoint
+    id_formats: ["<artifact>/<purl...>"]
+    flags:
+      - name: target-version
+        description: "Version to upgrade to; see 'harness get scs_component:remediation' for the recommended one"
+        required: true
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation/create-pull-request
+      body_params:
+        purl: ctx.ids.purl
+        target_version: flags["target-version"]
+      item_expr: it
+
   - command: list scs_component:vulnerability
     verb: list
     noun: scs_component
