@@ -397,14 +397,10 @@ commands:
   - command: list scs_component
     verb: list
     noun: scs_component
-    short: "List components in a scanned artifact: harness list scs_component [<source_id>/]<artifact_id>"
+    short: "List components in a scanned artifact: harness list scs_component <artifact_id>"
     handler_type: endpoint
     requires_parentid: true
-    id_formats: ["<source>/<artifact>", "<artifact>"]
-    completion_seq:
-      - completion_noun: scs_artifact_source
-      - completion_noun: scs_artifact
-        keep_order: true
+    id_formats: ["<artifact...>"]
     flags:
       - name: search
         description: Filter components by name
@@ -475,14 +471,10 @@ commands:
     verb: list
     noun: scs_component
     noun_variant: dependencies
-    short: "List what a component depends on, direct and transitive: harness list scs_component:dependencies [<source_id>/]<artifact_id> --purl <purl>"
+    short: "List what a component depends on, direct and transitive: harness list scs_component:dependencies <artifact_id> --purl <purl>"
     handler_type: endpoint
     requires_parentid: true
-    id_formats: ["<source>/<artifact>", "<artifact>"]
-    completion_seq:
-      - completion_noun: scs_artifact_source
-      - completion_noun: scs_artifact
-        keep_order: true
+    id_formats: ["<artifact...>"]
     flags:
       - name: purl
         description: "Package URL of the component, e.g. pkg:npm/express@4.18.0"
