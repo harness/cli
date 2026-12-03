@@ -438,6 +438,67 @@ nouns:
         expr: it.artifact?.name
         width_max: 60
 
+  - noun: sbom_drift
+    short_desc: A comparison of two SBOM versions of an artifact, with the components and licenses added, deleted or modified.
+    noun_aliases: [sbom_drifts]
+    fields:
+      - id: drift_id
+        label: Drift ID
+        expr: it.drift_id
+      - id: artifact
+        expr: it.artifact_name
+        width_max: 60
+      - id: tag
+        expr: it.tag
+      - id: base_tag
+        label: Base Tag
+        expr: it.base_tag
+      - id: total_drifts
+        label: Total Drifts
+        expr: it.total_drifts
+        align: right
+      - id: components_added
+        label: Components Added
+        expr: it.component_drift_summary?.added
+        align: right
+      - id: components_deleted
+        label: Components Deleted
+        expr: it.component_drift_summary?.deleted
+        align: right
+      - id: components_modified
+        label: Components Modified
+        expr: it.component_drift_summary?.modified
+        align: right
+      - id: licenses_added
+        label: Licenses Added
+        expr: it.license_drift_summary?.added
+        align: right
+      - id: licenses_deleted
+        label: Licenses Deleted
+        expr: it.license_drift_summary?.deleted
+        align: right
+      - id: status
+        expr: it.status
+      - id: name
+        expr: it.new_component?.package_name ?? it.old_component?.package_name
+        width_max: 40
+      - id: old_version
+        label: Old Version
+        expr: it.old_component?.package_version
+      - id: new_version
+        label: New Version
+        expr: it.new_component?.package_version
+      - id: purl
+        expr: it.new_component?.purl ?? it.old_component?.purl
+        width_max: 60
+      - id: license
+        expr: it.new_component?.package_license ?? it.old_component?.package_license
+        width_max: 40
+      - id: supplier
+        expr: it.new_component?.package_supplier ?? it.old_component?.package_supplier
+      - id: manager
+        expr: it.new_component?.package_manager ?? it.old_component?.package_manager
+
   - noun: scs_component
     short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
     noun_aliases: [scs_components]
@@ -926,6 +987,60 @@ commands:
         page_size_default: 30
         page_size_max: 1000
       columns: [cve, severity, score]
+
+  - command: execute sbom_drift
+    verb: execute
+    noun: sbom_drift
+    short: "Compare the SBOM of an orchestration step against a base version: harness execute sbom_drift <orchestration_id>"
+    handler_type: endpoint
+    flags:
+      - name: base
+        description: "What to compare against: last_generated_sbom (default), baseline or repository"
+        default: last_generated_sbom
+        completion_values: [last_generated_sbom, baseline, repository]
+      - name: variant-type
+        description: "With --base repository: the kind of version to compare against: tag, branch, gitTag or commit"
+        completion_values: [tag, branch, gitTag, commit]
+      - name: variant-value
+        description: "With --base repository: the tag, branch or commit to compare against"
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/orchestration/{{ctx.id}}/sbom-drift
+      body_params:
+        base: flags.base
+        variant.type: 'flags["variant-type"] != "" ? flags["variant-type"] : nil'
+        variant.value: 'flags["variant-value"] != "" ? flags["variant-value"] : nil'
+      item_expr: it
+      fields_subset: [drift_id, artifact, tag, base_tag, total_drifts, components_added, components_deleted, components_modified, licenses_added, licenses_deleted]
+
+  - command: list sbom_drift:component
+    verb: list
+    noun: sbom_drift
+    noun_variant: component
+    short: "List the components added, deleted or modified in an SBOM drift: harness list sbom_drift:component <drift_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    parentid_label: "<drift_id>"
+    flags:
+      - name: status
+        description: "Filter by change: all, added, modified or deleted"
+        completion_values: [all, added, modified, deleted]
+      - name: search
+        description: Filter components by name
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/sbom-drift/{{ctx.parentId}}/components
+      query_params:
+        status: flags.status
+        search_term: 'flags.search != "" ? flags.search : nil'
+      items_expr: it
+      get_id_expr: it.new_component?.purl ?? it.old_component?.purl
+      paging:
+        paging_strategy: page_header
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [status, name, old_version, new_version, license, supplier]
 
   - command: get sbom
     verb: get
