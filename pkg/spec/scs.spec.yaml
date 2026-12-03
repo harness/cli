@@ -537,6 +537,39 @@ nouns:
         expr: it.severity_score ?? it.cvss ?? it.cvss_score
         align: right
 
+  - noun: sbom_score
+    short_desc: The quality score of the SBOM of an orchestration, with its per-category checks.
+    noun_aliases: [sbom_scores]
+    fields:
+      - id: orchestration_id
+        label: Orchestration ID
+        expr: it.orchestration_id
+      - id: avg_score
+        label: Avg Score
+        expr: it.avg_score
+        align: right
+      - id: max_score
+        label: Max Score
+        expr: it.max_score
+        align: right
+      - id: created
+        expr: it.creation_on
+      - id: sbom_format
+        label: SBOM Format
+        expr: it.sbom_details?.sbom_format
+      - id: sbom_version
+        label: SBOM Version
+        expr: it.sbom_details?.sbom_version
+      - id: sbom_file
+        label: SBOM File
+        expr: it.sbom_details?.sbom_file_name
+        width_max: 50
+      - id: tool
+        expr: 'it.score_card_info?.tool_name != nil ? it.score_card_info.tool_name + " " + (it.score_card_info.tool_version ?? "") : ""'
+      - id: categories
+        expr: 'join(map(filter(it.category ?? [], {.is_enabled != "false"}), {.name + " " + (.score ?? "-") + "/" + (.max_score ?? "-")}), ", ")'
+        width_max: 120
+
   - noun: sbom
     short_desc: The software bill of materials produced by an SCS orchestration.
     noun_aliases: [sboms]
@@ -1062,3 +1095,43 @@ commands:
       path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/orchestration/{{ctx.id}}/sbom-download
       item_expr: it
       fields_subset: [sbom, expires_at]
+
+  - command: execute sbom:download
+    verb: execute
+    noun: sbom
+    noun_variant: download
+    short: "Download the SBOM of an image or repository artifact: harness execute sbom:download --image <name> [--tag <tag>]"
+    handler_type: endpoint
+    no_id: true
+    flags:
+      - name: image
+        description: "Fully-qualified image name without the tag, e.g. us.gcr.io/playground/quickstart-image"
+      - name: tag
+        description: Image tag. With neither --tag nor --digest the latest orchestrated image is used
+      - name: digest
+        description: Image digest
+      - name: repo-url
+        description: "Repository URL for a repository artifact, e.g. https://github.com/org/repo (use instead of --image)"
+      - name: branch
+        description: Branch of the repository artifact
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/sbom-download
+      body_params:
+        spec.type: 'flags["repo-url"] != "" ? "REPOSITORY" : "IMAGE"'
+        spec.image_name: 'flags["repo-url"] == "" && flags.image != "" ? flags.image : nil'
+        spec.image_tag: 'flags["repo-url"] == "" && flags.tag != "" ? flags.tag : nil'
+        spec.digest: 'flags["repo-url"] == "" && flags.digest != "" ? flags.digest : nil'
+        spec.repo_url: 'flags["repo-url"] != "" ? flags["repo-url"] : nil'
+        spec.branch: 'flags["repo-url"] != "" && flags.branch != "" ? flags.branch : nil'
+      item_expr: it
+      fields_subset: [sbom, expires_at]
+
+  - command: get sbom_score
+    verb: get
+    noun: sbom_score
+    short: "Get the SBOM quality score of an orchestration: harness get sbom_score <orchestration_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/orchestration/{{ctx.id}}/sbom-scorecard
+      item_expr: it
