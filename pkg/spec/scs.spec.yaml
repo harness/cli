@@ -375,6 +375,103 @@ nouns:
       - id: tags
         expr: join(it.tags ?? [], ", ")
 
+  - noun: bom_violation
+    short_desc: A component that violated a deny-list or allow-list policy in a BOM enforcement run.
+    noun_aliases: [bom_violations]
+    fields:
+      - id: id
+        expr: it.purl
+      - id: name
+        expr: it.name
+        width_max: 40
+      - id: version
+        expr: it.version
+      - id: purl
+        expr: it.purl
+        width_max: 60
+      - id: type
+        label: Violation
+        expr: it.violation_type
+      - id: details
+        expr: it.violation_details
+        width_max: 60
+      - id: license
+        expr: 'type(it.license) == "string" ? it.license : join(it.license ?? [], ", ")'
+        width_max: 40
+      - id: supplier
+        expr: it.supplier
+      - id: package_manager
+        label: Manager
+        expr: it.package_manager
+      - id: exempted
+        expr: it.is_exempted
+      - id: exemption_id
+        label: Exemption ID
+        expr: it.exemption_id
+      - id: artifact_id
+        label: Artifact ID
+        expr: it.artifact_id
+      - id: image
+        expr: 'it.image_name != nil ? it.image_name + (it.tag != nil ? ":" + it.tag : "") : ""'
+        width_max: 50
+      - id: layer
+        expr: join(it.filter_tags ?? [], ", ")
+      - id: enforcement_id
+        label: Enforcement ID
+        expr: it.enforcement_id
+
+  - noun: bom_enforcement
+    short_desc: A BOM enforcement run, with its deny-list and allow-list violation counts.
+    noun_aliases: [bom_enforcements]
+    fields:
+      - id: enforcement_id
+        label: Enforcement ID
+        expr: it.enforcement_id
+      - id: status
+        expr: it.status
+      - id: deny_violations
+        label: Deny Violations
+        expr: it.deny_list_violation_count
+        align: right
+      - id: allow_violations
+        label: Allow Violations
+        expr: it.allow_list_violation_count
+        align: right
+      - id: exempted_components
+        label: Exempted Components
+        expr: it.exempted_component_count
+        align: right
+      - id: summary_artifact
+        label: Artifact
+        expr: it.artifact?.name
+        width_max: 60
+
+  - noun: sbom_drift
+    short_desc: A comparison of two SBOM versions of an artifact, with the components and licenses added, deleted or modified.
+    noun_aliases: [sbom_drifts]
+    fields:
+      - id: status
+        expr: it.status
+      - id: name
+        expr: it.new_component?.package_name ?? it.old_component?.package_name
+        width_max: 40
+      - id: old_version
+        label: Old Version
+        expr: it.old_component?.package_version
+      - id: new_version
+        label: New Version
+        expr: it.new_component?.package_version
+      - id: purl
+        expr: it.new_component?.purl ?? it.old_component?.purl
+        width_max: 60
+      - id: license
+        expr: it.new_component?.package_license ?? it.old_component?.package_license
+        width_max: 40
+      - id: supplier
+        expr: it.new_component?.package_supplier ?? it.old_component?.package_supplier
+      - id: manager
+        expr: it.new_component?.package_manager ?? it.old_component?.package_manager
+
   - noun: scs_component
     short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
     noun_aliases: [scs_components]
@@ -449,6 +546,41 @@ nouns:
       - id: expires_at
         label: Expires
         expr: 'it.expires_at != nil ? epochMs(it.expires_at) : ""'
+      - id: drift_id
+        label: Drift ID
+        expr: it.drift_id
+      - id: artifact
+        expr: it.artifact_name
+        width_max: 60
+      - id: tag
+        expr: it.tag
+      - id: base_tag
+        label: Base Tag
+        expr: it.base_tag
+      - id: total_drifts
+        label: Total Drifts
+        expr: it.total_drifts
+        align: right
+      - id: components_added
+        label: Components Added
+        expr: it.component_drift_summary?.added
+        align: right
+      - id: components_deleted
+        label: Components Deleted
+        expr: it.component_drift_summary?.deleted
+        align: right
+      - id: components_modified
+        label: Components Modified
+        expr: it.component_drift_summary?.modified
+        align: right
+      - id: licenses_added
+        label: Licenses Added
+        expr: it.license_drift_summary?.added
+        align: right
+      - id: licenses_deleted
+        label: Licenses Deleted
+        expr: it.license_drift_summary?.deleted
+        align: right
 
 commands:
   - command: list scs_artifact_source
@@ -638,6 +770,54 @@ commands:
         page_size_max: 1000
       columns: [id, title, standards, severity, status, evaluated]
 
+  - command: list bom_violation
+    verb: list
+    noun: bom_violation
+    short: "List the deny-list and allow-list violations of a BOM enforcement run: harness list bom_violation <enforcement_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    parentid_label: "<enforcement_id>"
+    flags:
+      - name: search
+        description: Filter violations by component name or purl
+      - name: layer
+        description: "Filter by image layer: BASE, APP or DISTRO"
+        completion_values: [BASE, APP, DISTRO]
+      - name: sort
+        description: "Sort key: name, identifier, created, updated, license or supplier"
+        completion_values: [name, identifier, created, updated, license, supplier]
+      - name: order
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
+    endpoint:
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/enforcement/{{ctx.parentId}}/policy-violations
+      query_params:
+        search_text: 'flags.search != "" ? flags.search : nil'
+        image_layer: 'flags.layer != "" ? upper(flags.layer) : nil'
+        sort: flags.sort
+        order: 'flags.order != "" ? upper(flags.order) : nil'
+      items_expr: it
+      get_id_expr: it.purl
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [name, version, type, license, supplier, exempted]
+
+  - command: get bom_enforcement:summary
+    verb: get
+    noun: bom_enforcement
+    noun_variant: summary
+    short: "Get the violation counts of a BOM enforcement run: harness get bom_enforcement:summary <enforcement_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/enforcement/{{ctx.id}}/summary
+      item_expr: it
+      fields_subset: [enforcement_id, status, deny_violations, allow_violations, exempted_components, summary_artifact]
+
   - command: list scs_code_repo
     verb: list
     noun: scs_code_repo
@@ -817,6 +997,62 @@ commands:
         page_size_max: 1000
       columns: [cve, severity, score]
 
+  - command: execute sbom:drift
+    verb: execute
+    noun: sbom
+    noun_variant: drift
+    short: "Compare the SBOM of an orchestration step against a base version: harness execute sbom:drift <orchestration_id>"
+    handler_type: endpoint
+    flags:
+      - name: base
+        description: "What to compare against: last_generated_sbom (default), baseline or repository"
+        default: last_generated_sbom
+        completion_values: [last_generated_sbom, baseline, repository]
+      - name: variant-type
+        description: "The kind of version to compare against: tag, branch, gitTag or commit. Used only with --base repository"
+        completion_values: [tag, branch, gitTag, commit]
+      - name: variant-value
+        description: "The tag, branch or commit to compare against. Used only with --base repository"
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/orchestration/{{ctx.id}}/sbom-drift
+      body_params:
+        base: flags.base
+        variant.type: 'flags.base == "repository" && flags["variant-type"] != "" ? flags["variant-type"] : nil'
+        variant.value: 'flags.base == "repository" && flags["variant-value"] != "" ? flags["variant-value"] : nil'
+      item_expr: it
+      fields_subset: [drift_id, artifact, tag, base_tag, total_drifts, components_added, components_deleted, components_modified, licenses_added, licenses_deleted]
+
+  - command: list sbom_drift:component
+    verb: list
+    noun: sbom_drift
+    noun_variant: component
+    short: "List the components added, deleted or modified in an SBOM drift: harness list sbom_drift:component <drift_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    parentid_label: "<drift_id>"
+    flags:
+      - name: status
+        description: "Filter by change: all, added, modified or deleted"
+        completion_values: [all, added, modified, deleted]
+      - name: search
+        description: Filter components by name
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/sbom-drift/{{ctx.parentId}}/components
+      query_params:
+        status: flags.status
+        search_term: 'flags.search != "" ? flags.search : nil'
+      items_expr: it
+      get_id_expr: it.new_component?.purl ?? it.old_component?.purl
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [status, name, old_version, new_version, license, supplier]
+
   - command: get sbom
     verb: get
     noun: sbom
@@ -825,3 +1061,4 @@ commands:
     endpoint:
       path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/orchestration/{{ctx.id}}/sbom-download
       item_expr: it
+      fields_subset: [sbom, expires_at]
