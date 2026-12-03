@@ -538,7 +538,7 @@ nouns:
         align: right
 
   - noun: sbom_score
-    short_desc: The quality score of the latest SBOM of an artifact, with its per-category checks.
+    short_desc: The quality score of the SBOM of an orchestration, with its per-category checks.
     noun_aliases: [sbom_scores]
     fields:
       - id: orchestration_id
@@ -567,7 +567,7 @@ nouns:
       - id: tool
         expr: 'it.score_card_info?.tool_name != nil ? it.score_card_info.tool_name + " " + (it.score_card_info.tool_version ?? "") : ""'
       - id: categories
-        expr: 'join(map(filter(it.category ?? [], {.is_enabled != "false"}), {.name + " " + (.score ?? "0") + "/" + (.max_score ?? "0")}), ", ")'
+        expr: 'join(map(filter(it.category ?? [], {.is_enabled != "false"}), {.name + " " + (.score ?? "-") + "/" + (.max_score ?? "-")}), ", ")'
         width_max: 120
 
   - noun: sbom
@@ -1099,28 +1099,8 @@ commands:
   - command: get sbom_score
     verb: get
     noun: sbom_score
-    short: "Get the SBOM quality score of an artifact image or repository: harness get sbom_score --image <image_name>"
+    short: "Get the SBOM quality score of an orchestration: harness get sbom_score <orchestration_id>"
     handler_type: endpoint
-    no_id: true
-    flags:
-      - name: image
-        description: "Image name without the tag, e.g. us.gcr.io/project/app (for an image artifact)"
-      - name: tag
-        description: Image tag (defaults to the latest orchestrated image)
-      - name: digest
-        description: Image digest
-      - name: repo
-        description: "Repository URL (for a repository artifact; used instead of --image)"
-      - name: branch
-        description: Repository branch
     endpoint:
-      method: POST
-      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/sbom-score
-      body_params:
-        spec.type: 'flags.repo != "" ? "REPOSITORY" : "IMAGE"'
-        spec.image_name: 'flags.repo == "" && flags.image != "" ? flags.image : nil'
-        spec.image_tag: 'flags.repo == "" && flags.tag != "" ? flags.tag : nil'
-        spec.digest: 'flags.repo == "" && flags.digest != "" ? flags.digest : nil'
-        spec.repo_url: 'flags.repo != "" ? flags.repo : nil'
-        spec.branch: 'flags.repo != "" && flags.branch != "" ? flags.branch : nil'
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/orchestration/{{ctx.id}}/sbom-scorecard
       item_expr: it
