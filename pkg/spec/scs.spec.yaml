@@ -24,7 +24,7 @@ help_text: |
 
   Components are identified by their package URL (purl, e.g.
   `pkg:npm/express@4.18.0`). `list scs_component <artifact_id>` returns the
-  purls to pass to `scs_component:dependencies`, `scs_component:risk` and
+  purls to append to the artifact id (`<artifact_id>/<purl>`) for `scs_component:dependencies`, `scs_component:risk` and
   `scs_component:vulnerability`. `scs_component:search` finds a component by
   name across all artifacts. `get sbom <orchestration_id>` downloads the SBOM.
 
@@ -471,18 +471,14 @@ commands:
     verb: list
     noun: scs_component
     noun_variant: dependencies
-    short: "List what a component depends on, direct and transitive: harness list scs_component:dependencies <artifact_id> --purl <purl>"
+    short: "List what a component depends on, direct and transitive: harness list scs_component:dependencies <artifact_id>/<purl>"
     handler_type: endpoint
     requires_parentid: true
-    id_formats: ["<artifact...>"]
-    flags:
-      - name: purl
-        description: "Package URL of the component, e.g. pkg:npm/express@4.18.0"
-        required: true
+    id_formats: ["<artifact>/<purl...>"]
     endpoint:
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/dependencies
       query_params:
-        purl: flags.purl
+        purl: ctx.ids.purl
       items_expr: it
       get_id_expr: it.purl
       paging:
@@ -497,19 +493,13 @@ commands:
     verb: get
     noun: scs_component
     noun_variant: risk
-    short: "Get the OSS risk of a component: end-of-life, maintenance and outdated status: harness get scs_component:risk --purl <purl>"
+    short: "Get the OSS risk of a component: end-of-life, maintenance and outdated status: harness get scs_component:risk <artifact_id>/<purl>"
     handler_type: endpoint
-    no_id: true
-    flags:
-      - name: purl
-        description: "Package URL of the component, e.g. pkg:npm/express@4.18.0"
-        required: true
-      - name: artifact
-        description: Scope the lookup to a scanned artifact id for richer results
+    id_formats: ["<artifact>/<purl...>"]
     endpoint:
-      path: '{{flags.artifact != "" ? "/gateway/ssca-manager/v1/orgs/" + auth.org + "/projects/" + auth.project + "/artifacts/" + flags.artifact + "/component/overview" : "/gateway/ssca-manager/v1/components/details"}}'
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/overview
       query_params:
-        purl: flags.purl
+        purl: ctx.ids.purl
       item_expr: it
       fields_subset: [name, version, purl, license, vulnerabilities, outdated, unmaintained, deprecated, eol_status, eol_score, latest_version, description]
 
@@ -517,18 +507,14 @@ commands:
     verb: list
     noun: scs_component
     noun_variant: vulnerability
-    short: "List the CVEs affecting a component: harness list scs_component:vulnerability --purl <purl>"
+    short: "List the CVEs affecting a component: harness list scs_component:vulnerability <artifact_id>/<purl>"
     handler_type: endpoint
-    flags:
-      - name: purl
-        description: "Package URL of the component, e.g. pkg:npm/express@4.18.0"
-        required: true
-      - name: artifact
-        description: Scope the lookup to a scanned artifact id
+    requires_parentid: true
+    id_formats: ["<artifact>/<purl...>"]
     endpoint:
-      path: '{{flags.artifact != "" ? "/gateway/ssca-manager/v1/orgs/" + auth.org + "/projects/" + auth.project + "/artifacts/" + flags.artifact + "/component/vulnerabilities" : "/gateway/ssca-manager/v1/components/vulnerabilities"}}'
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/vulnerabilities
       query_params:
-        purl: flags.purl
+        purl: ctx.ids.purl
       items_expr: it
       get_id_expr: first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.id
       paging:
