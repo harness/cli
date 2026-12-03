@@ -22,6 +22,12 @@ help_text: |
   `get scs_artifact` shows the ids needed by later steps: the enforcement id
   for policy violations and the orchestration id for the SBOM.
 
+  Components are identified by their package URL (purl, e.g.
+  `pkg:npm/express@4.18.0`). `list scs_component <artifact_id>` returns the
+  purls to append to the artifact id (`<artifact_id>/<purl>`) for `scs_component:dependencies`, `scs_component:risk` and
+  `scs_component:vulnerability`. `scs_component:search` finds a component by
+  name across all artifacts. `get sbom <orchestration_id>` downloads the SBOM.
+
   ### Nouns
 
   {{nouns}}
@@ -175,6 +181,81 @@ nouns:
         label: Last Scan
         expr: 'it.last_scan?.triggered_at != nil ? epochMs(it.last_scan.triggered_at) : ""'
 
+  - noun: scs_component
+    short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
+    noun_aliases: [scs_components]
+    fields:
+      - id: name
+        expr: it.package_name ?? it.name
+        width_max: 40
+      - id: version
+        expr: it.package_version ?? it.version
+        width_max: 20
+      - id: purl
+        expr: it.purl ?? it.packageUrl
+        width_max: 70
+      - id: license
+        expr: it.package_license ?? it.license
+        width_max: 30
+      - id: supplier
+        expr: it.package_supplier ?? it.supplier
+        width_max: 30
+      - id: manager
+        label: Package Manager
+        expr: it.package_manager ?? it.packageManager
+      - id: dependency_type
+        label: Dependency
+        expr: it.dependency_type
+      - id: vulnerabilities
+        expr: it.vulnerability_count ?? it.vulnerabilities_count
+        align: right
+      - id: relationship
+        expr: it.relationship
+      - id: relationship_path
+        label: Path
+        expr: 'type(it.relationship_path) == "string" ? it.relationship_path : join(it.relationship_path ?? [], " > ")'
+        width_max: 60
+      - id: artifact
+        expr: it.artifact_name ?? it.artifactName
+        width_max: 40
+      - id: outdated
+        expr: it.is_outdated
+      - id: unmaintained
+        expr: it.is_unmaintained
+      - id: deprecated
+        expr: it.is_deprecated
+      - id: eol_status
+        label: EOL Status
+        expr: it.eol_status
+      - id: eol_score
+        label: EOL Score
+        expr: it.eol_score
+        align: right
+      - id: latest_version
+        label: Latest Version
+        expr: it.latest_version
+      - id: description
+        expr: it.description
+        width_max: 80
+      - id: severity
+        expr: it.severity
+      - id: cve
+        label: CVE
+        expr: 'first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.vulnerability_id ?? it.id'
+      - id: score
+        expr: it.severity_score ?? it.cvss ?? it.cvss_score
+        align: right
+
+  - noun: sbom
+    short_desc: The software bill of materials produced by an SCS orchestration.
+    noun_aliases: [sboms]
+    fields:
+      - id: sbom
+        expr: it.download_url ?? it.sbom
+      - id: expires_at
+        label: Expires
+        expr: 'it.expires_at != nil ? epochMs(it.expires_at) : ""'
+
 commands:
   - command: list scs_artifact_source
     verb: list
@@ -312,3 +393,144 @@ commands:
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/code-repos/{{ctx.id}}/overview
       item_expr: it
       fields_subset: [id, name, url, platform, variant, last_commit, critical, high, dependencies, orchestration_id, score]
+
+  - command: list scs_component
+    verb: list
+    noun: scs_component
+    short: "List components in a scanned artifact: harness list scs_component <artifact_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact...>"]
+    flags:
+      - name: search
+        description: Filter components by name
+      - name: dependency-type
+        description: "Filter by dependency type: DIRECT or TRANSITIVE"
+        completion_values: [DIRECT, TRANSITIVE]
+      - name: oss-risk
+        description: "Filter by OSS risk, comma-separated: DEFINITE_EOL, DERIVED_EOL, CLOSE_TO_EOL, UNMAINTAINED, OUTDATED"
+        is_array: true
+        completion_values: [DEFINITE_EOL, DERIVED_EOL, CLOSE_TO_EOL, UNMAINTAINED, OUTDATED]
+      - name: sort
+        description: "Sort key: package_name or package_supplier (default package_name)"
+        completion_values: [package_name, package_supplier]
+      - name: order
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/components
+      query_params:
+        sort: 'flags.sort != "" ? flags.sort : nil'
+        order: 'flags.order != "" ? upper(flags.order) : nil'
+      body_params:
+        search_term: 'flags.search != "" ? flags.search : nil'
+        dependency_type_filter: 'flags["dependency-type"] != "" ? [upper(flags["dependency-type"])] : nil'
+        oss_risk_filter: 'len(flags["oss-risk"]) > 0 ? flags["oss-risk"] : nil'
+      items_expr: it
+      get_id_expr: it.purl
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [name, version, purl, license, supplier, dependency_type, vulnerabilities, outdated, unmaintained, eol_status]
+
+  - command: list scs_component:search
+    verb: list
+    noun: scs_component
+    noun_variant: search
+    short: Search components by name across all scanned artifacts in the project
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Component name to search for (case-insensitive prefix match)
+        required: true
+      - name: order
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/components/search
+      query_params:
+        search_term: flags.search
+        order: 'flags.order != "" ? upper(flags.order) : nil'
+      items_expr: it
+      get_id_expr: it.purl
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [name, version, purl, license, manager, artifact]
+
+  - command: list scs_component:dependencies
+    verb: list
+    noun: scs_component
+    noun_variant: dependencies
+    short: "List what a component depends on, direct and transitive: harness list scs_component:dependencies <artifact_id>/<purl>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact>/<purl...>"]
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/dependencies
+      query_params:
+        purl: ctx.ids.purl
+      items_expr: it
+      get_id_expr: it.purl
+      paging:
+        paging_strategy: page_header
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [name, version, purl, relationship, relationship_path, vulnerabilities]
+
+  - command: get scs_component:risk
+    verb: get
+    noun: scs_component
+    noun_variant: risk
+    short: "Get the OSS risk of a component: end-of-life, maintenance and outdated status: harness get scs_component:risk <artifact_id>/<purl>"
+    handler_type: endpoint
+    id_formats: ["<artifact>/<purl...>"]
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/overview
+      query_params:
+        purl: ctx.ids.purl
+      item_expr: it
+      fields_subset: [name, version, purl, license, vulnerabilities, outdated, unmaintained, deprecated, eol_status, eol_score, latest_version, description]
+
+  - command: list scs_component:vulnerability
+    verb: list
+    noun: scs_component
+    noun_variant: vulnerability
+    short: "List the CVEs affecting a component: harness list scs_component:vulnerability <artifact_id>/<purl>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact>/<purl...>"]
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/vulnerabilities
+      query_params:
+        purl: ctx.ids.purl
+      items_expr: it
+      get_id_expr: first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.id
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [cve, severity, score]
+
+  - command: get sbom
+    verb: get
+    noun: sbom
+    short: "Get a download link for the SBOM of an orchestration: harness get sbom <orchestration_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/orchestration/{{ctx.id}}/sbom-download
+      item_expr: it
