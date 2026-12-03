@@ -537,6 +537,33 @@ nouns:
         expr: it.severity_score ?? it.cvss ?? it.cvss_score
         align: right
 
+  - noun: scs_auto_pr_config
+    short_desc: The project-level rules for automatically opening remediation PRs.
+    noun_aliases: [scs_auto_pr_configs]
+    fields:
+      - id: enabled
+        expr: it.enabled
+      - id: preset
+        expr: it.preset
+      - id: allow_override
+        expr: it.allow_override
+      - id: schedule
+        expr: it.auto_pr_schedule
+      - id: security_rule
+        expr: it.security_rule
+      - id: versioning_rule
+        expr: it.versioning_rule
+      - id: dependency_safety_rule
+        expr: it.dependency_safety_rule
+      - id: compliance_rule
+        expr: it.compliance_rule
+      - id: cooldown_rule
+        expr: it.cooldown_rule
+      - id: advanced_rule
+        expr: it.advanced_rule
+      - id: updated
+        expr: 'it.updated_at != nil ? epochMs(it.updated_at) : ""'
+
   - noun: sbom_score
     short_desc: The quality score of the SBOM of an orchestration, with its per-category checks.
     noun_aliases: [sbom_scores]
@@ -1134,4 +1161,14 @@ commands:
     handler_type: endpoint
     endpoint:
       path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/orchestration/{{ctx.id}}/sbom-scorecard
+      item_expr: it
+
+  - command: get scs_auto_pr_config
+    verb: get
+    noun: scs_auto_pr_config
+    short: "Get the project's auto-PR configuration: harness get scs_auto_pr_config"
+    handler_type: endpoint
+    no_id: true
+    endpoint:
+      path: /gateway/ssca-manager/v1/ssca-config/auto-pr-config
       item_expr: it
