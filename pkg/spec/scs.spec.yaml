@@ -1291,3 +1291,14 @@ commands:
     endpoint:
       path: /gateway/ssca-manager/v1/ssca-config/auto-pr-config
       item_expr: it
+
+  - command: update scs_auto_pr_config
+    verb: update
+    noun: scs_auto_pr_config
+    short: "Replace the project's auto-PR configuration from a JSON file (start from 'harness get scs_auto_pr_config --format json'): harness update scs_auto_pr_config -f config.json"
+    handler_type: endpoint
+    no_id: true
+    endpoint:
+      method: PUT
+      path: /gateway/ssca-manager/v1/ssca-config/auto-pr-config
+      file_body: required
