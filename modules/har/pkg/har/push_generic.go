@@ -68,6 +68,45 @@ func pushGenericArtifact(ctx *cmdctx.Ctx) error {
 	fmt.Fprintf(os.Stderr, "Found %d file(s) (%s) to upload to %s/%s in registry %q\n",
 		totalFiles, formatBytes(totalBytes), name, version, registry)
 
+	uploads := make([]filesUpload, len(jobs))
+	for i, job := range jobs {
+		uploads[i] = filesUpload{
+			label:     job.relPath,
+			localPath: job.localPath,
+			filesPath: name + "/" + version + "/" + job.relPath,
+			size:      job.size,
+		}
+	}
+	if err := uploadFiles(ctx, registry, uploads, filesUploadOptions{
+		maxConcurrentFiles: maxConcurrentFiles,
+		maxConcurrentParts: maxConcurrentParts,
+		noMultipart:        noMultipart,
+	}); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(os.Stderr, "Successfully pushed %d file(s) to %s/%s in registry %q\n", totalFiles, name, version, registry)
+	applyPostPushMetadata(ctx, cmdctx.GetString(ctx.FlagValues, "metadata"), registry, name, version)
+	return nil
+}
+
+// filesUpload is one local file bound for the /files/ upload route. filesPath is everything after
+// /files/ in the URL; how the server interprets it depends on the registry's package type.
+type filesUpload struct {
+	label     string
+	localPath string
+	filesPath string
+	size      int64
+}
+
+type filesUploadOptions struct {
+	maxConcurrentFiles int
+	maxConcurrentParts int
+	noMultipart        bool
+}
+
+// uploadFiles uploads every file concurrently, printing each failure and returning a summary error.
+func uploadFiles(ctx *cmdctx.Ctx, registry string, uploads []filesUpload, opts filesUploadOptions) error {
 	stopSignalWatch := cancelOnSignal(ctx)
 	defer stopSignalWatch()
 
@@ -75,44 +114,38 @@ func pushGenericArtifact(ctx *cmdctx.Ctx) error {
 
 	// The part semaphore is created once here, not per file: file-level concurrency multiplied by
 	// per-file part fan-out would otherwise open (files x parts) connections at the same time.
-	uploader := newMultipartUploader(ctx, client, registry, maxConcurrentParts)
+	uploader := newMultipartUploader(ctx, client, registry, opts.maxConcurrentParts)
 
-	sem := make(chan struct{}, maxConcurrentFiles)
+	sem := make(chan struct{}, max(opts.maxConcurrentFiles, 1))
 	var wg sync.WaitGroup
-	errs := make([]error, len(jobs))
+	errs := make([]error, len(uploads))
 
-	for i, job := range jobs {
+	for i, up := range uploads {
 		wg.Add(1)
-		go func(i int, job genericUploadJob) {
+		go func(i int, up filesUpload) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			fmt.Fprintf(os.Stderr, "Uploading %s (%s) ...\n", job.relPath, formatBytes(job.size))
-			if uploadErr := uploadGenericFile(
-				ctx, uploader, client, registry, name, version, job, noMultipart,
-			); uploadErr != nil {
+			fmt.Fprintf(os.Stderr, "Uploading %s (%s) ...\n", up.label, formatBytes(up.size))
+			if uploadErr := uploadFilesPath(ctx, uploader, client, registry, up, opts.noMultipart); uploadErr != nil {
 				// After a cancellation every in-flight part fails with the same error; report the
 				// reason once instead. An upload the registry already accepted keeps its own message,
 				// which says the file will still be published.
 				if ctx.Context.Err() != nil && !errors.Is(uploadErr, errStillFinalizing) {
 					uploadErr = context.Cause(ctx.Context)
 				}
-				errs[i] = fmt.Errorf("failed to upload %s: %w", job.relPath, uploadErr)
+				errs[i] = fmt.Errorf("failed to upload %s: %w", up.label, uploadErr)
 			}
-		}(i, job)
+		}(i, up)
 	}
 	wg.Wait()
 
-	var firstErr error
 	failed := 0
 	for _, e := range errs {
 		if e != nil {
 			fmt.Fprintln(os.Stderr, e)
 			failed++
-			if firstErr == nil {
-				firstErr = e
-			}
 		}
 	}
 	if failed > 0 {
@@ -121,11 +154,8 @@ func pushGenericArtifact(ctx *cmdctx.Ctx) error {
 		if cause := context.Cause(ctx.Context); cmdctx.IsTimeout(cause) {
 			return cause
 		}
-		return fmt.Errorf("%d of %d file(s) failed to upload", failed, len(jobs))
+		return fmt.Errorf("%d of %d file(s) failed to upload", failed, len(uploads))
 	}
-
-	fmt.Fprintf(os.Stderr, "Successfully pushed %d file(s) to %s/%s in registry %q\n", totalFiles, name, version, registry)
-	applyPostPushMetadata(ctx, cmdctx.GetString(ctx.FlagValues, "metadata"), registry, name, version)
 	return nil
 }
 
@@ -262,30 +292,30 @@ func walkDir(srcDir string, includeHidden bool) ([]genericUploadJob, int64, erro
 	return jobs, totalBytes, nil
 }
 
-// uploadGenericFile uploads one file, choosing multipart for large files and a single PUT
+// uploadFilesPath uploads one file, choosing multipart for large files and a single PUT
 // otherwise. If the registry does not support multipart (feature disabled or endpoint absent) the
 // multipart attempt reports that before sending any bytes, so falling back here costs nothing.
-func uploadGenericFile(
+func uploadFilesPath(
 	ctx *cmdctx.Ctx,
 	uploader *multipartUploader,
 	client *http.Client,
-	registry, name, version string,
-	job genericUploadJob,
+	registry string,
+	up filesUpload,
 	noMultipart bool,
 ) error {
 	// Hashed once here and handed to whichever path runs. Both need the same digests, and the
 	// multipart-then-fallback route would otherwise read a large file twice just to hash it.
-	sums, err := computeFileChecksums(job.localPath)
+	sums, err := computeFileChecksums(up.localPath)
 	if err != nil {
-		return fmt.Errorf("computing checksums for %q: %w", job.localPath, err)
+		return fmt.Errorf("computing checksums for %q: %w", up.localPath, err)
 	}
 	// Hashing does not watch the context, so a cancel that arrived meanwhile is honoured here.
 	if ctx.Context.Err() != nil {
 		return context.Cause(ctx.Context)
 	}
 
-	if !noMultipart && job.size >= multipartThreshold {
-		mpErr := uploader.upload(name, version, job.relPath, job.localPath, job.size, sums)
+	if !noMultipart && up.size >= multipartThreshold {
+		mpErr := uploader.uploadPath(up.filesPath, up.label, up.localPath, up.size, sums)
 		if mpErr == nil {
 			return nil
 		}
@@ -293,18 +323,17 @@ func uploadGenericFile(
 			return mpErr
 		}
 		fmt.Fprintf(os.Stderr,
-			"Multipart upload unavailable for %s, falling back to a single upload ...\n", job.relPath)
+			"Multipart upload unavailable for %s, falling back to a single upload ...\n", up.label)
 	}
-	return genericPutFile(ctx, client, registry, name, version, job.relPath, job.localPath, sums)
+	return putFilesPath(ctx, client, registry, up.filesPath, up.localPath, sums)
 }
 
-// genericPutFile uploads a single file via PUT. sums are the file's digests, already computed by the
+// putFilesPath uploads a single file via PUT. sums are the file's digests, already computed by the
 // caller so that a multipart attempt and this fallback do not each hash the same file.
 //
-// URL: {registryURL}/pkg/{accountID}/{registry}/files/{name}/{version}/{relPath}
-func genericPutFile(
-	ctx *cmdctx.Ctx, client *http.Client, registry, name, version, relPath, localPath string,
-	sums fileChecksums,
+// URL: {registryURL}/pkg/{accountID}/{registry}/files/{filesPath}
+func putFilesPath(
+	ctx *cmdctx.Ctx, client *http.Client, registry, filesPath, localPath string, sums fileChecksums,
 ) error {
 	f, err := os.Open(localPath)
 	if err != nil {
@@ -317,7 +346,7 @@ func genericPutFile(
 		return fmt.Errorf("stat %q: %w", localPath, err)
 	}
 
-	uploadURL, err := genericFileURL(ctx, registry, name, version, relPath)
+	uploadURL, err := buildPkgURL(ctx.Auth.RegistryURL, ctx.Auth.AccountID, registry+"/files/"+filesPath)
 	if err != nil {
 		return err
 	}
@@ -336,12 +365,6 @@ func genericPutFile(
 		return err
 	}
 	return nil
-}
-
-// genericFileURL builds the single-PUT upload URL for one generic file.
-func genericFileURL(ctx *cmdctx.Ctx, registry, name, version, relPath string) (string, error) {
-	subpath := fmt.Sprintf("%s/files/%s/%s/%s", registry, name, version, relPath)
-	return buildPkgURL(ctx.Auth.RegistryURL, ctx.Auth.AccountID, subpath)
 }
 
 // formatBytes returns a human-readable byte size string.

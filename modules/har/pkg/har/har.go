@@ -7,6 +7,7 @@ import "github.com/harness/cli/v3/pkg/registry"
 
 // ModuleInit registers har workflows. Commands are declared in har.spec.yaml.
 func ModuleInit(reg registry.ModuleRegistrar) {
+	reg.RegisterWorkflow("push_artifact", withPackageHost(pushArtifactHandler))
 	reg.RegisterWorkflow("push_artifact_generic", withPackageHost(pushGenericArtifact))
 	reg.RegisterWorkflow("push_artifact_debian", withPackageHost(pushDebianArtifact))
 	reg.RegisterWorkflow("push_artifact_conan", withPackageHost(pushConanArtifact))

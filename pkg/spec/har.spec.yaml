@@ -193,6 +193,79 @@ commands:
         short: t
         description: "Package type (docker, helm, generic, maven, npm, python, nuget, rpm, cargo, go, conda, dart, composer, swift). Inferred from file extension if not set."
 
+  - command: push artifact
+    verb: push
+    noun: artifact
+    short: Push files matching wildcard patterns to a Harness registry (RAW registries today)
+    long: |
+      Push local files to a registry, picking how to upload from the registry's
+      package type. Only RAW registries are supported so far; for other package
+      types use the matching "push artifact:<type>" command. Run
+      "harness push --help" to list the per-type commands.
+
+      Each source is a file, a directory (uploaded recursively under its own
+      name) or a wildcard pattern. Quote patterns so the shell does not expand
+      them:
+        *      any characters within one path segment
+        **     any characters across path segments
+        ?      exactly one character
+        [abc]  one character from the set
+        {a,b}  either alternative
+
+      A pattern's matches keep their path relative to the part of the pattern
+      before the first wildcard, placed under <dest-path> in the registry. Use
+      --flatten to drop sub-directories. If two files would land on the same
+      destination nothing is uploaded; use --dry-run to see the plan and any
+      conflicts.
+
+      Like a shell glob, wildcards and directory inputs skip hidden files and
+      directories (names starting with '.') unless --include-hidden is set; a
+      pattern that names one explicitly (".github/**", "conf/.env*") still
+      matches it. Symlinks to files upload the file they point to.
+
+      Examples:
+        harness push artifact my-raw-reg/libs "build/**/*.jar"
+        harness push artifact my-raw-reg/libs "build/**/*.jar" --flatten --exclude "*-sources.jar"
+        harness push artifact my-raw-reg ./dist --dry-run
+    has_args: true
+    id_allow_slash: true
+    id_label: "<registry>[/<dest-path>]"
+    args_label: "<path-or-pattern> [<path-or-pattern>...]"
+    completion_seq:
+      - completion_noun: registry
+    handler_type: workflow
+    workflow_id: push_artifact
+    pipeline_auth:
+      token_envvar: HARNESS_HAR_TOKEN
+      apiurl_envvar: HARNESS_HAR_API_URL
+      registryurl_envvar: HARNESS_HAR_URL
+      headers:
+        Authorization: '"CIManager " + token'
+    flags:
+      - name: include
+        description: "Only upload files matching this glob (repeatable); a pattern without '/' matches the file name"
+        is_multi: true
+      - name: exclude
+        description: "Skip files matching this glob (repeatable); a pattern without '/' matches the file name"
+        is_multi: true
+      - name: flatten
+        description: "Drop source sub-directories and upload every file directly under <dest-path>"
+        is_bool: true
+      - name: include-hidden
+        description: "Include hidden files and directories (names starting with '.') matched by wildcards or directory inputs"
+        is_bool: true
+      - name: dry-run
+        description: "Show what would be uploaded without uploading; writes a JSON report to dry-run-output/"
+        is_bool: true
+      - name: max-concurrent-uploads
+        default: "5"
+        description: "Maximum number of files uploaded concurrently (default: 5, use 1 for sequential)"
+      - name: max-concurrent-parts
+        description: "Maximum number of multipart parts uploaded concurrently across all files (default: 8)"
+      - name: no-multipart
+        description: "Disable parallel multipart upload and always use a single upload request per file"
+        is_bool: true
+
   - command: push artifact:generic
     verb: push
     noun: artifact

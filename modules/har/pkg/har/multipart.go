@@ -209,14 +209,22 @@ func newMultipartUploader(
 func (u *multipartUploader) upload(
 	name, version, relPath, localPath string, size int64, sums fileChecksums,
 ) error {
-	session, err := u.startUpload(name, version, relPath, size, sums)
+	return u.uploadPath(fmt.Sprintf("%s/%s/%s", name, version, relPath), relPath, localPath, size, sums)
+}
+
+// uploadPath is upload for a caller that already holds the full path after /files/. label names the
+// file in progress output.
+func (u *multipartUploader) uploadPath(
+	filesPath, label, localPath string, size int64, sums fileChecksums,
+) error {
+	session, err := u.startUpload(filesPath, size, sums)
 	if err != nil {
 		return err
 	}
 
 	// The server already holds this content for the account, so there is nothing to upload.
 	if session.Status == uploadStatusCompleted {
-		fmt.Fprintf(os.Stderr, "%s already exists in the registry, skipped upload\n", relPath)
+		fmt.Fprintf(os.Stderr, "%s already exists in the registry, skipped upload\n", label)
 		return nil
 	}
 
@@ -241,7 +249,7 @@ func (u *multipartUploader) upload(
 		return err
 	}
 	accepted = true
-	return u.pollUntilTerminal(relPath, session.UploadID, finalizeTimeout(size))
+	return u.pollUntilTerminal(label, session.UploadID, finalizeTimeout(size))
 }
 
 // validateSession checks the sizing the server handed back is self-consistent before any bytes are
@@ -269,17 +277,17 @@ func (u *multipartUploader) validateSession(session *startUploadResponse, size i
 
 // startUpload opens a multipart session, or reports that the content is already stored.
 //
-// path is the same string the single-upload route carries after /files/, namely
+// filesPath is the same string the single-upload route carries after /files/, for GENERIC
 // {package}/{version}/{file...}. The server applies the same layout rules to it as it does to that
 // route's remainder: for a GENERIC registry it splits out the package, version and file path and
 // requires at least those three segments, while the other /files package types (RAW, HELM_HTTP,
 // CRAN) treat it as a flat file path. Sending the identical string either way is what makes the two
 // upload flows land the artifact in the same place for every one of those package types.
 func (u *multipartUploader) startUpload(
-	name, version, relPath string, size int64, sums fileChecksums,
+	filesPath string, size int64, sums fileChecksums,
 ) (*startUploadResponse, error) {
 	body, err := json.Marshal(startUploadRequest{
-		Path:   fmt.Sprintf("%s/%s/%s", name, version, relPath),
+		Path:   filesPath,
 		Size:   size,
 		SHA256: sums.SHA256,
 		SHA1:   sums.SHA1,
