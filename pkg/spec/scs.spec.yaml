@@ -213,14 +213,11 @@ nouns:
         expr: it.relationship
       - id: relationship_path
         label: Path
-        expr: 'it.relationship_path is string ? it.relationship_path : join(it.relationship_path ?? [], " > ")'
+        expr: 'type(it.relationship_path) == "string" ? it.relationship_path : join(it.relationship_path ?? [], " > ")'
         width_max: 60
       - id: artifact
         expr: it.artifact_name ?? it.artifactName
         width_max: 40
-      - id: artifact_id
-        label: Artifact ID
-        expr: it.artifact_id ?? it.artifactId
       - id: outdated
         expr: it.is_outdated
       - id: unmaintained
@@ -244,15 +241,10 @@ nouns:
         expr: it.severity
       - id: cve
         label: CVE
-        expr: it.cve ?? it.cve_id ?? it.vulnerability_id ?? it.id
-      - id: cvss
-        label: CVSS
-        expr: it.cvss ?? it.cvss_score
+        expr: 'let c = first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id; c != nil ? "CVE-" + c : (it.cve ?? it.cve_id ?? it.vulnerability_id ?? it.id)'
+      - id: score
+        expr: it.severity_score ?? it.cvss ?? it.cvss_score
         align: right
-      - id: fix_versions
-        label: Fix Versions
-        expr: 'it.fix_versions is string ? it.fix_versions : join(it.fix_versions ?? it.fixed_versions ?? [], ",")'
-        width_max: 40
 
   - noun: sbom
     short_desc: The software bill of materials produced by an SCS orchestration.
@@ -477,7 +469,7 @@ commands:
         page_size_param: limit
         page_size_default: 30
         page_size_max: 1000
-      columns: [name, version, purl, license, manager, artifact, artifact_id]
+      columns: [name, version, purl, license, manager, artifact]
 
   - command: list scs_component:dependencies
     verb: list
@@ -503,7 +495,6 @@ commands:
       get_id_expr: it.purl
       paging:
         paging_strategy: page_header
-        countable: true
         page_index_param: page
         page_size_param: limit
         page_size_default: 30
@@ -531,20 +522,19 @@ commands:
     verb: list
     noun: scs_component
     noun_variant: vulnerability
-    short: "List the CVEs affecting a component: harness list scs_component:vulnerability --purl <purl>"
+    short: "List the CVEs affecting a component: harness list scs_component:vulnerability <purl>"
     handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<purl...>"]
     flags:
-      - name: purl
-        description: "Package URL of the component, e.g. pkg:npm/express@4.18.0"
-        required: true
       - name: artifact
         description: Scope the lookup to a scanned artifact id
     endpoint:
       path: '{{flags.artifact != "" ? "/gateway/ssca-manager/v1/orgs/" + auth.org + "/projects/" + auth.project + "/artifacts/" + flags.artifact + "/component/vulnerabilities" : "/gateway/ssca-manager/v1/components/vulnerabilities"}}'
       query_params:
-        purl: flags.purl
+        purl: ctx.ids.purl
       items_expr: it
-      get_id_expr: it.cve ?? it.cve_id ?? it.id
+      get_id_expr: first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.id
       paging:
         paging_strategy: page_header
         countable: true
@@ -552,7 +542,7 @@ commands:
         page_size_param: limit
         page_size_default: 30
         page_size_max: 1000
-      columns: [cve, severity, cvss, fix_versions]
+      columns: [cve, severity, score]
 
   - command: get sbom
     verb: get
