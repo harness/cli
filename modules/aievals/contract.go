@@ -228,6 +228,158 @@ func validateV1AgentDocument(doc map[string]any) error {
 	return validateV1DocumentForStage(doc, false)
 }
 
+func validateAgentConfigurationDocument(doc map[string]any) error {
+	if doc["apiVersion"] != agentConfigurationAPIVersion {
+		return fmt.Errorf("apiVersion must be %s", agentConfigurationAPIVersion)
+	}
+	if doc["kind"] != agentConfigurationKind {
+		return fmt.Errorf("kind must be %s", agentConfigurationKind)
+	}
+	for key := range doc {
+		switch key {
+		case "apiVersion", "kind", "agent", "evals", "suites":
+		default:
+			return rejectUnknown(publicUnknownKey(key))
+		}
+	}
+	agent, ok := doc["agent"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("agent is required")
+	}
+	for key := range agent {
+		switch key {
+		case "identifier", "name", "description", "request", "response", "timeoutMs", "defaultEnvironment", "environments", "conversation":
+		default:
+			return rejectUnknown("agent." + publicUnknownKey(key))
+		}
+	}
+	if _, err := requireIdentifier(agent["identifier"], "agent.identifier"); err != nil {
+		return err
+	}
+	if name, _ := agent["name"].(string); strings.TrimSpace(name) == "" {
+		return fmt.Errorf("agent.name is required")
+	}
+	request, ok := agent["request"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("agent.request is required")
+	}
+	for key := range request {
+		switch key {
+		case "method", "body", "headers":
+		default:
+			return rejectUnknown("agent.request." + publicUnknownKey(key))
+		}
+	}
+	method, _ := request["method"].(string)
+	if !v1Methods[method] {
+		return fmt.Errorf("agent.request.method is not supported")
+	}
+	if body, ok := request["body"].(map[string]any); !ok || len(body) == 0 {
+		return fmt.Errorf("agent.request.body is required")
+	}
+	if rawHeaders, present := request["headers"]; present {
+		headers, ok := rawHeaders.(map[string]any)
+		if !ok {
+			return fmt.Errorf("agent.request.headers must be a mapping")
+		}
+		for name, raw := range headers {
+			source, ok := raw.(map[string]any)
+			if !ok || len(source) != 1 {
+				return fmt.Errorf("agent.request.headers.%s requires exactly one of value, secretRef, envRef", publicKey(name))
+			}
+			for key, value := range source {
+				if key != "value" && key != "secretRef" && key != "envRef" {
+					return rejectUnknown("agent.request.headers." + publicUnknownKey(name) + "." + publicUnknownKey(key))
+				}
+				if _, ok := value.(string); !ok {
+					return fmt.Errorf("agent.request.headers.%s.%s must be a string", publicKey(name), publicKey(key))
+				}
+			}
+		}
+	}
+	response, ok := agent["response"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("agent.response is required")
+	}
+	if responsePath, _ := response["path"].(string); strings.TrimSpace(responsePath) == "" {
+		return fmt.Errorf("agent.response.path is required")
+	}
+	environments, ok := agent["environments"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("agent.environments is required")
+	}
+	for name, raw := range environments {
+		environment, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("agent.environments.%s must be a mapping", publicKey(name))
+		}
+		url, ok := environment["url"].(map[string]any)
+		if !ok || len(url) != 1 {
+			return fmt.Errorf("agent.environments.%s.url requires a literal value", publicKey(name))
+		}
+		if _, ok := url["value"].(string); !ok {
+			return fmt.Errorf("agent.environments.%s.url requires a literal value", publicKey(name))
+		}
+	}
+	evals, ok := doc["evals"].([]any)
+	if !ok || len(evals) == 0 {
+		return fmt.Errorf("evals must be a non-empty list")
+	}
+	for index, raw := range evals {
+		eval, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("evals[%d] must be a mapping", index)
+		}
+		if _, err := requireIdentifier(eval["identifier"], fmt.Sprintf("evals[%d].identifier", index)); err != nil {
+			return err
+		}
+		if name, _ := eval["name"].(string); strings.TrimSpace(name) == "" {
+			return fmt.Errorf("evals[%d].name is required", index)
+		}
+		metricSets, ok := eval["metricSets"].([]any)
+		if !ok || len(metricSets) != 1 {
+			return fmt.Errorf("evals[%d].metricSets must contain exactly one path", index)
+		}
+		if _, ok := metricSets[0].(string); !ok {
+			return fmt.Errorf("evals[%d].metricSets must contain a path", index)
+		}
+		test, ok := eval["test"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("evals[%d].test is required", index)
+		}
+		dataset, ok := test["dataset"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("evals[%d].test.dataset is required", index)
+		}
+		if itemsPath, _ := dataset["itemsPath"].(string); strings.TrimSpace(itemsPath) == "" {
+			return fmt.Errorf("evals[%d].test.dataset.itemsPath is required", index)
+		}
+	}
+	suites, ok := doc["suites"].([]any)
+	if !ok || len(suites) != 1 {
+		return fmt.Errorf("suites must contain exactly one suite")
+	}
+	suite, ok := suites[0].(map[string]any)
+	if !ok {
+		return fmt.Errorf("suites[0] must be a mapping")
+	}
+	if _, err := requireIdentifier(suite["identifier"], "suites[0].identifier"); err != nil {
+		return err
+	}
+	if name, _ := suite["name"].(string); strings.TrimSpace(name) == "" {
+		return fmt.Errorf("suites[0].name is required")
+	}
+	acceptance, ok := suite["acceptance"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("suites[0].acceptance is required")
+	}
+	strategy, _ := acceptance["strategy"].(string)
+	if strategy != "all_required" && strategy != "weighted_threshold" {
+		return fmt.Errorf("suites[0].acceptance.strategy is not supported")
+	}
+	return nil
+}
+
 func validateV1DocumentForStage(doc map[string]any, requireCases bool) error {
 	version, ok := doc["schema_version"]
 	if !ok {

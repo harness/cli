@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/harness/cli/v3/pkg/cmdctx"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestVerifyRunnerRefreshesStaleHandshakeAfterSuccessfulProbes(t *testing.T) {
@@ -1335,6 +1336,34 @@ func TestTreeRequiresV1RunnerUsesLiteralRootPath(t *testing.T) {
 	}
 }
 
+func TestTreeRequiresV1RunnerValidatesAgentEvaluationConfiguration(t *testing.T) {
+	root := t.TempDir()
+	writeGeneratedAgentConfigurationTree(t, root)
+	required, err := treeRequiresV1Runner(root)
+	if err != nil || !required {
+		t.Fatalf("AgentEvaluationConfiguration tree = (%t, %v), want v1 required", required, err)
+	}
+
+	agentPath := filepath.Join(root, "agents", "support-agent", "agent.yaml")
+	data, err := os.ReadFile(agentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	document["apiVersion"] = "invalid"
+	invalid, err := yaml.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWorkflowAgent(t, agentPath, string(invalid))
+	if required, err := treeRequiresV1Runner(root); err == nil || required {
+		t.Fatalf("invalid AgentEvaluationConfiguration = (%t, %v), want fail-closed validation", required, err)
+	}
+}
+
 func TestTreeRequiresV1RunnerPreservesNoAgentAndInvalidDocumentBehavior(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	if required, err := treeRequiresV1Runner(missing); err != nil || required {
@@ -1470,6 +1499,19 @@ func TestEmbeddedMetricCatalogWithHarnessEvals0295(t *testing.T) {
 	}
 	assertRequiredOption("schema_validation", "schema", "object,string", "")
 	assertRequiredOption("topic_adherence", "allowed_topics", "array", "string")
+
+	embeddingFound := false
+	for _, entry := range entries {
+		if entry.Type == "embedding" {
+			embeddingFound = true
+			if entry.Supported || !strings.Contains(entry.UnsupportedReason, "does not define an embedding metric type") {
+				t.Fatalf("embedding catalog entry %q = %+v, want unsupported with proto reason", entry.Kind, entry)
+			}
+		}
+	}
+	if !embeddingFound {
+		t.Fatal("catalog returned no embedding entries; cannot verify proto admission guidance")
+	}
 
 	for kind, want := range map[string]struct {
 		typeName string

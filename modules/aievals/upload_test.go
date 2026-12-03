@@ -76,6 +76,34 @@ func TestBuildArchiveUsesExactRootAndCanonicalPaths(t *testing.T) {
 	}
 }
 
+func TestBuildArchiveUsesAgentEvaluationConfigurationTree(t *testing.T) {
+	root := t.TempDir()
+	writeGeneratedAgentConfigurationTree(t, root)
+	payload, err := BuildArchive(root, DefaultLimits())
+	if err != nil {
+		t.Fatalf("BuildArchive() rejected the stager's AgentEvaluationConfiguration tree: %v", err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		".harness/evals/agents/support-agent/agent.yaml": false,
+		".harness/evals/datasets/answers.jsonl":          false,
+		".harness/evals/metric-sets/quality.yaml":        false,
+	}
+	for _, member := range archive.File {
+		if _, ok := want[member.Name]; ok {
+			want[member.Name] = true
+		}
+	}
+	for name, found := range want {
+		if !found {
+			t.Errorf("archive is missing generated member %s", name)
+		}
+	}
+}
+
 func TestBuildArchiveDefaultsEachLimitWithoutDroppingOverrides(t *testing.T) {
 	root := t.TempDir()
 	writeUploadFile(t, filepath.Join(root, "agents", "chosen", "agent.yaml"), "identifier: chosen\n")

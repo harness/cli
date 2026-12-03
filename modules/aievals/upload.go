@@ -402,7 +402,11 @@ func validateUploadMember(archivePath string, data []byte) error {
 		if !ok {
 			return fmt.Errorf("agent document must be a mapping")
 		}
-		if _, versioned := document["schema_version"]; versioned && validateV1AgentDocument(document) != nil {
+		if _, hasAPIVersion := document["apiVersion"]; hasAPIVersion || document["kind"] != nil {
+			if err := validateAgentConfigurationDocument(document); err != nil {
+				return fmt.Errorf("agent document does not satisfy the AgentEvaluationConfiguration schema")
+			}
+		} else if _, versioned := document["schema_version"]; versioned && validateV1AgentDocument(document) != nil {
 			return fmt.Errorf("agent document does not satisfy the onboarding schema")
 		}
 	case ".jsonl":

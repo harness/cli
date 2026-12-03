@@ -109,6 +109,12 @@ func treeRequiresV1Runner(root string) (bool, error) {
 		if err := yaml.Unmarshal(data, &doc); err != nil {
 			return false, err
 		}
+		if _, hasAPIVersion := doc["apiVersion"]; hasAPIVersion || doc["kind"] != nil {
+			if err := validateAgentConfigurationDocument(doc); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
 		if doc["schema_version"] == SchemaVersionV1 {
 			return true, nil
 		}

@@ -370,6 +370,28 @@ func TestV1TreeFilesWritesAgentEvaluationConfiguration(t *testing.T) {
 	}
 }
 
+func writeGeneratedAgentConfigurationTree(t *testing.T, root string) {
+	t.Helper()
+	wire := CanonicalOnboardingV1Candidate()
+	wire["metrics"] = []any{map[string]any{"kind": "contains", "threshold": 0.8}}
+	files, err := v1TreeFiles(Candidate{
+		Wire:  wire,
+		Cases: []SampleCase{{ID: "case-1", Input: json.RawMessage(`{"text":"hello"}`)}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("v1TreeFiles() error = %v", err)
+	}
+	for name, body := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestAgentConfigurationSuiteAcceptance(t *testing.T) {
 	for _, tc := range []struct {
 		name          string

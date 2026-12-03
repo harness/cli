@@ -83,6 +83,10 @@ def metric_catalog():
             reason = "Requires a decision provider; the onboarding schema does not support decision metrics."
         elif metric_type is None:
             reason = "Not available through the onboarding runner's heuristic, LLM, or embedding factory."
+        elif metric_type == "embedding":
+            reason = (
+                "AgentEvaluationConfiguration does not define an embedding metric type."
+            )
         runtime_only = set(getattr(item.metric_class, "factory_reserved_options", ()))
         required_runtime = [
             name
