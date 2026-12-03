@@ -1384,10 +1384,10 @@ func writeWorkflowAgent(t *testing.T, path, contents string) {
 	}
 }
 
-func TestEmbeddedMetricCatalogWithHarnessEvals0294(t *testing.T) {
+func TestEmbeddedMetricCatalogWithHarnessEvals0295(t *testing.T) {
 	python := os.Getenv("AIEVALS_METRIC_CATALOG_PYTHON")
 	if python == "" {
-		t.Skip("set AIEVALS_METRIC_CATALOG_PYTHON to a Python executable with harness-evals==0.29.4 installed")
+		t.Skip("set AIEVALS_METRIC_CATALOG_PYTHON to a Python executable with harness-evals==0.29.5 installed")
 	}
 
 	runPython := func(source string) []byte {
@@ -1402,8 +1402,8 @@ func TestEmbeddedMetricCatalogWithHarnessEvals0294(t *testing.T) {
 	}
 
 	version := strings.TrimSpace(string(runPython(`import importlib.metadata as metadata; print(metadata.version("harness-evals"))`)))
-	if version != "0.29.4" {
-		t.Fatalf("configured Python has harness-evals %q, want 0.29.4", version)
+	if version != "0.29.5" {
+		t.Fatalf("configured Python has harness-evals %q, want 0.29.5", version)
 	}
 
 	type metricEntry struct {

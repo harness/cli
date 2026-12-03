@@ -60,6 +60,7 @@ func Remediation(home string) string {
 	python := filepath.Join(home, runnerBinName(), pythonName())
 	return fmt.Sprintf(`ai-evals-runner %s is not installed in %s.
 The runner is pinned to %s==%s (schema %s) and will not upgrade.
+Configure uv or pipx with your approved Harness Artifact Registry Python index first.
 Install uv (https://docs.astral.sh/uv/) or pipx, then run exactly:
   uv venv %s
   uv pip install --python %s '%s==%s'

@@ -608,10 +608,10 @@ func TestWriteTreeFileDoesNotReplaceConcurrentWinner(t *testing.T) {
 	}
 }
 
-func TestEmbeddedMetricValidationWithHarnessEvals0294(t *testing.T) {
+func TestEmbeddedMetricValidationWithHarnessEvals0295(t *testing.T) {
 	python := os.Getenv("AIEVALS_METRIC_CATALOG_PYTHON")
 	if python == "" {
-		t.Skip("set AIEVALS_METRIC_CATALOG_PYTHON to Python with harness-evals==0.29.4")
+		t.Skip("set AIEVALS_METRIC_CATALOG_PYTHON to Python with harness-evals==0.29.5")
 	}
 	// Validate a minimal loaded tree with the SDK factory, no runner install required.
 	const tree = `
@@ -619,7 +619,7 @@ from importlib.metadata import version
 from types import SimpleNamespace as ns
 import json
 import sys
-assert version("harness-evals") == "0.29.4"
+assert version("harness-evals") == "0.29.5"
 metric = ns(module_path=None, config=json.loads(sys.argv[1]), kind="schema_validation",
             metric_type="heuristic", score_name="schema", threshold=0, dimension="correctness")
 evaluation = ns(metric_set=ns(entries=[metric]))
