@@ -1248,6 +1248,7 @@ func validateStagingMetrics(raw any) error {
 	if !ok || len(metrics) == 0 {
 		return fmt.Errorf("metrics must be a non-empty list when provided")
 	}
+	seenIdentifiers := map[string]int{}
 	for index, item := range metrics {
 		label := fmt.Sprintf("metrics[%d]", index)
 		body, ok := item.(map[string]any)
@@ -1265,11 +1266,17 @@ func validateStagingMetrics(raw any) error {
 		if kind == "" || secretShaped(kind) {
 			return fmt.Errorf("%s.kind is required", label)
 		}
+		identifier := kind
 		if score, ok := body["score_name"]; ok && score != nil {
 			if _, err := requireIdentifier(score, label+".score_name"); err != nil {
 				return err
 			}
+			identifier = score.(string)
 		}
+		if previous, exists := seenIdentifiers[identifier]; exists {
+			return fmt.Errorf("%s.score_name must be unique; metrics[%d] already uses identifier %s", label, previous, publicKey(identifier))
+		}
+		seenIdentifiers[identifier] = index
 		if threshold, ok := body["threshold"]; ok && threshold != nil {
 			switch typed := threshold.(type) {
 			case bool:

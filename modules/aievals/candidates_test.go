@@ -349,7 +349,7 @@ func TestV1TreeFilesWritesAgentEvaluationConfiguration(t *testing.T) {
 	}
 	headers := request["headers"].(map[string]any)
 	if headers["Content-Type"].(map[string]any)["value"] != "application/json" ||
-		headers["Authorization"].(map[string]any)["secretRef"] != "account.supportToken" ||
+		headers["Authorization"].(map[string]any)["envRef"] != "SUPPORT_TOKEN" ||
 		headers["X-Request-Id"].(map[string]any)["envRef"] != "REQUEST_ID" {
 		t.Errorf("generated request headers = %+v", headers)
 	}
@@ -438,6 +438,63 @@ func TestProtoMetricType(t *testing.T) {
 	}
 	if _, err := protoMetricType("embedding"); err == nil {
 		t.Fatal("protoMetricType accepted a type absent from the proto")
+	}
+}
+
+func TestValidateStagingMetricsRejectsDuplicateIdentifiers(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		metrics []any
+		wantErr bool
+	}{
+		{
+			name: "repeated kind needs distinct score names",
+			metrics: []any{
+				map[string]any{"kind": "contains"},
+				map[string]any{"kind": "contains"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "explicit score names also cannot collide",
+			metrics: []any{
+				map[string]any{"kind": "contains", "score_name": "shared"},
+				map[string]any{"kind": "exact_match", "score_name": "shared"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "repeated kind with distinct score names",
+			metrics: []any{
+				map[string]any{"kind": "contains"},
+				map[string]any{"kind": "contains", "score_name": "contains-case-sensitive"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateStagingMetrics(tc.metrics)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("validateStagingMetrics() error = %v, wantErr %t", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestAgentConfigurationHeadersPreserveSecretSourcePurpose(t *testing.T) {
+	headers, err := agentConfigurationHeaders(map[string]any{
+		"auth_headers": map[string]any{
+			"X-Local": map[string]any{"source": "harness_secret", "ref": "account.localToken", "env": "LOCAL_TOKEN"},
+			"X-Cloud": map[string]any{"source": "harness_secret", "ref": "account.cloudToken"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(headers["X-Local"], map[string]any{"envRef": "LOCAL_TOKEN"}) {
+		t.Errorf("secret with local env = %+v, want envRef", headers["X-Local"])
+	}
+	if !reflect.DeepEqual(headers["X-Cloud"], map[string]any{"secretRef": "account.cloudToken"}) {
+		t.Errorf("secret without local env = %+v, want secretRef", headers["X-Cloud"])
 	}
 }
 

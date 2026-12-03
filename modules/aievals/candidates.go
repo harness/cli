@@ -982,7 +982,11 @@ func agentConfigurationHeaders(target map[string]any) (map[string]any, error) {
 			case "env":
 				result[name] = map[string]any{"envRef": source["name"]}
 			case "harness_secret":
-				result[name] = map[string]any{"secretRef": source["ref"]}
+				if env, _ := source["env"].(string); env != "" {
+					result[name] = map[string]any{"envRef": env}
+				} else {
+					result[name] = map[string]any{"secretRef": source["ref"]}
+				}
 			case "input":
 				value, err := agentConfigurationValue(source)
 				if err != nil {
