@@ -413,7 +413,7 @@ func TestStageFailureWithSDKLeavesExistingTreeValidAndNewAgentUnpublished(t *tes
 func TestStageValidatesCombinedOnboardingTreeWithSDK(t *testing.T) {
 	python := os.Getenv("AIEVALS_METRIC_CATALOG_PYTHON")
 	if python == "" {
-		t.Skip("set AIEVALS_METRIC_CATALOG_PYTHON to Python with harness-evals==0.29.4")
+		t.Skip("set AIEVALS_METRIC_CATALOG_PYTHON to Python with harness-evals==0.29.5")
 	}
 	runPython := func(name string, args []string, _ []string, dir string) (CommandResult, error) {
 		cmd := exec.Command(name, args...)
@@ -427,9 +427,8 @@ func TestStageValidatesCombinedOnboardingTreeWithSDK(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		candidateDS string
-		wantError   bool
 	}{
-		{name: "duplicate identifier at another path", candidateDS: "datasets/other.jsonl", wantError: true},
+		{name: "distinct path derives a distinct dataset identifier", candidateDS: "datasets/other.jsonl"},
 		{name: "shared identifier and same path", candidateDS: "datasets/shared.jsonl"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -446,17 +445,8 @@ func TestStageValidatesCombinedOnboardingTreeWithSDK(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = Stage(repo, candidate, python, runPython)
-			if tc.wantError {
-				if err == nil {
-					t.Fatal("Stage() accepted separately valid agents with a duplicated dataset identifier")
-				}
-				if _, statErr := os.Stat(filepath.Join(repo, ".harness", "evals", "agents", "new-agent", "agent.yaml")); !os.IsNotExist(statErr) {
-					t.Fatalf("rejected combined tree wrote the candidate agent: %v", statErr)
-				}
-				return
-			}
 			if err != nil {
-				t.Fatalf("Stage() rejected a shared identifier at the same path: %v", err)
+				t.Fatalf("Stage() rejected valid path-derived dataset identities: %v", err)
 			}
 		})
 	}

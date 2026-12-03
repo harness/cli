@@ -9,7 +9,7 @@ const (
 	// pinned uv or pipx environment. A signed artifact and a runner bundled
 	// inside the CLI module were not selected.
 	RunnerPackage  = "ai-evals-runner"
-	RunnerVersion  = "0.7.14"
+	RunnerVersion  = "0.7.15"
 	SchemaVersion  = "onboarding/v1"
 	OnboardCommand = "onboard-run"
 )
