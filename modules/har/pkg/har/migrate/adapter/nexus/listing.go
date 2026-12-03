@@ -15,7 +15,7 @@ import (
 type listing struct {
 	components []NexusComponent
 	files      []types.File
-	// byGroupName indexes components by "group/name", the Maven package name.
+	// byGroupName indexes components by their exact "group/name" coordinate.
 	byGroupName map[string][]int
 }
 

@@ -100,11 +100,18 @@ func (i *ExistingIndex) HasFile(pkg, version, filePath string, artifactType Arti
 			return false
 		}
 	}
+	if artifactType == NPM {
+		lower = npmTarballKey(lower)
+	}
 	if artifactType == NPM || artifactType == MAVEN {
 		for p, fv := range i.files {
 			for v, fs := range fv {
 				for harPath := range fs {
-					if harToSourcePath(artifactType, harPath, p, v) == lower {
+					src := harToSourcePath(artifactType, harPath, p, v)
+					if artifactType == NPM {
+						src = npmTarballKey(src)
+					}
+					if src == lower {
 						return true
 					}
 				}
@@ -193,6 +200,17 @@ func harToSourcePath(artifactType ArtifactType, harPath, pkg, version string) st
 	default:
 		return harPath
 	}
+}
+
+// npmTarballKey reduces an npm tarball path to "/<package>/-/<basename>" so source
+// layouts with or without a leading slash or a scope in the file name compare equal.
+func npmTarballKey(p string) string {
+	p = "/" + strings.TrimPrefix(p, "/")
+	dir, file, ok := strings.Cut(p, "/-/")
+	if !ok {
+		return p
+	}
+	return dir + "/-/" + path.Base(file)
 }
 
 // DartCoordinates returns the HAR package and version for a source Dart archive. The
