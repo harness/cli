@@ -109,102 +109,6 @@ nouns:
       - id: orchestration_id
         label: Orchestration ID
         expr: it.orchestration?.id ?? it.sbom_details?.orchestration_id
-      - id: status
-        expr: it.status
-      - id: name
-        expr: it.new_component?.package_name ?? it.old_component?.package_name
-        width_max: 40
-      - id: old_version
-        label: Old Version
-        expr: it.old_component?.package_version
-      - id: new_version
-        label: New Version
-        expr: it.new_component?.package_version
-      - id: purl
-        expr: it.new_component?.purl ?? it.old_component?.purl
-        width_max: 60
-      - id: license
-        expr: it.new_component?.package_license ?? it.old_component?.package_license
-        width_max: 40
-      - id: supplier
-        expr: it.new_component?.package_supplier ?? it.old_component?.package_supplier
-      - id: manager
-        expr: it.new_component?.package_manager ?? it.old_component?.package_manager
-
-  - noun: scs_component
-    short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
-    noun_aliases: [scs_components]
-    fields:
-      - id: name
-        expr: it.package_name ?? it.name
-        width_max: 40
-      - id: version
-        expr: it.package_version ?? it.version
-        width_max: 20
-      - id: purl
-        expr: it.purl ?? it.packageUrl
-        width_max: 70
-      - id: license
-        expr: it.package_license ?? it.license
-        width_max: 30
-      - id: supplier
-        expr: it.package_supplier ?? it.supplier
-        width_max: 30
-      - id: manager
-        label: Package Manager
-        expr: it.package_manager ?? it.packageManager
-      - id: dependency_type
-        label: Dependency
-        expr: it.dependency_type
-      - id: vulnerabilities
-        expr: it.vulnerability_count ?? it.vulnerabilities_count
-        align: right
-      - id: relationship
-        expr: it.relationship
-      - id: relationship_path
-        label: Path
-        expr: 'type(it.relationship_path) == "string" ? it.relationship_path : join(it.relationship_path ?? [], " > ")'
-        width_max: 60
-      - id: artifact
-        expr: it.artifact_name ?? it.artifactName
-        width_max: 40
-      - id: outdated
-        expr: it.is_outdated
-      - id: unmaintained
-        expr: it.is_unmaintained
-      - id: deprecated
-        expr: it.is_deprecated
-      - id: eol_status
-        label: EOL Status
-        expr: it.eol_status
-      - id: eol_score
-        label: EOL Score
-        expr: it.eol_score
-        align: right
-      - id: latest_version
-        label: Latest Version
-        expr: it.latest_version
-      - id: description
-        expr: it.description
-        width_max: 80
-      - id: severity
-        expr: it.severity
-      - id: cve
-        label: CVE
-        expr: 'first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.vulnerability_id ?? it.id'
-      - id: score
-        expr: it.severity_score ?? it.cvss ?? it.cvss_score
-        align: right
-
-  - noun: sbom
-    short_desc: The software bill of materials produced by an SCS orchestration.
-    noun_aliases: [sboms]
-    fields:
-      - id: sbom
-        expr: it.download_url ?? it.sbom
-      - id: expires_at
-        label: Expires
-        expr: 'it.expires_at != nil ? epochMs(it.expires_at) : ""'
       - id: drift_id
         label: Drift ID
         expr: it.sbom_details?.drift_id
@@ -546,6 +450,102 @@ nouns:
     short_desc: A comparison of two SBOM versions of an artifact, with the components and licenses added, deleted or modified.
     noun_aliases: [sbom_drifts]
     fields:
+      - id: status
+        expr: it.status
+      - id: name
+        expr: it.new_component?.package_name ?? it.old_component?.package_name
+        width_max: 40
+      - id: old_version
+        label: Old Version
+        expr: it.old_component?.package_version
+      - id: new_version
+        label: New Version
+        expr: it.new_component?.package_version
+      - id: purl
+        expr: it.new_component?.purl ?? it.old_component?.purl
+        width_max: 60
+      - id: license
+        expr: it.new_component?.package_license ?? it.old_component?.package_license
+        width_max: 40
+      - id: supplier
+        expr: it.new_component?.package_supplier ?? it.old_component?.package_supplier
+      - id: manager
+        expr: it.new_component?.package_manager ?? it.old_component?.package_manager
+
+  - noun: scs_component
+    short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
+    noun_aliases: [scs_components]
+    fields:
+      - id: name
+        expr: it.package_name ?? it.name
+        width_max: 40
+      - id: version
+        expr: it.package_version ?? it.version
+        width_max: 20
+      - id: purl
+        expr: it.purl ?? it.packageUrl
+        width_max: 70
+      - id: license
+        expr: it.package_license ?? it.license
+        width_max: 30
+      - id: supplier
+        expr: it.package_supplier ?? it.supplier
+        width_max: 30
+      - id: manager
+        label: Package Manager
+        expr: it.package_manager ?? it.packageManager
+      - id: dependency_type
+        label: Dependency
+        expr: it.dependency_type
+      - id: vulnerabilities
+        expr: it.vulnerability_count ?? it.vulnerabilities_count
+        align: right
+      - id: relationship
+        expr: it.relationship
+      - id: relationship_path
+        label: Path
+        expr: 'type(it.relationship_path) == "string" ? it.relationship_path : join(it.relationship_path ?? [], " > ")'
+        width_max: 60
+      - id: artifact
+        expr: it.artifact_name ?? it.artifactName
+        width_max: 40
+      - id: outdated
+        expr: it.is_outdated
+      - id: unmaintained
+        expr: it.is_unmaintained
+      - id: deprecated
+        expr: it.is_deprecated
+      - id: eol_status
+        label: EOL Status
+        expr: it.eol_status
+      - id: eol_score
+        label: EOL Score
+        expr: it.eol_score
+        align: right
+      - id: latest_version
+        label: Latest Version
+        expr: it.latest_version
+      - id: description
+        expr: it.description
+        width_max: 80
+      - id: severity
+        expr: it.severity
+      - id: cve
+        label: CVE
+        expr: 'first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.vulnerability_id ?? it.id'
+      - id: score
+        expr: it.severity_score ?? it.cvss ?? it.cvss_score
+        align: right
+
+  - noun: sbom
+    short_desc: The software bill of materials produced by an SCS orchestration.
+    noun_aliases: [sboms]
+    fields:
+      - id: sbom
+        expr: it.download_url ?? it.sbom
+      - id: expires_at
+        label: Expires
+        expr: 'it.expires_at != nil ? epochMs(it.expires_at) : ""'
       - id: drift_id
         label: Drift ID
         expr: it.drift_id
