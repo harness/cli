@@ -1290,6 +1290,9 @@ commands:
     no_id: true
     endpoint:
       path: /gateway/ssca-manager/v1/ssca-config/auto-pr-config
+      query_params:
+        org_id: auth.org
+        project_id: auth.project
       item_expr: it
 
   - command: update scs_auto_pr_config
@@ -1301,4 +1304,7 @@ commands:
     endpoint:
       method: PUT
       path: /gateway/ssca-manager/v1/ssca-config/auto-pr-config
+      query_params:
+        org_id: auth.org
+        project_id: auth.project
       file_body: required
