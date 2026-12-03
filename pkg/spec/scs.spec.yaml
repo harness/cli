@@ -181,6 +181,29 @@ nouns:
         label: Last Scan
         expr: 'it.last_scan?.triggered_at != nil ? epochMs(it.last_scan.triggered_at) : ""'
 
+  - noun: scs_custody_event
+    short_desc: A chain of custody event in an artifact's lifecycle, such as orchestration, signing, enforcement or deployment.
+    noun_aliases: [scs_custody_events]
+    fields:
+      - id: time
+        expr: 'it.created_at != nil ? epochMs(it.created_at) : ""'
+      - id: activity
+        expr: it.activity?.type
+      - id: artifact
+        expr: 'it.artifact_details?.name != nil ? it.artifact_details.name + (it.artifact_details.tag != nil ? ":" + it.artifact_details.tag : "") : ""'
+        width_max: 50
+      - id: context
+        label: Context
+        expr: it.execution_context?.type
+      - id: pipeline
+        expr: it.execution_context?.pipeline_name
+      - id: execution_id
+        label: Execution ID
+        expr: it.execution_context?.pipeline_execution_id
+      - id: orchestration_id
+        label: Orchestration ID
+        expr: it.activity?.orchestration_id
+
   - noun: scs_component
     short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
     noun_aliases: [scs_components]
@@ -346,6 +369,20 @@ commands:
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifact-sources/{{ctx.ids.source}}/artifacts/{{ctx.ids.artifact}}/overview
       item_expr: it
       fields_subset: [id, name, tags, digest, url, source_id, critical, high, deny_violations, allow_violations, enforcement_id, components, orchestration_id, drift_id, total_drifts, prod, nonprod, score, max_score, pipeline, updated]
+
+  - command: list scs_custody_event
+    verb: list
+    noun: scs_custody_event
+    short: "List the chain of custody events of a scanned artifact: harness list scs_custody_event <artifact_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact...>"]
+    endpoint:
+      path: /gateway/ssca-manager/v2/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/chain-of-custody
+      items_expr: it
+      paging:
+        paging_strategy: flat_list
+      columns: [time, activity, context, pipeline, execution_id, orchestration_id]
 
   - command: list scs_code_repo
     verb: list
