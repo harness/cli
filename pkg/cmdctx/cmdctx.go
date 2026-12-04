@@ -45,6 +45,10 @@ type TextFormatterFn func(w io.Writer, d DataAccessor) error
 // CreateBodyFn builds the POST/PUT request body for an endpoint command.
 type CreateBodyFn func(ctx *Ctx) (any, error)
 
+// BodyTransformFn rewrites an assembled JSON request body just before it is sent.
+// body is the JSON-round-tripped value (maps are map[string]any, numbers float64).
+type BodyTransformFn func(ctx *Ctx, body any) (any, error)
+
 // QueryParamsFn returns extra query parameters to merge into a request.
 // It is called after the spec's query_params CEL expressions are evaluated,
 // and its results are merged on top (so it can override CEL values too).
@@ -152,6 +156,7 @@ type Resolver interface {
 	ResolveTextFormatter(id string) TextFormatterFn
 	ResolveFieldType(id string) (FieldTypeHandler, bool)
 	ResolveBodyFn(id string) CreateBodyFn
+	ResolveBodyTransformFn(id string) BodyTransformFn
 	ResolveQueryParamsFn(id string) QueryParamsFn
 	ResolveFlagResolveFn(id string) FlagResolveFn
 	ResolveFetchFn(id string) (FetchFn, error)

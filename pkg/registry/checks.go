@@ -248,6 +248,11 @@ func (r *Registry) checkFunctionsSpec(cs *spec.CommandSpec) []string {
 				errs = append(errs, fmt.Sprintf("command %q: body_fn %q not registered", cs.Command, cs.Endpoint.BodyFn))
 			}
 		}
+		if cs.Endpoint.BodyTransform != "" {
+			if _, ok := r.bodyTransformFns[cs.Endpoint.BodyTransform]; !ok {
+				errs = append(errs, fmt.Sprintf("command %q: body_transform %q not registered", cs.Command, cs.Endpoint.BodyTransform))
+			}
+		}
 		if cs.Endpoint.QueryParamsFn != "" {
 			if _, ok := r.queryParamsFns[cs.Endpoint.QueryParamsFn]; !ok {
 				errs = append(errs, fmt.Sprintf("command %q: query_params_fn %q not registered", cs.Command, cs.Endpoint.QueryParamsFn))
@@ -481,6 +486,29 @@ func validateEndpointConstraints(cs *spec.CommandSpec) error {
 			// body allowed
 		default:
 			return fmt.Errorf("command %q: body_params/body_fn not allowed on %s requests", cs.Command, method)
+		}
+	}
+	if ep.BodyTransform != "" {
+		switch ep.Method {
+		case "POST", "PUT", "PATCH":
+		default:
+			return fmt.Errorf("command %q: body_transform requires a POST, PUT or PATCH method", cs.Command)
+		}
+		if ep.ContentType == "application/yaml" || ep.ContentType == contentTypeOctetStream {
+			return fmt.Errorf("command %q: body_transform requires a JSON body, not content_type %q", cs.Command, ep.ContentType)
+		}
+		if ep.UpdateStrategy == spec.UpdateStrategyGetThenPutKV || ep.CreateStrategy == spec.CreateStrategySetFields {
+			return fmt.Errorf("command %q: body_transform is not supported with update_strategy %q / create_strategy %q", cs.Command, ep.UpdateStrategy, ep.CreateStrategy)
+		}
+		if ep.FileBody != spec.FileBodyNone {
+			return fmt.Errorf("command %q: body_transform is not supported with file_body", cs.Command)
+		}
+		if ep.Paging != nil {
+			return fmt.Errorf("command %q: body_transform is not supported with paging", cs.Command)
+		}
+		bodyFromGet := ep.UpdateStrategy == spec.UpdateStrategyGetThenPut || ep.UpdateStrategy == spec.UpdateStrategyGetThenPatch
+		if !bodyFromGet && ep.BodyParams == nil && ep.BodyFn == "" {
+			return fmt.Errorf("command %q: body_transform needs a body to rewrite: declare body_params or body_fn, or use a get-then-put/patch update", cs.Command)
 		}
 	}
 	switch ep.FileBody {

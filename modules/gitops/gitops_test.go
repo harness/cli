@@ -34,6 +34,7 @@ func (noopResolver) ResolveFieldType(string) (cmdctx.FieldTypeHandler, bool) {
 	return cmdctx.FieldTypeHandler{}, false
 }
 func (noopResolver) ResolveBodyFn(id string) cmdctx.CreateBodyFn                     { return nil }
+func (noopResolver) ResolveBodyTransformFn(id string) cmdctx.BodyTransformFn         { return nil }
 func (noopResolver) ResolveQueryParamsFn(id string) cmdctx.QueryParamsFn             { return nil }
 func (noopResolver) ResolveFlagResolveFn(id string) cmdctx.FlagResolveFn             { return nil }
 func (noopResolver) ResolveFetchFn(id string) (cmdctx.FetchFn, error)                { return nil, nil }
@@ -419,6 +420,8 @@ func (s *moduleInitSpy) RegisterTextFormatter(id string, _ cmdctx.TextFormatterF
 		s.registerTextFormatter(id)
 	}
 }
+func (s *moduleInitSpy) RegisterBodyTransformFn(string, cmdctx.BodyTransformFn) {}
+
 func (s *moduleInitSpy) RegisterBodyFn(id string, _ cmdctx.CreateBodyFn) {
 	if s.registerBodyFn != nil {
 		s.registerBodyFn(id)
