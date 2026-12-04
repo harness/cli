@@ -536,6 +536,97 @@ nouns:
       - id: score
         expr: it.severity_score ?? it.cvss ?? it.cvss_score
         align: right
+      - id: current_version
+        label: Current Version
+        expr: it.current_version
+      - id: recommended_version
+        label: Recommended Version
+        expr: it.recommended_version
+      - id: remediation_warnings
+        label: Warnings
+        expr: 'join(map(it.remediation_warnings ?? [], {.message}), "; ")'
+        width_max: 80
+      - id: dependency_changes
+        label: Dependency Changes
+        expr: it.dependency_changes
+      - id: code_preview
+        label: Code Preview
+        expr: it.code_preview
+
+  - noun: scs_remediation_pr
+    short_desc: A pull request that upgrades a vulnerable or outdated component of a repository artifact.
+    noun_aliases: [scs_remediation_prs]
+    fields:
+      - id: id
+        expr: it.id
+      - id: purl
+        expr: it.purl
+        width_max: 60
+      - id: package
+        expr: it.package_name
+        width_max: 40
+      - id: current_version
+        label: Current Version
+        expr: it.current_version
+      - id: target_version
+        label: Target Version
+        expr: it.target_version
+      - id: status
+        expr: it.pr_status
+      - id: pr_number
+        label: PR
+        expr: it.pr_number
+        align: right
+      - id: pr_url
+        label: PR URL
+        expr: it.pr_url
+        width_max: 70
+      - id: repo
+        expr: it.repo_name
+        width_max: 40
+      - id: base_branch
+        label: Base Branch
+        expr: it.base_branch
+      - id: remediation_branch
+        label: Remediation Branch
+        expr: it.remediation_branch
+        width_max: 50
+      - id: trigger
+        expr: it.trigger_type
+      - id: created_by
+        label: Created By
+        expr: it.created_by
+      - id: created
+        expr: 'it.created_at != nil ? epochMs(it.created_at) : ""'
+      - id: updated
+        expr: 'it.updated_at != nil ? epochMs(it.updated_at) : ""'
+
+  - noun: scs_auto_pr_config
+    short_desc: The account-wide rules for automatically opening remediation PRs.
+    noun_aliases: [scs_auto_pr_configs]
+    fields:
+      - id: enabled
+        expr: it.enabled
+      - id: preset
+        expr: it.preset
+      - id: allow_override
+        expr: it.allow_override
+      - id: schedule
+        expr: 'it.auto_pr_schedule != nil ? toJSON(it.auto_pr_schedule) : ""'
+      - id: security_rule
+        expr: 'it.security_rule != nil ? toJSON(it.security_rule) : ""'
+      - id: versioning_rule
+        expr: 'it.versioning_rule != nil ? toJSON(it.versioning_rule) : ""'
+      - id: dependency_safety_rule
+        expr: 'it.dependency_safety_rule != nil ? toJSON(it.dependency_safety_rule) : ""'
+      - id: compliance_rule
+        expr: 'it.compliance_rule != nil ? toJSON(it.compliance_rule) : ""'
+      - id: cooldown_rule
+        expr: 'it.cooldown_rule != nil ? toJSON(it.cooldown_rule) : ""'
+      - id: advanced_rule
+        expr: 'it.advanced_rule != nil ? toJSON(it.advanced_rule) : ""'
+      - id: updated
+        expr: 'it.updated_at != nil ? epochMs(it.updated_at) : ""'
 
   - noun: sbom_score
     short_desc: The quality score of the SBOM of an orchestration, with its per-category checks.
@@ -1007,6 +1098,62 @@ commands:
       item_expr: it
       fields_subset: [name, version, purl, license, vulnerabilities, outdated, unmaintained, deprecated, eol_status, eol_score, latest_version, description]
 
+  - command: get scs_component:remediation
+    verb: get
+    noun: scs_component
+    noun_variant: remediation
+    short: "Get the safe upgrade version of a component and the dependencies it changes. Repository artifacts only: harness get scs_component:remediation <artifact_id>/<purl>"
+    handler_type: endpoint
+    id_formats: ["<artifact>/<purl...>"]
+    flags:
+      - name: target-version
+        description: Evaluate an upgrade to this specific version instead of the recommended one
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation
+      query_params:
+        purl: 'ctx.ids.purl != "" ? ctx.ids.purl : nil'
+        targetVersion: 'flags["target-version"] != "" ? flags["target-version"] : nil'
+      item_expr: it
+      fields_subset: [purl, current_version, recommended_version, remediation_warnings, dependency_changes, code_preview]
+
+  - command: list scs_remediation_pr
+    verb: list
+    noun: scs_remediation_pr
+    short: "List the remediation PRs of a repository artifact: harness list scs_remediation_pr <artifact_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact>"]
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation/pull-requests
+      items_expr: it.items ?? it
+      get_id_expr: it.id
+      paging:
+        paging_strategy: page_header
+        page_index_param: page
+        page_size_param: size
+        page_size_default: 10
+        page_size_max: 100
+      columns: [purl, current_version, target_version, status, pr_number, pr_url, created]
+
+  - command: create scs_remediation_pr
+    verb: create
+    noun: scs_remediation_pr
+    short: "Open a PR that upgrades a component of a repository artifact: harness create scs_remediation_pr <artifact_id>/<purl> --target-version <version>"
+    handler_type: endpoint
+    requires_id: true
+    id_formats: ["<artifact>/<purl...>"]
+    flags:
+      - name: target-version
+        description: "Version to upgrade to; see 'harness get scs_component:remediation' for the recommended one"
+        required: true
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation/create-pull-request
+      body_params:
+        purl: 'ctx.ids.purl != "" ? ctx.ids.purl : nil'
+        target_version: flags["target-version"]
+      item_expr: it
+
   - command: list scs_component:vulnerability
     verb: list
     noun: scs_component
@@ -1135,3 +1282,30 @@ commands:
     endpoint:
       path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/orchestration/{{ctx.id}}/sbom-scorecard
       item_expr: it
+
+  - command: get scs_auto_pr_config
+    verb: get
+    noun: scs_auto_pr_config
+    short: "Get the account-wide auto-PR configuration: harness get scs_auto_pr_config"
+    handler_type: endpoint
+    no_id: true
+    endpoint:
+      path: /gateway/ssca-manager/v1/ssca-config/auto-pr-config
+      query_params:
+        org_id: auth.org
+        project_id: auth.project
+      item_expr: it
+
+  - command: update scs_auto_pr_config
+    verb: update
+    noun: scs_auto_pr_config
+    short: "Replace the account-wide auto-PR configuration from a JSON file (start from 'harness get scs_auto_pr_config --format json'): harness update scs_auto_pr_config -f config.json"
+    handler_type: endpoint
+    no_id: true
+    endpoint:
+      method: PUT
+      path: /gateway/ssca-manager/v1/ssca-config/auto-pr-config
+      query_params:
+        org_id: auth.org
+        project_id: auth.project
+      file_body: required
