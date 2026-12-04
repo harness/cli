@@ -602,7 +602,7 @@ nouns:
         expr: 'it.updated_at != nil ? epochMs(it.updated_at) : ""'
 
   - noun: scs_auto_pr_config
-    short_desc: The project-level rules for automatically opening remediation PRs.
+    short_desc: The account-wide rules for automatically opening remediation PRs.
     noun_aliases: [scs_auto_pr_configs]
     fields:
       - id: enabled
@@ -612,19 +612,19 @@ nouns:
       - id: allow_override
         expr: it.allow_override
       - id: schedule
-        expr: it.auto_pr_schedule
+        expr: 'it.auto_pr_schedule != nil ? toJSON(it.auto_pr_schedule) : ""'
       - id: security_rule
-        expr: it.security_rule
+        expr: 'it.security_rule != nil ? toJSON(it.security_rule) : ""'
       - id: versioning_rule
-        expr: it.versioning_rule
+        expr: 'it.versioning_rule != nil ? toJSON(it.versioning_rule) : ""'
       - id: dependency_safety_rule
-        expr: it.dependency_safety_rule
+        expr: 'it.dependency_safety_rule != nil ? toJSON(it.dependency_safety_rule) : ""'
       - id: compliance_rule
-        expr: it.compliance_rule
+        expr: 'it.compliance_rule != nil ? toJSON(it.compliance_rule) : ""'
       - id: cooldown_rule
-        expr: it.cooldown_rule
+        expr: 'it.cooldown_rule != nil ? toJSON(it.cooldown_rule) : ""'
       - id: advanced_rule
-        expr: it.advanced_rule
+        expr: 'it.advanced_rule != nil ? toJSON(it.advanced_rule) : ""'
       - id: updated
         expr: 'it.updated_at != nil ? epochMs(it.updated_at) : ""'
 
@@ -1111,7 +1111,7 @@ commands:
     endpoint:
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation
       query_params:
-        purl: ctx.ids.purl
+        purl: 'ctx.ids.purl != "" ? ctx.ids.purl : nil'
         targetVersion: 'flags["target-version"] != "" ? flags["target-version"] : nil'
       item_expr: it
       fields_subset: [purl, current_version, recommended_version, remediation_warnings, dependency_changes, code_preview]
@@ -1122,7 +1122,7 @@ commands:
     short: "List the remediation PRs of a repository artifact: harness list scs_remediation_pr <artifact_id>"
     handler_type: endpoint
     requires_parentid: true
-    id_formats: ["<artifact...>"]
+    id_formats: ["<artifact>"]
     endpoint:
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation/pull-requests
       items_expr: it.items ?? it
@@ -1140,6 +1140,7 @@ commands:
     noun: scs_remediation_pr
     short: "Open a PR that upgrades a component of a repository artifact: harness create scs_remediation_pr <artifact_id>/<purl> --target-version <version>"
     handler_type: endpoint
+    requires_id: true
     id_formats: ["<artifact>/<purl...>"]
     flags:
       - name: target-version
@@ -1149,7 +1150,7 @@ commands:
       method: POST
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation/create-pull-request
       body_params:
-        purl: ctx.ids.purl
+        purl: 'ctx.ids.purl != "" ? ctx.ids.purl : nil'
         target_version: flags["target-version"]
       item_expr: it
 
@@ -1285,7 +1286,7 @@ commands:
   - command: get scs_auto_pr_config
     verb: get
     noun: scs_auto_pr_config
-    short: "Get the project's auto-PR configuration: harness get scs_auto_pr_config"
+    short: "Get the account-wide auto-PR configuration: harness get scs_auto_pr_config"
     handler_type: endpoint
     no_id: true
     endpoint:
@@ -1298,7 +1299,7 @@ commands:
   - command: update scs_auto_pr_config
     verb: update
     noun: scs_auto_pr_config
-    short: "Replace the project's auto-PR configuration from a JSON file (start from 'harness get scs_auto_pr_config --format json'): harness update scs_auto_pr_config -f config.json"
+    short: "Replace the account-wide auto-PR configuration from a JSON file (start from 'harness get scs_auto_pr_config --format json'): harness update scs_auto_pr_config -f config.json"
     handler_type: endpoint
     no_id: true
     endpoint:
