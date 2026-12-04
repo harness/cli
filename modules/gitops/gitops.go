@@ -71,6 +71,7 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterTextFormatter(importAgentSummaryFormatterID, formatGitopsAgentImportSummary)
 	reg.RegisterQueryParamsFn(metricsRangeFnID, metricsRangeParams)
 	reg.RegisterBodyFn(bulkSyncBodyFnID, bulkSyncBody)
+	reg.RegisterBodyTransformFn(repoCredUpdateMaskFnID, repoCredUpdateMask)
 }
 
 func executeGitopsAgentImport(ctx *cmdctx.Ctx) error {
