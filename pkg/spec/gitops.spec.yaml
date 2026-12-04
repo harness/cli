@@ -453,20 +453,19 @@ nouns:
         expr: it.credentials.url ?? it.repoCreds.url ?? ""
         width_max: 60
       - id: name
-        expr: it.repoCreds.name ?? ""
-        mutable_path: name
+        expr: it.credentials.name ?? it.repoCreds.name ?? ""
       - id: username
-        expr: it.repoCreds.username ?? ""
+        expr: it.credentials.username ?? it.repoCreds.username ?? ""
         mutable_path: username
       - id: password
-        expr: it.repoCreds.password ?? ""
+        expr: it.credentials.password ?? it.repoCreds.password ?? ""
         mutable_path: password
       - id: type
-        expr: it.repoCreds.type ?? ""
+        expr: it.credentials.type ?? it.repoCreds.type ?? ""
         mutable_path: type
       - id: enable_oci
         label: Enable OCI
-        expr: it.repoCreds.enableOCI ?? false
+        expr: it.credentials.enableOCI ?? it.repoCreds.enableOCI ?? false
         mutable_path: enableOCI
         field_type: bool
       - id: response
