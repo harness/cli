@@ -179,6 +179,8 @@ commands:
       query_params:
         perspectiveId: ctx.id
       file_body: optional
+      update_body_init:
+        uuid: ctx.id
       update_strategy: get-then-put
       update_body_pick: it.data
       item_expr: it.data
