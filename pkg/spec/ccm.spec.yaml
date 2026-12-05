@@ -89,10 +89,10 @@ commands:
     flags:
       - name: search
         description: Filter perspectives by name
-      - name: sort-type
+      - name: sort
         description: "Sort field: TIME, COST, NAME, LAST_UPDATED"
         completion_values: [TIME, COST, NAME, LAST_UPDATED]
-      - name: sort-order
+      - name: order
         description: "Sort direction: ASCENDING, DESCENDING"
         completion_values: [ASCENDING, DESCENDING]
       - name: cloud
@@ -115,8 +115,8 @@ commands:
       path: /ccm/api/perspective/getAllPerspectives
       query_params:
         searchKey: flags.search
-        sortType: flags["sort-type"]
-        sortOrder: flags["sort-order"]
+        sortType: flags.sort
+        sortOrder: flags.order
         cloudFilters: multiparam(flags.cloud)
         viewState: flags.state
         viewType: flags.type
@@ -230,13 +230,13 @@ commands:
     short: List perspective folders
     handler_type: endpoint
     flags:
-      - name: name-pattern
+      - name: search
         description: Only folders whose name contains this text
     endpoint:
       method: GET
       path: /ccm/api/perspectiveFolders
       query_params:
-        folderNamePattern: flags["name-pattern"]
+        folderNamePattern: flags.search
       items_expr: it.data
       get_id_expr: it.uuid
       paging:
@@ -340,18 +340,18 @@ commands:
         paging_strategy: flat_list
       columns: [id, name, folder, folder_id]
 
-  - command: execute perspective:move
-    verb: execute
+  - command: update perspective:move
+    verb: update
     noun: perspective
     noun_variant: move
     requires_id: true
-    short: "Move a perspective to a folder: harness execute perspective:move <id> --to-folder <folder_id> [--also <id>] [--with-budgets]"
+    short: "Move a perspective to a folder: harness update perspective:move <id> --to-folder <folder_id> [--perspective <id>] [--with-budgets]"
     handler_type: endpoint
     flags:
       - name: to-folder
         required: true
         description: Destination folder id
-      - name: also
+      - name: perspective
         is_multi: true
         comma_separated: true
         description: More perspective ids to move in the same call (repeatable or comma-separated)
@@ -363,7 +363,7 @@ commands:
       path: /ccm/api/perspectiveFolders/movePerspectives
       body_params:
         newFolderId: flags["to-folder"]
-        perspectiveIds: 'concat([ctx.id], flags.also ?? [])'
+        perspectiveIds: 'concat([ctx.id], flags.perspective ?? [])'
         moveAssociatedBudgets: 'flags["with-budgets"] ? true : nil'
       item_expr: it.data[0]
       text_header: "\nMoved perspective {{ctx.id}}\n"
