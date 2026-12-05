@@ -528,6 +528,19 @@ func validateEndpointConstraints(cs *spec.CommandSpec) error {
 			return err
 		}
 	}
+	if len(ep.UpdateBodyInit) > 0 {
+		if ep.FileBody == spec.FileBodyNone {
+			return fmt.Errorf("command %q: update_body_init requires file_body", cs.Command)
+		}
+		if ep.Method != "PUT" && ep.Method != "PATCH" {
+			return fmt.Errorf("command %q: update_body_init requires a PUT or PATCH method", cs.Command)
+		}
+		if ep.ContentType != "" && ep.ContentType != "application/json" ||
+			ep.FileBodyContentType != "" && ep.FileBodyContentType != "application/json" ||
+			ep.FileBodyWrapAsString != "" || ep.FileBodyYamlEnvelope != "" {
+			return fmt.Errorf("command %q: update_body_init requires a JSON -f body", cs.Command)
+		}
+	}
 	if len(ep.PatchAlwaysFields) > 0 && ep.UpdateStrategy != spec.UpdateStrategyGetThenPatch {
 		return fmt.Errorf("command %q: patch_always_fields requires update_strategy %q", cs.Command, spec.UpdateStrategyGetThenPatch)
 	}
