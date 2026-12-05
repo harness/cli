@@ -320,3 +320,49 @@ commands:
       path: /ccm/api/perspectiveFolders/{{ctx.id}}
       item_expr: it
       text_header: "\nDeleted perspective folder {{ctx.id}}\n"
+
+  - command: list perspective:in_folder
+    verb: list
+    noun: perspective
+    noun_variant: in_folder
+    requires_parentid: true
+    parentid_label: folder_id
+    short: "List the perspectives in a folder: harness list perspective:in_folder <folder_id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/perspectiveFolders/{{ctx.parentId}}/perspectives
+      items_expr: it.data
+      get_id_expr: it.uuid ?? it.id
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, folder, folder_id]
+
+  - command: execute perspective:move
+    verb: execute
+    noun: perspective
+    noun_variant: move
+    requires_id: true
+    short: "Move a perspective to a folder: harness execute perspective:move <id> --to-folder <folder_id> [--also <id>] [--with-budgets]"
+    handler_type: endpoint
+    flags:
+      - name: to-folder
+        required: true
+        description: Destination folder id
+      - name: also
+        is_multi: true
+        comma_separated: true
+        description: More perspective ids to move in the same call (repeatable or comma-separated)
+      - name: with-budgets
+        is_bool: true
+        description: Also move budgets associated with the perspectives
+    endpoint:
+      method: POST
+      path: /ccm/api/perspectiveFolders/movePerspectives
+      body_params:
+        newFolderId: flags["to-folder"]
+        perspectiveIds: 'concat([ctx.id], flags.also ?? [])'
+        moveAssociatedBudgets: 'flags["with-budgets"] ? true : nil'
+      item_expr: it.data[0]
+      text_header: "\nMoved perspective {{ctx.id}}\n"
+      fields_subset: [id, name, folder_id]
