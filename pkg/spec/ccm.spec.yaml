@@ -13,7 +13,8 @@ help_text: |
   and Kubernetes cost data, with a time range and a default grouping. Most
   CCM features are keyed off a perspective id, so start with `list perspective`.
 
-  Perspectives are organised into folders (`list perspective_folder`).
+  Perspectives are organised into folders (`list perspective_folder`); the
+  folder id appears on each perspective as `folder_id`.
 
   ### Nouns
 
@@ -55,6 +56,29 @@ nouns:
       - id: data_sources
         label: Data Sources
         expr: join(it.dataSources ?? [], ", ")
+
+  - noun: perspective_folder
+    short_desc: A folder that groups cost perspectives.
+    noun_aliases: [perspective_folders]
+    fields:
+      - id: id
+        expr: it.uuid
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: description
+        expr: it.description
+        width_max: 60
+      - id: pinned
+        expr: it.pinned ?? false
+      - id: tags
+        expr: join(it.tags ?? [], ", ")
+      - id: type
+        expr: it.viewType
+      - id: created
+        expr: epochMs(it.createdAt)
+      - id: updated
+        expr: epochMs(it.lastUpdatedAt)
 
 commands:
   - command: list perspective
@@ -197,3 +221,102 @@ commands:
       item_expr: it.data
       text_header: "\nCloned perspective {{ctx.id}}\n"
       fields_subset: [id, name, folder_id, type, state, time_range, granularity, group_by, data_sources]
+
+  - command: list perspective_folder
+    verb: list
+    noun: perspective_folder
+    short: List perspective folders
+    handler_type: endpoint
+    flags:
+      - name: name-pattern
+        description: Only folders whose name contains this text
+    endpoint:
+      method: GET
+      path: /ccm/api/perspectiveFolders
+      query_params:
+        folderNamePattern: flags["name-pattern"]
+      items_expr: it.data
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, description, pinned, type]
+
+  - command: create perspective_folder
+    verb: create
+    noun: perspective_folder
+    short: "Create a perspective folder: harness create perspective_folder --name <name> [--description <text>] [--tag <tag>]"
+    handler_type: endpoint
+    flags:
+      - name: name
+        required: true
+        description: Folder name (1-80 characters)
+      - name: description
+        description: Folder description
+      - name: tag
+        is_multi: true
+        comma_separated: true
+        description: Folder tag (repeatable or comma-separated)
+      - name: perspective
+        is_multi: true
+        comma_separated: true
+        description: Perspective id to move into the new folder (repeatable or comma-separated)
+      - name: budget
+        is_multi: true
+        comma_separated: true
+        description: Budget id to associate with the new folder (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /ccm/api/perspectiveFolders/create
+      body_params:
+        ceViewFolder.name: flags.name
+        ceViewFolder.description: 'flags.description != "" ? flags.description : nil'
+        ceViewFolder.tags: 'len(flags.tag) > 0 ? flags.tag : nil'
+        perspectiveIds: 'len(flags.perspective) > 0 ? flags.perspective : nil'
+        budgetIds: 'len(flags.budget) > 0 ? flags.budget : nil'
+      item_expr: it.data
+      text_header: "\nCreated perspective folder\n"
+
+  - command: update perspective_folder
+    verb: update
+    noun: perspective_folder
+    short: "Update a perspective folder: harness update perspective_folder <id> --name <name> [--description <text>] [--pinned] [--tag <tag>]"
+    long: |
+      Omitted description and tags are kept, but pinned is reset to false
+      unless --pinned is passed.
+    handler_type: endpoint
+    flags:
+      - name: name
+        required: true
+        description: Folder name (1-80 characters)
+      - name: description
+        description: Folder description
+      - name: pinned
+        is_bool: true
+        description: Pin the folder
+      - name: tag
+        is_multi: true
+        comma_separated: true
+        description: Folder tag (repeatable or comma-separated)
+    endpoint:
+      method: PUT
+      path: /ccm/api/perspectiveFolders
+      body_params:
+        uuid: ctx.id
+        name: flags.name
+        description: 'flags.description != "" ? flags.description : nil'
+        pinned: 'flags.pinned ? true : nil'
+        tags: 'len(flags.tag) > 0 ? flags.tag : nil'
+      item_expr: it.data
+      text_header: "\nUpdated perspective folder {{ctx.id}}\n"
+
+  - command: delete perspective_folder
+    verb: delete
+    noun: perspective_folder
+    confirm_mode: prompt
+    short: "Delete a perspective folder: harness delete perspective_folder <id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/perspectiveFolders/{{ctx.id}}
+      item_expr: it
+      text_header: "\nDeleted perspective folder {{ctx.id}}\n"
