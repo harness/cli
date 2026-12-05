@@ -1,0 +1,119 @@
+spec_version: 1
+module_type: builtin
+module_desc: Harness Cloud Cost Management — perspectives, budgets, anomalies, recommendations and cloud spend analysis
+help_text: |
+  ## Cloud Cost Management (ccm)
+
+  CCM shows where cloud spend goes and who owns it. All commands are account
+  scoped.
+
+  ### Domain Model
+
+  A perspective is a saved cost view: a set of filter rules over your cloud
+  and Kubernetes cost data, with a time range and a default grouping. Most
+  CCM features are keyed off a perspective id, so start with `list perspective`.
+
+  Perspectives are organised into folders (`list perspective_folder`).
+
+  ### Nouns
+
+  {{nouns}}
+
+nouns:
+  - noun: perspective
+    short_desc: A saved cloud cost view with filter rules, a time range and a grouping.
+    noun_aliases: [perspectives]
+    fields:
+      - id: id
+        expr: it.uuid ?? it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: folder
+        label: Folder
+        expr: it.folderName
+      - id: folder_id
+        label: Folder ID
+        expr: it.folderId
+      - id: type
+        expr: it.viewType
+      - id: state
+        expr: it.viewState
+      - id: time_range
+        label: Time Range
+        expr: it.viewTimeRange.viewTimeRangeType
+      - id: granularity
+        expr: it.viewVisualization.granularity
+      - id: group_by
+        label: Group By
+        expr: it.viewVisualization.groupBy.fieldName
+      - id: data_sources
+        label: Data Sources
+        expr: join(it.dataSources ?? [], ", ")
+
+commands:
+  - command: list perspective
+    verb: list
+    noun: perspective
+    short: List cost perspectives
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Filter perspectives by name
+      - name: sort-type
+        description: "Sort field: TIME, COST, CLUSTER_COST, NAME, LAST_UPDATED"
+        completion_values: [TIME, COST, CLUSTER_COST, NAME, LAST_UPDATED]
+      - name: sort-order
+        description: "Sort direction: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+      - name: cloud
+        is_multi: true
+        comma_separated: true
+        description: "Cloud provider filter (repeatable or comma-separated): AWS, GCP, AZURE, CLUSTER, DEFAULT"
+        completion_values: [AWS, GCP, AZURE, CLUSTER, DEFAULT]
+      - name: state
+        description: "Perspective state: DRAFT, COMPLETED"
+        completion_values: [DRAFT, COMPLETED]
+      - name: type
+        description: "Perspective type: SAMPLE, CUSTOMER, DEFAULT"
+        completion_values: [SAMPLE, CUSTOMER, DEFAULT]
+      - name: ids
+        is_multi: true
+        comma_separated: true
+        description: Only these perspective ids (repeatable or comma-separated)
+    endpoint:
+      method: GET
+      path: /ccm/api/perspective/getAllPerspectives
+      query_params:
+        searchKey: flags.search
+        sortType: flags["sort-type"]
+        sortOrder: flags["sort-order"]
+        cloudFilters: multiparam(flags.cloud)
+        viewState: flags.state
+        viewType: flags.type
+        viewIds: multiparam(flags.ids)
+      items_expr: it.data.views
+      get_id_expr: it.id
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_index_param: pageNo
+        page_size_param: pageSize
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.data.totalCount
+      columns: [id, name, folder, folder_id]
+
+  - command: get perspective
+    verb: get
+    noun: perspective
+    short: "Get a cost perspective: harness get perspective <id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/perspective
+      query_params:
+        perspectiveId: ctx.id
+      item_expr: it.data
+      yaml_pick_expr: it.data
+      fields_subset: [id, name, folder_id, type, state, time_range, granularity, group_by, data_sources]
