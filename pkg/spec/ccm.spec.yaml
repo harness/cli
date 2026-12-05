@@ -29,21 +29,26 @@ nouns:
       - id: name
         expr: it.name
         width_max: 50
+        mutable_path: name
       - id: folder
         label: Folder
         expr: it.folderName
       - id: folder_id
         label: Folder ID
         expr: it.folderId
+        mutable_path: folderId
       - id: type
         expr: it.viewType
       - id: state
         expr: it.viewState
+        mutable_path: viewState
       - id: time_range
         label: Time Range
         expr: it.viewTimeRange.viewTimeRangeType
+        mutable_path: viewTimeRange.viewTimeRangeType
       - id: granularity
         expr: it.viewVisualization.granularity
+        mutable_path: viewVisualization.granularity
       - id: group_by
         label: Group By
         expr: it.viewVisualization.groupBy.fieldName
@@ -116,4 +121,79 @@ commands:
         perspectiveId: ctx.id
       item_expr: it.data
       yaml_pick_expr: it.data
+      fields_subset: [id, name, folder_id, type, state, time_range, granularity, group_by, data_sources]
+
+  - command: create perspective
+    verb: create
+    noun: perspective
+    short: "Create a cost perspective from a file: harness create perspective -f perspective.yaml"
+    long: |
+      The file holds the full perspective definition: name, viewRules (filter
+      rules), viewVisualization (granularity, groupBy, chartType),
+      viewTimeRange, dataSources and viewPreferences. Rules in a perspective are
+      OR-ed; the conditions inside one rule are AND-ed.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/perspective
+      file_body: required
+      item_expr: it.data
+      text_header: "\nCreated perspective\n"
+      fields_subset: [id, name, folder_id, type, state, time_range, granularity, group_by, data_sources]
+
+  - command: update perspective
+    verb: update
+    noun: perspective
+    short: "Update a cost perspective: harness update perspective <id> --set name=<name>, or -f perspective.yaml for a full replace"
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+      del: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/perspective
+      query_params:
+        perspectiveId: ctx.id
+      file_body: optional
+      update_strategy: get-then-put
+      update_body_pick: it.data
+      item_expr: it.data
+      text_header: "\nUpdated perspective {{ctx.id}}\n"
+      fields_subset: [id, name, folder_id, type, state, time_range, granularity, group_by, data_sources]
+
+  - command: delete perspective
+    verb: delete
+    noun: perspective
+    confirm_mode: prompt
+    short: "Delete a cost perspective: harness delete perspective <id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/perspective
+      query_params:
+        perspectiveId: ctx.id
+      item_expr: it
+      text_header: "\nDeleted perspective {{ctx.id}}\n"
+
+  - command: execute perspective:clone
+    verb: execute
+    noun: perspective
+    noun_variant: clone
+    requires_id: true
+    short: "Clone a cost perspective: harness execute perspective:clone <id> --name <clone name> [--folder <folder id>]"
+    handler_type: endpoint
+    flags:
+      - name: name
+        required: true
+        description: Name for the cloned perspective
+      - name: folder
+        description: Folder id to place the clone in (defaults to the source folder)
+    endpoint:
+      method: POST
+      path: /ccm/api/perspective/clone/{{ctx.id}}
+      query_params:
+        cloneName: flags.name
+        destinationFolderId: 'flags.folder != "" ? flags.folder : nil'
+      item_expr: it.data
+      text_header: "\nCloned perspective {{ctx.id}}\n"
       fields_subset: [id, name, folder_id, type, state, time_range, granularity, group_by, data_sources]
