@@ -2532,3 +2532,52 @@ func TestCallEndpointFull_OctetStreamFileBody(t *testing.T) {
 		}
 	})
 }
+
+func TestCallEndpointFull_UpdateBodyInit(t *testing.T) {
+	tests := []struct {
+		name      string
+		file      string
+		init      map[string]string
+		wrap      string
+		wantErr   string
+		wantInner string // dot-path checked in the sent body (or inner wrapped object)
+		wantVal   any
+	}{
+		{name: "fills_missing_path", file: `{"name":"p"}`, init: map[string]string{"uuid": "ctx.id"}, wantInner: "uuid", wantVal: "abc"},
+		{name: "fills_null_path", file: `{"uuid":null}`, init: map[string]string{"uuid": "ctx.id"}, wantInner: "uuid", wantVal: "abc"},
+		{name: "equal_value_kept", file: `{"uuid":"abc"}`, init: map[string]string{"uuid": "ctx.id"}, wantInner: "uuid", wantVal: "abc"},
+		{name: "conflict_rejected", file: `{"uuid":"other"}`, init: map[string]string{"uuid": "ctx.id"}, wantErr: `uuid "other"`},
+		{name: "nested_path_created", file: `{"name":"p"}`, init: map[string]string{"meta.uuid": "ctx.id"}, wantInner: "meta.uuid", wantVal: "abc"},
+		{name: "wrapped_body_checked_inside", file: `{"view":{"uuid":"other"}}`, wrap: "view", init: map[string]string{"uuid": "ctx.id"}, wantErr: `uuid "other"`},
+		{name: "wrapped_body_filled_inside", file: `{"view":{"name":"p"}}`, wrap: "view", init: map[string]string{"uuid": "ctx.id"}, wantInner: "uuid", wantVal: "abc"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, cap := captureServer(t, `{}`)
+			ctx := testCtx(srv.URL, map[string]any{"file": tempFile(t, tc.file, ".json")})
+			ctx.Id = "abc"
+			ep := &spec.EndpointSpec{Path: "/x", Method: "PUT", FileBody: spec.FileBodyOptional, UpdateBodyInit: tc.init, UpdateBodyWrap: tc.wrap}
+
+			_, _, err := callEndpointFull(ctx, ep, nil)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want containing %q", err, tc.wantErr)
+				}
+				if cap.method != "" {
+					t.Fatalf("request was sent despite conflict: %s", cap.body)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			m := bodyMap(t, cap.body)
+			if tc.wrap != "" {
+				m, _ = m[tc.wrap].(map[string]any)
+			}
+			if got := getDotPathValue(m, tc.wantInner); got != tc.wantVal {
+				t.Fatalf("%s = %v, want %v (body %s)", tc.wantInner, got, tc.wantVal, cap.body)
+			}
+		})
+	}
+}
