@@ -90,8 +90,8 @@ commands:
       - name: search
         description: Filter perspectives by name
       - name: sort-type
-        description: "Sort field: TIME, COST, CLUSTER_COST, NAME, LAST_UPDATED"
-        completion_values: [TIME, COST, CLUSTER_COST, NAME, LAST_UPDATED]
+        description: "Sort field: TIME, COST, NAME, LAST_UPDATED"
+        completion_values: [TIME, COST, NAME, LAST_UPDATED]
       - name: sort-order
         description: "Sort direction: ASCENDING, DESCENDING"
         completion_values: [ASCENDING, DESCENDING]
