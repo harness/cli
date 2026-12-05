@@ -860,3 +860,34 @@ func TestValidateEndpointConstraints_OctetStream(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateEndpointConstraints_UpdateBodyInit(t *testing.T) {
+	tests := []struct {
+		name    string
+		ep      *spec.EndpointSpec
+		wantErr string
+	}{
+		{"requires_file_body", &spec.EndpointSpec{Method: "PUT", UpdateBodyInit: map[string]string{"id": "ctx.id"}}, "requires file_body"},
+		{"requires_put_or_patch", &spec.EndpointSpec{Method: "POST", FileBody: spec.FileBodyOptional, UpdateBodyInit: map[string]string{"id": "ctx.id"}}, "PUT or PATCH"},
+		{"requires_json_body", &spec.EndpointSpec{Method: "PUT", FileBody: spec.FileBodyOptional, FileBodyWrapAsString: "yaml", UpdateBodyInit: map[string]string{"id": "ctx.id"}}, "JSON -f body"},
+		{"valid", &spec.EndpointSpec{Method: "PUT", FileBody: spec.FileBodyOptional, UpdateBodyInit: map[string]string{"id": "ctx.id"}}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cs := &spec.CommandSpec{
+				Command: "update thing", Verb: VerbUpdate, VerbHandler: VerbUpdate, Noun: "thing", Module: "test",
+				HandlerType: spec.HandlerEndpoint, Endpoint: tc.ep,
+			}
+			err := validateEndpointConstraints(cs)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
