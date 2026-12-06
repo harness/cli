@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/expr-lang/expr"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/harness/cli/v3/pkg/client"
@@ -714,8 +715,11 @@ func applyUpdateBodyInit(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, body string) (s
 	env := exprenv.Make(ctx)
 	paths := slices.Sorted(maps.Keys(ep.UpdateBodyInit))
 	for _, path := range paths {
-		want, ok := exprenv.EvalExprAny(env, ep.UpdateBodyInit[path])
-		if !ok {
+		want, err := evalUpdateBodyInit(env, ep.UpdateBodyInit[path])
+		if err != nil {
+			return "", fmt.Errorf("update_body_init %s: %w", path, err)
+		}
+		if want == nil {
 			continue
 		}
 		have, present := getDotPathValuePresent(target, path)
@@ -732,6 +736,15 @@ func applyUpdateBodyInit(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, body string) (s
 		return "", err
 	}
 	return string(out), nil
+}
+
+// evalUpdateBodyInit returns an error for a failing expression so a broken guard cannot silently skip.
+func evalUpdateBodyInit(env map[string]any, s string) (any, error) {
+	program, err := expr.Compile(s, expr.Env(env), expr.AsAny())
+	if err != nil {
+		return nil, err
+	}
+	return expr.Run(program, env)
 }
 
 // unwrapIfAlreadyWrapped guards against double-wrapping when the -f file is a full
