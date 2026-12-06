@@ -695,12 +695,11 @@ func TestValidatePaging(t *testing.T) {
 		{
 			name:       "page_params_in body on page_header",
 			pg:         &spec.PagingSpec{PagingStrategy: spec.PagingStrategyPageHeader, PageParamsIn: spec.PageParamsInBody, PageSizeMax: 100, PageSizeDefault: 20, PageIndexParam: "p", PageSizeParam: "s"},
-			wantErrSub: "only supported by page_index",
+			wantErrSub: "only supported by page_index and offset_limit",
 		},
 		{
-			name:       "page_params_in body on offset_limit",
-			pg:         &spec.PagingSpec{PagingStrategy: spec.PagingStrategyOffsetLimit, PageParamsIn: spec.PageParamsInBody, PageSizeMax: 100},
-			wantErrSub: "only supported by page_index",
+			name: "offset_limit body mode passes",
+			pg:   &spec.PagingSpec{PagingStrategy: spec.PagingStrategyOffsetLimit, PageParamsIn: spec.PageParamsInBody, PageSizeMax: 100},
 		},
 		{
 			name:       "invalid page_params_in value",
@@ -710,7 +709,7 @@ func TestValidatePaging(t *testing.T) {
 		{
 			name:       "page_params_in body on flat_list",
 			pg:         &spec.PagingSpec{PagingStrategy: spec.PagingStrategyFlatList, PageParamsIn: spec.PageParamsInBody},
-			wantErrSub: "only supported by page_index",
+			wantErrSub: "only supported by page_index and offset_limit",
 		},
 		{
 			name:       "invalid page_params_in value on flat_list",

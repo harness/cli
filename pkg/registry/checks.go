@@ -618,8 +618,8 @@ func validatePageParamsIn(command string, pg *spec.PagingSpec) error {
 	switch pg.PageParamsIn {
 	case "", spec.PageParamsInQuery:
 	case spec.PageParamsInBody:
-		if pg.PagingStrategy != spec.PagingStrategyPageIndex {
-			return fmt.Errorf("command %q: page_params_in: body is only supported by page_index paging", command)
+		if pg.PagingStrategy != spec.PagingStrategyPageIndex && pg.PagingStrategy != spec.PagingStrategyOffsetLimit {
+			return fmt.Errorf("command %q: page_params_in: body is only supported by page_index and offset_limit paging", command)
 		}
 	default:
 		return fmt.Errorf("command %q: invalid page_params_in %q (must be \"query\" or \"body\")", command, pg.PageParamsIn)
