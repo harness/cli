@@ -16,6 +16,9 @@ help_text: |
   Perspectives are organised into folders (`list perspective_folder`); the
   folder id appears on each perspective as `folder_id`.
 
+  A perspective report (`list perspective_report`) is a scheduled email of a
+  perspective's costs to a list of recipients.
+
   ### Nouns
 
   {{nouns}}
@@ -79,6 +82,42 @@ nouns:
         expr: epochMs(it.createdAt)
       - id: updated
         expr: epochMs(it.lastUpdatedAt)
+
+  - noun: perspective_report
+    short_desc: A scheduled email report of one or more cost perspectives.
+    noun_aliases: [perspective_reports]
+    fields:
+      - id: id
+        expr: it.uuid
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: perspective_id
+        label: Perspective ID
+        expr: it.perspectiveId ?? join(it.viewsId ?? [], ", ")
+      - id: perspective
+        expr: it.perspectiveName
+      - id: enabled
+        expr: it.enabled
+      - id: schedule
+        expr: it.userCron
+      - id: timezone
+        expr: it.userCronTimeZone
+      - id: recipients
+        expr: join(it.recipients ?? [], ", ")
+        width_max: 50
+      - id: next_run
+        label: Next Run
+        expr: epochMs(it.nextExecution)
+
+  - noun: perspective_cost
+    short_desc: Cost of a perspective in one period.
+    noun_aliases: [perspective_costs]
+    fields:
+      - id: time
+        expr: epochMs(it.time)
+      - id: cost
+        expr: it.value
 
 commands:
   - command: list perspective
@@ -368,3 +407,179 @@ commands:
       item_expr: it.data[0]
       text_header: "\nMoved perspective {{ctx.id}}\n"
       fields_subset: [id, name, folder_id]
+
+  - command: get perspective:last_period_cost
+    verb: get
+    noun: perspective
+    noun_variant: last_period_cost
+    fields_noun: perspective_cost
+    requires_id: true
+    short: "Cost of a perspective in the period before a start time: harness get perspective:last_period_cost <id> --period <period> --start-time <epoch ms>"
+    handler_type: endpoint
+    flags:
+      - name: period
+        required: true
+        description: "Period length: DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY"
+        completion_values: [DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY]
+      - name: start-time
+        required: true
+        description: Start of the current period, in epoch milliseconds
+    endpoint:
+      method: GET
+      path: /ccm/api/perspective/lastPeriodCost
+      query_params:
+        perspectiveId: ctx.id
+        period: flags.period
+        startTime: flags["start-time"]
+      item_expr: '{"value": it.data}'
+      fields_subset: [cost]
+
+  - command: list perspective:cost_history
+    verb: list
+    noun: perspective
+    noun_variant: cost_history
+    fields_noun: perspective_cost
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "Cost of a perspective per month over the last year: harness list perspective:cost_history <id> --start-time <epoch ms>"
+    long: |
+      Only --period YEARLY with --breakdown MONTHLY returned data when tested
+      (twelve monthly points); other combinations return no rows.
+    handler_type: endpoint
+    flags:
+      - name: period
+        description: "Period length: DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY"
+        default: YEARLY
+        completion_values: [DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY]
+      - name: start-time
+        required: true
+        description: Start of the current period, in epoch milliseconds
+      - name: type
+        description: "Budget type the history is computed for. The API documents only PREVIOUS_PERIOD_SPEND; the other values were accepted when tested: SPECIFIED_AMOUNT, PREVIOUS_MONTH_SPEND, PREVIOUS_PERIOD_SPEND"
+        default: PREVIOUS_PERIOD_SPEND
+        completion_values: [SPECIFIED_AMOUNT, PREVIOUS_MONTH_SPEND, PREVIOUS_PERIOD_SPEND]
+      - name: breakdown
+        description: "Breakdown: MONTHLY, YEARLY"
+        default: MONTHLY
+        completion_values: [MONTHLY, YEARLY]
+    endpoint:
+      method: GET
+      path: /ccm/api/perspective/lastYearMonthlyCost
+      query_params:
+        perspectiveId: ctx.parentId
+        period: flags.period
+        startTime: flags["start-time"]
+        type: flags.type
+        breakdown: flags.breakdown
+      items_expr: it.data
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [time, cost]
+
+  - command: list perspective_report
+    verb: list
+    noun: perspective_report
+    short: List scheduled perspective reports
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Only reports whose name contains this text
+      - name: perspective
+        is_multi: true
+        comma_separated: true
+        description: Only reports of these perspective ids (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /ccm/api/perspectiveReport/getAllReports
+      body_params:
+        searchText: 'flags.search != "" ? flags.search : nil'
+        perspectiveIds: 'len(flags.perspective) > 0 ? flags.perspective : nil'
+      items_expr: it.data.ceReportSchedules
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: offset
+        page_size_param: limit
+        page_size_max: 100
+        total_expr: it.data.totalCount
+        countable: true
+      columns: [id, name, perspective_id, schedule, enabled, recipients]
+
+  - command: get perspective_report
+    verb: get
+    noun: perspective_report
+    short: "Get a scheduled perspective report: harness get perspective_report <id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/perspectiveReport/{{auth.account}}
+      query_params:
+        reportId: ctx.id
+      item_expr: it.data[0]
+      yaml_pick_expr: it.data[0]
+
+  - command: create perspective_report
+    verb: create
+    noun: perspective_report
+    short: "Create a scheduled perspective report from a file: harness create perspective_report -f report.yaml"
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/perspectiveReport/{{auth.account}}
+      file_body: required
+      item_expr: it.data[0]
+      text_header: "\nCreated perspective report\n"
+
+  - command: update perspective_report
+    verb: update
+    noun: perspective_report
+    short: "Replace a scheduled perspective report from a file: harness update perspective_report <id> -f report.yaml"
+    long: |
+      The file holds the full report definition (see get perspective_report
+      --format yaml). The update is a full replace and does not merge with the
+      stored report.
+    handler_type: endpoint
+    endpoint:
+      method: PUT
+      path: /ccm/api/perspectiveReport/{{auth.account}}
+      file_body: required
+      update_body_init:
+        uuid: ctx.id
+      item_expr: it.data[0]
+      text_header: "\nUpdated perspective report {{ctx.id}}\n"
+
+  - command: delete perspective_report
+    verb: delete
+    noun: perspective_report
+    confirm_mode: prompt
+    short: "Delete a scheduled perspective report: harness delete perspective_report <id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/perspectiveReport/{{auth.account}}
+      query_params:
+        reportId: ctx.id
+      item_expr: it
+      text_header: "\nDeleted perspective report {{ctx.id}}\n"
+
+  - command: execute perspective_report:send
+    verb: execute
+    noun: perspective_report
+    noun_variant: send
+    requires_id: true
+    short: "Email a scheduled report to its recipients now: harness execute perspective_report:send <id> --perspective <perspective_id>"
+    handler_type: endpoint
+    flags:
+      - name: perspective
+        required: true
+        description: Perspective id the report belongs to
+    endpoint:
+      method: POST
+      path: /ccm/api/perspectiveReport/sendMail
+      body_params:
+        reportId: ctx.id
+        perspectiveId: flags.perspective
+      item_expr: it
+      text_header: "\nSent perspective report {{ctx.id}}\n"
