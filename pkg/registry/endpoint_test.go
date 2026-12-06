@@ -2549,6 +2549,9 @@ func TestCallEndpointFull_UpdateBodyInit(t *testing.T) {
 		{name: "conflict_rejected", file: `{"uuid":"other"}`, init: map[string]string{"uuid": "ctx.id"}, wantErr: `uuid "other"`},
 		{name: "nested_path_created", file: `{"name":"p"}`, init: map[string]string{"meta.uuid": "ctx.id"}, wantInner: "meta.uuid", wantVal: "abc"},
 		{name: "wrapped_body_checked_inside", file: `{"view":{"uuid":"other"}}`, wrap: "view", init: map[string]string{"uuid": "ctx.id"}, wantErr: `uuid "other"`},
+		{name: "unresolvable_expression_rejected", file: `{"uuid":"other"}`, init: map[string]string{"uuid": "ctx.id.nope.x()"}, wantErr: "update_body_init uuid"},
+		{name: "syntax_error_rejected", file: `{"uuid":"other"}`, init: map[string]string{"uuid": "ctx.("}, wantErr: "update_body_init uuid"},
+		{name: "nil_expression_skipped", file: `{"uuid":"other"}`, init: map[string]string{"uuid": "nil"}, wantInner: "uuid", wantVal: "other"},
 		{name: "wrapped_body_filled_inside", file: `{"view":{"name":"p"}}`, wrap: "view", init: map[string]string{"uuid": "ctx.id"}, wantInner: "uuid", wantVal: "abc"},
 	}
 	for _, tc := range tests {
