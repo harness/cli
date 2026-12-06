@@ -637,6 +637,10 @@ type EndpointSpec struct {
 	// initial object before --set mutations are applied. Used to inject required fields
 	// like identifier and name defaults. e.g. {"identifier": "ctx.id", "name": "coalesce(setArgs.name, ctx.id)"}
 	CreateBodyInit map[string]string `yaml:"create_body_init,omitempty"`
+	// UpdateBodyInit is a map of dot-path → expr-lang expression applied to the -f body of a PUT/PATCH.
+	// A missing path is set to the expression's value; a path that already holds a different value
+	// fails the command. e.g. {"uuid": "ctx.id"} keeps the file's uuid in step with the id argument.
+	UpdateBodyInit map[string]string `yaml:"update_body_init,omitempty"`
 	// CreateBodyWrap is the key name used to wrap the body before POST.
 	// e.g. "project" → POST body becomes {"project": <mutated object>}
 	CreateBodyWrap string `yaml:"create_body_wrap,omitempty"`
