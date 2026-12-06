@@ -435,7 +435,7 @@ type PagingSpec struct {
 	PageSizeDefault int    `yaml:"page_size_default,omitempty"` // default page size (e.g. 50)
 	PageSizeMax     int    `yaml:"page_size_max,omitempty"`     // max page size the API accepts (e.g. 100)
 
-	// PageParamsIn selects where page_index writes its index and size params:
+	// PageParamsIn selects where page_index and offset_limit write their index and size params:
 	// PageParamsInQuery (default) or PageParamsInBody (JSON request body).
 	PageParamsIn string `yaml:"page_params_in,omitempty"`
 

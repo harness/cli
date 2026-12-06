@@ -89,3 +89,41 @@ func TestPageIndexInjectPaging_QueryModeLeavesBodyAlone(t *testing.T) {
 		t.Fatalf("query params = %v, want %v", req.QueryParams, want)
 	}
 }
+
+func TestOffsetLimitInjectPaging_BodyMode(t *testing.T) {
+	pg := &spec.PagingSpec{
+		PagingStrategy: spec.PagingStrategyOffsetLimit,
+		PageParamsIn:   spec.PageParamsInBody,
+		PageSizeParam:  "limit",
+		PageSizeMax:    10,
+	}
+	tests := []struct {
+		name       string
+		body       any
+		start      int
+		count      int
+		wantOffset int
+		wantLimit  int
+	}{
+		{"keeps filters and writes item offset", map[string]any{"searchText": "keep", "offset": 99}, 25, 5, 25, 5},
+		{"limit capped at page_size_max", map[string]any{}, 20, 50, 20, 10},
+		{"nil body becomes an object", nil, 0, 10, 0, 10},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &client.Request{Body: tc.body}
+			offsetLimitStrategy{}.InjectPaging(req, pg, tc.start, tc.count)
+
+			body, _ := req.Body.(map[string]any)
+			if body["offset"] != tc.wantOffset || body["limit"] != tc.wantLimit {
+				t.Fatalf("body = %v, want offset=%d limit=%d", req.Body, tc.wantOffset, tc.wantLimit)
+			}
+			if tc.name == "keeps filters and writes item offset" && body["searchText"] != "keep" {
+				t.Fatalf("body = %v, filter dropped", req.Body)
+			}
+			if len(req.QueryParams) != 0 {
+				t.Fatalf("query params = %v, want none in body mode", req.QueryParams)
+			}
+		})
+	}
+}
