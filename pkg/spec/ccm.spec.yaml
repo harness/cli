@@ -455,8 +455,8 @@ commands:
         required: true
         description: Start of the current period, in epoch milliseconds
       - name: type
-        description: "Budget type the history is computed for: SPECIFIED_AMOUNT, PREVIOUS_MONTH_SPEND, PREVIOUS_PERIOD_SPEND"
-        default: SPECIFIED_AMOUNT
+        description: "Budget type the history is computed for. The API documents only PREVIOUS_PERIOD_SPEND; the other values were accepted when tested: SPECIFIED_AMOUNT, PREVIOUS_MONTH_SPEND, PREVIOUS_PERIOD_SPEND"
+        default: PREVIOUS_PERIOD_SPEND
         completion_values: [SPECIFIED_AMOUNT, PREVIOUS_MONTH_SPEND, PREVIOUS_PERIOD_SPEND]
       - name: breakdown
         description: "Breakdown: MONTHLY, YEARLY"
@@ -472,6 +472,7 @@ commands:
         type: flags.type
         breakdown: flags.breakdown
       items_expr: it.data
+      get_id_expr: "-"
       paging:
         paging_strategy: flat_list
       columns: [time, cost]
