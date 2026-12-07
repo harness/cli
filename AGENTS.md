@@ -267,7 +267,7 @@ Do not add tests for mechanical pass-through or framework guarantees (e.g. Cobra
 | `platform.spec.yaml` | Platform resources (projects, orgs, etc.) |
 | `pipeline.spec.yaml` | CI/CD pipelines |
 | `core.spec.yaml` | Core resources |
-| `ci.spec.yaml` | execute local_annotation; execute error:validate, error:evaluate; execute coverage:analyze, coverage:upload, coverage:wait_until; push managed_artifact; pull managed_artifact |
+| `ci.spec.yaml` | execute local_annotation; execute error:validate, error:evaluate; execute coverage:analyze, coverage:upload, coverage:wait_until; push pipeline_artifact; pull pipeline_artifact |
 
 ## Security — never put real credentials in code or comments
 
