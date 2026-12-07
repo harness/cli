@@ -860,9 +860,10 @@ commands:
   - command: create ccm_budget
     verb: create
     noun: ccm_budget
-    short: "Create a perspective budget: harness create ccm_budget --set name=<n> --set perspective_id=<id> --set period=MONTHLY --set start_time=<epoch ms> --set amount=500"
+    short: "Create a perspective budget: harness create ccm_budget --set name=<n> --set perspective_id=<id> --set folder_id=<id> --set period=MONTHLY --set start_time=<epoch ms> --set amount=500"
     long: |
-      Fields are given with --set (see --list-fields). type defaults to
+      Fields are given with --set (see --list-fields). perspective_id,
+      folder_id, period and start_time are required. type defaults to
       SPECIFIED_AMOUNT. period (DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY) and
       start_time can only be set at creation. Alert thresholds are added
       afterwards with update ccm_budget:alert.
@@ -926,8 +927,9 @@ commands:
     noun: ccm_budget
     noun_variant: move
     fields_noun: ccm_budget_move_result
-    no_id: true
-    short: "Move budgets to a folder: harness update ccm_budget:move --budget-id <id> --folder <folder_id>"
+    requires_id: true
+    id_label: folder_id
+    short: "Move budgets to a folder: harness update ccm_budget:move <folder_id> --budget-id <id>"
     handler_type: endpoint
     flags:
       - name: budget-id
@@ -935,16 +937,13 @@ commands:
         is_multi: true
         comma_separated: true
         description: Budget ids to move (repeatable or comma-separated)
-      - name: folder
-        required: true
-        description: Id of the destination folder
     endpoint:
       method: POST
       path: /ccm/api/budgets/moveBudgets
       body_params:
-        newFolderId: flags.folder
+        newFolderId: ctx.id
         budgetIds: 'flags["budget-id"]'
-      item_expr: '{"moved": it.data, "requested": len(flags["budget-id"]), "folder": flags.folder}'
+      item_expr: '{"moved": it.data, "requested": len(flags["budget-id"]), "folder": ctx.id}'
       text_header: "\nMoved budgets\n"
 
   - command: execute ccm_budget:bulk_delete
