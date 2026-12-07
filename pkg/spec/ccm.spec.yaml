@@ -135,11 +135,23 @@ nouns:
       - id: perspective_id
         label: Perspective ID
         expr: it.perspectiveId ?? join(it.scope.entityIds ?? [], ", ")
+        mutable_path: scope.viewId
+        mutable_on: create
       - id: folder_id
         label: Folder ID
         expr: it.folderId
+        mutable_path: folderId
+        mutable_on: create
       - id: period
         expr: it.period
+        mutable_path: period
+        mutable_on: create
+      - id: start_time
+        label: Start Time
+        expr: it.startTime
+        mutable_path: startTime
+        field_type: int
+        mutable_on: create
       - id: type
         expr: it.type
         mutable_path: type
@@ -846,21 +858,24 @@ commands:
   - command: create ccm_budget
     verb: create
     noun: ccm_budget
-    short: "Create a cost budget from a file: harness create ccm_budget -f budget.yaml"
+    short: "Create a perspective budget: harness create ccm_budget --set name=<n> --set perspective_id=<id> --set period=MONTHLY --set start_time=<epoch ms> --set amount=500"
     long: |
-      The file holds the budget definition: name, type (SPECIFIED_AMOUNT,
-      PREVIOUS_MONTH_SPEND, PREVIOUS_PERIOD_SPEND), budgetAmount, period,
-      startTime (epoch ms), growthRate, scope ({type: PERSPECTIVE, viewId,
-      viewName}), folderId, alertThresholds and notification recipients.
+      Fields are given with --set (see --list-fields). type defaults to
+      SPECIFIED_AMOUNT. period (DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY) and
+      start_time can only be set at creation. Alert thresholds are added
+      afterwards with update ccm_budget:alert.
     handler_type: endpoint
+    flags_builtin:
+      set: true
     endpoint:
       method: POST
       path: /ccm/api/budgets
-      file_body: required
       create_strategy: set-fields
       create_body_init:
         accountId: auth.account
         isNgBudget: "true"
+        type: '"SPECIFIED_AMOUNT"'
+        scope.type: '"PERSPECTIVE"'
       item_expr: '{"id": it.data}'
       text_header: "\nCreated budget\n"
       fields_subset: [id]
