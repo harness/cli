@@ -6,6 +6,7 @@ package endpoint
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/client"
@@ -387,5 +388,59 @@ func TestFetchRange_EmptyPagesResetWhenItemsReturn(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("err %v, want none: empty pages are never more than the cap in a row", err)
+	}
+}
+
+func TestPageIndexInjectPaging_PageBase(t *testing.T) {
+	tests := []struct {
+		name      string
+		inBody    bool
+		base      int
+		start     int
+		count     int
+		wantPage  int
+		wantSize  int
+		wantStart int
+	}{
+		{"query one-based first page", false, 1, 0, 10, 1, 10, 0},
+		{"query one-based later page", false, 1, 25, 5, 3, 10, 20},
+		{"query zero-based unchanged", false, 0, 25, 5, 2, 10, 20},
+		{"body one-based first page", true, 1, 0, 10, 1, 10, 0},
+		{"body one-based later page", true, 1, 10, 5, 2, 10, 10},
+		{"body zero-based unchanged", true, 0, 10, 5, 1, 10, 10},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pg := &spec.PagingSpec{
+				PagingStrategy: spec.PagingStrategyPageIndex,
+				PageIndexParam: "page",
+				PageSizeParam:  "size",
+				PageSizeMax:    10,
+				PageBase:       tc.base,
+			}
+			if tc.inBody {
+				pg.PageParamsIn = spec.PageParamsInBody
+			}
+			req := &client.Request{}
+
+			data := pageIndexStrategy{}.InjectPaging(req, pg, tc.start, tc.count).(pageIndexData)
+
+			var gotPage any
+			if tc.inBody {
+				gotPage = req.Body.(map[string]any)["page"]
+			} else {
+				gotPage = req.QueryParams["page"]
+			}
+			wantPage := any(tc.wantPage)
+			if !tc.inBody {
+				wantPage = strconv.Itoa(tc.wantPage)
+			}
+			if gotPage != wantPage {
+				t.Fatalf("page = %v, want %v", gotPage, wantPage)
+			}
+			if data.pageSize != tc.wantSize || data.startOffset != tc.wantStart {
+				t.Fatalf("pageSize=%d startOffset=%d, want %d and %d", data.pageSize, data.startOffset, tc.wantSize, tc.wantStart)
+			}
+		})
 	}
 }
