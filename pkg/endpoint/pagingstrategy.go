@@ -95,7 +95,7 @@ func (pageIndexStrategy) InjectPaging(req *client.Request, pg *spec.PagingSpec, 
 			body = map[string]any{}
 			req.Body = body
 		}
-		body[indexParam] = pageIndex
+		body[indexParam] = pageIndex + pg.PageBase
 		if pg.PageSizeParam != "" && pageSize > 0 {
 			body[pg.PageSizeParam] = pageSize
 		}
@@ -103,7 +103,7 @@ func (pageIndexStrategy) InjectPaging(req *client.Request, pg *spec.PagingSpec, 
 		if req.QueryParams == nil {
 			req.QueryParams = map[string]string{}
 		}
-		req.QueryParams[indexParam] = strconv.Itoa(pageIndex)
+		req.QueryParams[indexParam] = strconv.Itoa(pageIndex + pg.PageBase)
 		if pg.PageSizeParam != "" && pageSize > 0 {
 			req.QueryParams[pg.PageSizeParam] = strconv.Itoa(pageSize)
 		}

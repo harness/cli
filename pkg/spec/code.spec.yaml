@@ -43,6 +43,29 @@ help_text: |
   Use --org and --project to override the current scope as needed.
   To edit comment text instead, use `harness update pr_comment`.
 
+  ### AI code review (aicr_*)
+
+  Read and manage AI review of pull requests. Ids are full repo paths:
+  `<account>/<org>/<project>/<repo>`, followed by `/<pr_number>` or `/<run_id>`.
+
+      harness get aicr_review <repo_path>/<pr_number>
+      harness list aicr_finding <repo_path>/<pr_number>
+      harness update aicr_repository:enable <repo_path>
+      harness update aicr_finding:dismiss <repo_path>/<pr_number> --key <key> --reason <reason>
+      harness update aicr_setting --on-push false
+
+  Writes accept --preview-request to print the request without sending it.
+
+  - A review is the per-PR summary (verdict, criteria, overview). A run is one
+    execution of the reviewer on one commit; a PR can have many runs.
+  - Findings belong to the latest successful run, which may be older than the PR
+    head. Custom rules (aicr_rule) replace the removed success criteria.
+  - Settings, gates, rules and conventions inherit from space to repository; reads
+    show the effective values and where each came from.
+  - Disabling a repository is soft: it deletes the review triggers but keeps the
+    config, rules and history. Enabling recreates the triggers.
+  - `get aicr_review:status` also marks a stale unfinished run as failed.
+
   ### Nouns
 
   {{nouns}}
@@ -218,10 +241,6 @@ nouns:
         label: details
         noun: pr
         default: true
-      - ui_command_type: text
-        key: a
-        label: ai-review
-        noun: pr:insight
       - ui_command_type: link
         key: m
         label: commits
@@ -508,55 +527,16 @@ nouns:
         expr: it.logs
         field_type: multiline_text
 
-  - noun: pr_insight
-    short_desc: Risk summary for a pull request (Harness Code review insights).
-    noun_aliases: [pr_insights]
-    url_path: /ng/account/{{auth.account}}/all/code{{scopePath(auth)}}/repos/{{ctx.idParts[0]}}/pulls/{{ctx.idParts[1]}}/conversation
-    fields:
-      - id: risk
-        expr: it.risk
-      - id: content
-        expr: it.content
-        field_type: multiline_text
-
   - noun: pr_review_group
-    short_desc: Risk-bucketed groups of changed files on a pull request (Harness Code review insights).
+    short_desc: Risk-bucketed groups of changed files on a pull request (Harness Code).
     noun_aliases: [pr_review_groups]
     url_path: /ng/account/{{auth.account}}/all/code{{scopePath(auth)}}/repos/{{ctx.idParts[0]}}/pulls/{{ctx.idParts[1]}}/conversation
 
-  # ── repo_settings (AICR config + general repo settings) ────────────────────────
+  # ── repo_settings (general repo settings) ──────────────────────────────────────
 
   - noun: repo_settings
-    short_desc: Configuration settings for a Harness Code repository (AICR rules, general options).
+    short_desc: Settings for a Harness Code repository (general options).
     noun_aliases: [repo_setting]
-
-  - noun: repo_settings_aicr
-    short_desc: AI Code Review (AICR) settings for a repository — rules, connector, inheritance.
-    fields:
-      - id: repo_path
-        expr: it.repo_path
-      - id: connector_path
-        expr: it.connector_path
-        mutable_path: connector_path
-      - id: connector_scope
-        label: Connector Scope
-        expr: it.connector_path_scope
-      - id: system_prompt
-        expr: it.system_prompt
-        field_type: multiline_text
-        mutable_path: system_prompt
-      - id: criteria
-        expr: '"Criteria:\n" + jsonArrayPretty(it.criteria)'
-        field_type: multiline_text
-      - id: mcp_servers
-        expr: it.mcp_servers
-      - id: version
-        expr: it.version
-        align: right
-      - id: created
-        expr: epochMs(it.created)
-      - id: updated
-        expr: epochMs(it.updated)
 
   - noun: repo_settings_general
     short_desc: General repository settings (file size limit, LFS, auto-merge, AI review toggle).
@@ -673,7 +653,7 @@ nouns:
         expr: it.type
 
   - noun: pr_suggested_reviewer
-    short_desc: A suggested reviewer for a pull request (Harness Code review insights).
+    short_desc: A suggested reviewer for a pull request (Harness Code).
     noun_aliases: [pr_suggested_reviewers]
     fields:
       - id: display_name
@@ -691,7 +671,7 @@ nouns:
         expr: epochMs(it.suggested_at)
 
   - noun: pr_suggested_label
-    short_desc: A suggested label for a pull request (Harness Code review insights).
+    short_desc: A suggested label for a pull request (Harness Code).
     noun_aliases: [pr_suggested_labels]
     fields:
       - id: key
@@ -707,21 +687,323 @@ nouns:
         label: Suggested At
         expr: epochMs(it.suggested)
 
-  - noun: pr_success_criterion
-    short_desc: An AI review success-criterion result for a pull request (Harness Code review insights).
-    noun_aliases: [pr_success_criteria]
+  # ── AI code review (AICR) ────────────────────────────────────────────────────
+
+  - noun: aicr_review
+    short_desc: The AI code review state of a pull request.
+    noun_aliases: [aicr_reviews]
+    multi_level: true
+    fields:
+      - id: repo_path
+        label: Repo
+        expr: it.repo_path
+      - id: number
+        label: "#"
+        expr: it.number
+        align: right
+      - id: title
+        expr: it.title
+        width_max: 50
+      - id: author
+        expr: it.author?.display_name
+      - id: status
+        expr: coalesce(it.status, "no review yet")
+      - id: grade
+        expr: it.grade
+      - id: risk
+        expr: it.risk
+      - id: critical
+        expr: it.issues?.critical
+        align: right
+      - id: major
+        expr: it.issues?.major
+        align: right
+      - id: minor
+        expr: it.issues?.minor
+        align: right
+      - id: source_sha
+        label: Source SHA
+        expr: it.source_sha
+      - id: latest_run_id
+        label: Latest Run
+        expr: it.latest_run_id
+      - id: pr_number
+        label: PR
+        expr: it.pr_number
+        align: right
+      - id: run_id
+        label: Run
+        expr: it.run?.id
+      - id: run_status
+        label: Run Status
+        expr: it.run?.status
+      - id: created
+        expr: epochMs(it.created)
+      - id: updated
+        expr: epochMs(it.updated)
+
+  - noun: aicr_finding
+    short_desc: An issue found by an AI code review run.
+    noun_aliases: [aicr_findings]
+    multi_level: true
+    fields:
+      - id: key
+        expr: it.key
+      - id: severity
+        expr: it.severity
+      - id: category
+        expr: it.category
+      - id: source
+        expr: it.source
+      - id: status
+        expr: it.status
+      - id: path
+        expr: it.path
+        width_max: 50
+      - id: line
+        expr: it.line_start
+        align: right
+      - id: language
+        expr: it.language
+      - id: issue_code
+        label: Issue Code
+        expr: it.issue_code
+      - id: title
+        expr: it.title
+        width_max: 60
+      - id: summary
+        expr: it.summary
+        field_type: multiline_text
+      - id: dismissed_reason
+        label: Dismissed Reason
+        expr: it.dismissal?.reason
+
+  - noun: aicr_run
+    short_desc: One AI code review run on a pull request.
+    noun_aliases: [aicr_runs]
+    multi_level: true
     fields:
       - id: id
-        label: ID
         expr: it.id
       - id: status
         expr: it.status
-      - id: summary
-        expr: it.summary
+      - id: diff_type
+        label: Diff Type
+        expr: it.diff_type
+      - id: head_sha
+        label: Head SHA
+        expr: it.head_sha
+      - id: base_sha
+        label: Base SHA
+        expr: it.base_sha
+      - id: merge_base_sha
+        label: Merge Base SHA
+        expr: it.merge_base_sha
+      - id: from_ref
+        label: From Ref
+        expr: it.from_ref
+      - id: from_run_id
+        label: From Run
+        expr: it.from_run_id
+      - id: lines_changed
+        label: Lines Changed
+        expr: it.lines_changed
+        align: right
+      - id: languages
+        expr: join(it.languages ?? [], ", ")
+      - id: error_message
+        label: Error
+        expr: it.error_message
+      - id: stats
+        expr: 'it.stats == nil ? nil : jsonArrayPretty(it.stats)'
+        field_type: multiline_text
       - id: started
         expr: epochMs(it.started)
-      - id: ended
-        expr: epochMs(it.ended)
+      - id: finished
+        expr: epochMs(it.finished)
+      - id: created
+        expr: epochMs(it.created)
+
+  - noun: aicr_repository
+    short_desc: A repository configured for AI code review.
+    noun_aliases: [aicr_repositories]
+    multi_level: true
+    fields:
+      - id: repo_path
+        label: Repo
+        expr: it.repo_path
+      - id: provider
+        expr: it.provider
+      - id: connector_ref
+        label: Connector
+        expr: it.connector_ref
+      - id: provider_repo
+        label: Provider Repo
+        expr: it.provider_repo
+      - id: created
+        expr: epochMs(it.created)
+      - id: updated
+        expr: epochMs(it.updated)
+
+  - noun: aicr_setting
+    short_desc: Effective AI code review settings for a scope or repository, with inherited values.
+    noun_aliases: [aicr_settings]
+    multi_level: true
+    fields:
+      - id: space_path
+        label: Space
+        expr: it.space_path
+      - id: repo_identifier
+        label: Repo
+        expr: it.repo_identifier
+      - id: provider
+        expr: it.provider
+      - id: llm_connector_ref
+        label: Connector
+        expr: it.llm_connector_ref
+      - id: on_pr_open
+        label: On PR Open
+        expr: it.review_triggers?.on_pr_open
+      - id: on_push
+        label: On Push
+        expr: it.review_triggers?.on_push
+      - id: drafts
+        expr: it.review_triggers?.drafts
+      - id: dismissable
+        expr: it.dismissable
+      - id: review_triggers_scope
+        label: Triggers Scope
+        expr: 'it.review_triggers_scope == nil ? nil : jsonArray(it.review_triggers_scope)'
+      - id: dismissable_scope
+        label: Dismissable Scope
+        expr: it.dismissable_scope
+      - id: llm_connector_ref_scope
+        label: Connector Scope
+        expr: it.llm_connector_ref_scope
+      - id: paths
+        expr: 'len(it.paths ?? []) == 0 ? nil : jsonArrayPretty(it.paths)'
+        field_type: multiline_text
+      - id: mcp_servers
+        label: MCP Servers
+        expr: 'it.mcp_servers == nil ? nil : jsonArrayPretty(it.mcp_servers)'
+        field_type: multiline_text
+      - id: updated_by
+        label: Updated By
+        expr: it.updated_by
+      - id: updated
+        expr: epochMs(it.updated)
+
+  - noun: aicr_gate
+    short_desc: Per-category merge gates of AI code review for a scope or repository.
+    noun_aliases: [aicr_gates]
+    multi_level: true
+    fields:
+      - id: categories
+        expr: 'len(it.categories ?? []) == 0 ? nil : join(map(it.categories, {#.category + "  reported " + string(#.reported) + "  fail at " + #.fail_at + "  set by " + #.set_by}), "\n")'
+        field_type: multiline_text
+
+  - noun: aicr_rule
+    short_desc: A custom AI code review rule.
+    noun_aliases: [aicr_rules]
+    multi_level: true
+    fields:
+      - id: id
+        expr: it.id
+        align: right
+      - id: title
+        expr: it.title
+        width_max: 60
+        mutable_path: title
+      - id: description
+        expr: it.description
+        field_type: multiline_text
+        mutable_path: description
+      - id: enabled
+        expr: it.overridden_by?.enabled ?? it.enabled
+        field_type: bool
+        mutable_path: enabled
+      - id: overridable
+        expr: it.overridable
+        field_type: bool
+        mutable_path: overridable
+      - id: status
+        expr: it.status
+        mutable_path: status
+        mutable_on: update
+      - id: inherited
+        expr: it.inherited
+      - id: paths
+        expr: join(it.paths ?? [], ", ")
+        field_type: set
+        mutable_path: paths
+      - id: overrides_id
+        label: Overrides
+        expr: it.overrides_id
+      - id: space_path
+        label: Space
+        expr: it.space_path
+      - id: created_by
+        label: Created By
+        expr: it.created_by
+      - id: updated_by
+        label: Updated By
+        expr: it.updated_by
+      - id: created
+        expr: epochMs(it.created)
+      - id: updated
+        expr: epochMs(it.updated)
+
+  - noun: aicr_convention
+    short_desc: A custom AI code review convention.
+    noun_aliases: [aicr_conventions]
+    multi_level: true
+    fields:
+      - id: id
+        expr: it.id
+        align: right
+      - id: title
+        expr: it.title
+        width_max: 60
+        mutable_path: title
+      - id: body
+        expr: it.body
+        field_type: multiline_text
+        mutable_path: body
+      - id: enabled
+        expr: it.enabled
+        field_type: bool
+        mutable_path: enabled
+      - id: status
+        expr: it.status
+        mutable_path: status
+        mutable_on: update
+      - id: inherited
+        expr: it.inherited
+      - id: languages
+        expr: join(it.languages ?? [], ", ")
+        field_type: set
+        mutable_path: languages
+      - id: repos
+        expr: join(it.repos ?? [], ", ")
+        field_type: set
+        mutable_path: repos
+      - id: paths
+        expr: join(it.paths ?? [], ", ")
+        field_type: set
+        mutable_path: paths
+      - id: space_path
+        label: Space
+        expr: it.space_path
+      - id: created_by
+        label: Created By
+        expr: it.created_by
+      - id: updated_by
+        label: Updated By
+        expr: it.updated_by
+      - id: created
+        expr: epochMs(it.created)
+      - id: updated
+        expr: epochMs(it.updated)
 
   - noun: pr_activity
     short_desc: Activity timeline entry on a pull request (comments, reviews, state changes).
@@ -1202,29 +1484,7 @@ commands:
       text_header: "\nReview submitted for PR #{{ctx.idParts[1]}}\n"
 
 
-  # ── pr_insight (Harness Code review insights) ─────────────────────────────────
-
-  - command: get pr:insight
-    verb: get
-    noun: pr
-    noun_variant: insight
-    fields_noun: pr_insight
-    short: "Get the risk summary insight for a pull request: harness get pr:insight <repo_id>/<pr_number>"
-    handler_type: endpoint
-    id_parts: 2
-    completion_seq:
-      - completion_noun: repository
-      - completion_noun: pr
-        keep_order: true
-    endpoint:
-      path: /gateway/aicr/api/v1/pullreqs/{{ctx.idParts[1]}}/overview
-      item_expr: it
-      query_params:
-        repo_path: auth.scope + "/" + ctx.idParts[0]
-      text_footer: "\n{{url(it)}}\n"
-      text_formatter: pr_insight_text
-
-  # ── pr_review_group (Harness Code review insights) ────────────────────────────
+  # ── pr_review_group (Harness Code) ────────────────────────────
 
   - command: get pr:review_group
     verb: get
@@ -1244,68 +1504,6 @@ commands:
       text_formatter: pr_review_group_text
 
   # ── repo_settings ────────────────────────────────────────────────────────────
-
-  - command: create repo_settings:aicr
-    verb: create
-    noun: repo_settings
-    noun_variant: aicr
-    fields_noun: repo_settings_aicr
-    short: "Create AI Code Review settings for a repo (first-time setup): harness create repo_settings:aicr <repo_id> -f settings.yaml"
-    handler_type: endpoint
-    flags_builtin:
-      set: true
-    completion_seq:
-      - completion_noun: repository
-    endpoint:
-      method: POST
-      path: /gateway/aicr/api/v1/settings
-      query_params:
-        repo_path: auth.scope + "/" + ctx.id
-        recursive: '"true"'
-      create_strategy: set-fields
-      file_body: optional
-      item_expr: it
-      text_header: "\nCreated AICR settings for {{ctx.id}}\n"
-
-  - command: get repo_settings:aicr
-    verb: get
-    noun: repo_settings
-    noun_variant: aicr
-    fields_noun: repo_settings_aicr
-    short: "Get AI Code Review settings for a repo: harness get repo_settings:aicr <repo_id>"
-    handler_type: endpoint
-    completion_seq:
-      - completion_noun: repository
-    endpoint:
-      path: /gateway/aicr/api/v1/settings
-      item_expr: it
-      query_params:
-        repo_path: auth.scope + "/" + ctx.id
-        recursive: '"true"'
-
-  - command: update repo_settings:aicr
-    verb: update
-    noun: repo_settings
-    noun_variant: aicr
-    fields_noun: repo_settings_aicr
-    short: "Update AI Code Review settings for a repo: --set connector_path=<path> system_prompt=<text>, or -f settings.yaml for a full replace (e.g. to edit criteria)"
-    handler_type: endpoint
-    flags_builtin:
-      set: true
-      del: true
-    completion_seq:
-      - completion_noun: repository
-    endpoint:
-      method: PUT
-      path: /gateway/aicr/api/v1/settings
-      query_params:
-        repo_path: auth.scope + "/" + ctx.id
-        recursive: '"true"'
-      file_body: optional
-      update_strategy: get-then-put
-      update_body_pick: it
-      item_expr: it
-      text_header: "\nUpdated AICR settings for {{ctx.id}}\n"
 
   - command: get repo_settings:general
     verb: get
@@ -1680,7 +1878,7 @@ commands:
       no_fields: true
       text_header: "\nRemoved label from PR #{{ctx.idParts[1]}}\n"
 
-  # ── pr_suggested_reviewer (Harness Code review insights) ───────────────────────
+  # ── pr_suggested_reviewer (Harness Code) ───────────────────────
 
   - command: list pr_suggested_reviewer
     verb: list
@@ -1702,7 +1900,7 @@ commands:
         paging_strategy: flat_list
       columns: [display_name, email, suggested_by, suggested_at]
 
-  # ── pr_suggested_label (Harness Code review insights) ───────────────────────────
+  # ── pr_suggested_label (Harness Code) ───────────────────────────
 
   - command: list pr_suggested_label
     verb: list
@@ -1723,30 +1921,6 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [key, color, type, suggested_by, suggested]
-
-  # ── pr_success_criterion (Harness Code review insights) ────────────────────────
-
-  - command: list pr_success_criterion
-    verb: list
-    noun: pr_success_criterion
-    short: "List AI review success criteria for a pull request: harness list pr_success_criterion <repo_id>/<pr_number>"
-    handler_type: endpoint
-    requires_parentid: true
-    parentid_label: "<repo_id>/<pr_number>"
-    id_parts: 2
-    completion_seq:
-      - completion_noun: repository
-      - completion_noun: pr
-        keep_order: true
-    endpoint:
-      path: /gateway/aicr/api/v1/pullreqs/{{ctx.parentIdParts[1]}}/review
-      items_expr: it.criteria
-      get_id_expr: "-"
-      query_params:
-        repo_path: auth.scope + "/" + ctx.parentIdParts[0]
-      paging:
-        paging_strategy: flat_list
-      columns: [id, status, summary, started, ended]
 
   # ── branch ──────────────────────────────────────────────────────────────────
 
@@ -2317,3 +2491,797 @@ commands:
       path: /code/api/v1/repos/{{ctx.idParts[0]}}/pullreq/{{ctx.idParts[1]}}/comments/{{ctx.idParts[2]}}
       item_expr: it
 
+  # ── AI code review (AICR) ────────────────────────────────────────────────────
+
+  - command: list aicr_review
+    verb: list
+    noun: aicr_review
+    short: "List pull requests with their AI review state in the current scope: harness list aicr_review"
+    handler_type: endpoint
+    flags:
+      - name: query
+        description: Filter by title or repository path
+      - name: status
+        is_multi: true
+        comma_separated: true
+        description: "Filter by review state (repeatable): pending, reviewing, passed, blocked, failed"
+        completion_values: [pending, reviewing, passed, blocked, failed]
+      - name: sort
+        default: updated
+        description: "Sort key: updated, title, repo, author, grade, issues, status"
+        completion_values: [updated, title, repo, author, grade, issues, status]
+      - name: order
+        default: desc
+        description: "Sort order: asc or desc"
+        completion_values: [asc, desc]
+    endpoint:
+      path: /gateway/aicr/api/v1/prs
+      items_expr: it ?? []
+      get_id_expr: it.repo_path + "/" + string(it.number)
+      fetch_fn: aicr_review_fetch
+      query_params:
+        space_path: auth.scope
+        query: flags.query
+        status: multiparam(flags.status)
+        sort: flags.sort
+        order: flags.order
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 100
+        page_base: 1
+        total_header: X-Total
+      columns: [repo_path, number, title, author, status, grade, critical, major, minor, updated]
+
+  - command: get aicr_review
+    verb: get
+    noun: aicr_review
+    short: "Get the AI review of a pull request: harness get aicr_review <repo_path>/<pr_number>"
+    long: |
+      Combines the review verdict, criteria, the first page of findings and the PR overview.
+      Findings and verdict belong to the latest successful run, which may not be the current
+      head; criteria and source_sha describe the current head. A failing overview or findings
+      call is reported under "unavailable" instead of failing the command.
+    handler_type: workflow
+    workflow_id: get_aicr_review
+    id_formats: ["<repo_path...>/<pr_number>"]
+    endpoint:
+      path: /gateway/aicr/api/v1/pullreqs/{{ctx.ids.pr_number}}/review
+      item_expr: it
+      yaml_pick_expr: it
+      text_formatter: aicr_review_text
+      validators_endpoint: [aicr_ids_validator]
+      query_params:
+        repo_path: ctx.ids.repo_path
+
+  - command: get aicr_review:status
+    verb: get
+    noun: aicr_review
+    noun_variant: status
+    short: "Get the latest review run status of a pull request: harness get aicr_review:status <repo_path>/<pr_number>"
+    long: |
+      Shows whether the latest AI review run is running, success or failure. An empty status
+      means no review has run yet. Reading the status also marks a stale unfinished run as failed.
+    handler_type: workflow
+    workflow_id: get_aicr_review_status
+    id_formats: ["<repo_path...>/<pr_number>"]
+    endpoint:
+      path: /gateway/aicr/api/v1/pullreqs/{{ctx.ids.pr_number}}/review/status
+      item_expr: it
+      yaml_pick_expr: it
+      fields_subset: [pr_number, status, run_id, run_status]
+      query_params:
+        repo_path: ctx.ids.repo_path
+      validators_endpoint: [aicr_ids_validator]
+
+  - command: list aicr_finding
+    verb: list
+    noun: aicr_finding
+    short: "List findings of the latest successful review of a pull request: harness list aicr_finding <repo_path>/<pr_number>"
+    long: |
+      Findings belong to the latest successful review run, not necessarily the current PR head.
+      If no successful review is recorded, nothing is listed and a warning goes to stderr.
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<repo_path...>/<pr_number>"]
+    flags: &aicr_finding_flags
+      - name: severity
+        is_multi: true
+        comma_separated: true
+        description: "Filter by severity (repeatable): critical, major, minor"
+        completion_values: [critical, major, minor]
+      - name: category
+        is_multi: true
+        comma_separated: true
+        description: "Filter by category (repeatable): reliability, security, complexity, hygiene"
+        completion_values: [reliability, security, complexity, hygiene]
+      - name: source
+        is_multi: true
+        comma_separated: true
+        description: "Filter by source (repeatable): ai, static"
+        completion_values: [ai, static]
+      - name: language
+        is_multi: true
+        comma_separated: true
+        description: Filter by language (repeatable)
+      - name: path
+        description: Only findings in this file or directory
+      - name: include-duplicates
+        is_bool: true
+        description: Include findings marked as duplicates
+    endpoint:
+      path: /gateway/aicr/api/v1/pullreqs/{{ctx.ids.pr_number}}/findings
+      items_expr: it.findings ?? []
+      get_id_expr: "-"
+      fetch_fn: aicr_finding_fetch
+      validators_endpoint: [aicr_ids_validator]
+      query_params: &aicr_finding_query
+        repo_path: ctx.ids.repo_path
+        severity: multiparam(flags.severity)
+        category: multiparam(flags.category)
+        source: multiparam(flags.source)
+        language: multiparam(flags.language)
+        path: flags.path
+        include_duplicates: 'flags["include-duplicates"] ? "true" : ""'
+      paging: &aicr_finding_paging
+        paging_strategy: page_index
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 100
+        page_base: 1
+        total_expr: 'len(flags.severity ?? []) > 0 ? sum(map(uniq(flags.severity), {(it.counts ?? {})[#] ?? 0})) : (it.counts?.total ?? 0)'
+      columns: [severity, category, status, path, line, title, key]
+
+  - command: list aicr_finding:run
+    verb: list
+    noun: aicr_finding
+    noun_variant: run
+    short: "List findings of one review run: harness list aicr_finding:run <repo_path>/<run_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<repo_path...>/<run_id>"]
+    flags: *aicr_finding_flags
+    endpoint:
+      path: /gateway/aicr/api/v1/runs/{{ctx.ids.run_id}}/findings
+      items_expr: it.findings ?? []
+      get_id_expr: "-"
+      fetch_fn: aicr_finding_fetch
+      validators_endpoint: [aicr_ids_validator]
+      query_params: *aicr_finding_query
+      paging: *aicr_finding_paging
+      columns: [severity, category, status, path, line, title, key]
+
+  - command: list aicr_run
+    verb: list
+    noun: aicr_run
+    short: "List review runs of a pull request, newest first: harness list aicr_run <repo_path>/<pr_number>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<repo_path...>/<pr_number>"]
+    endpoint:
+      path: /gateway/aicr/api/v1/pullreqs/{{ctx.ids.pr_number}}/runs
+      items_expr: it ?? []
+      get_id_expr: ctx.ids.repo_path + "/" + it.id
+      fetch_fn: aicr_run_fetch
+      validators_endpoint: [aicr_ids_validator]
+      query_params:
+        repo_path: ctx.ids.repo_path
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 100
+        page_base: 1
+        total_header: X-Total
+      columns: [id, status, diff_type, head_sha, languages, started, finished]
+
+  - command: get aicr_run
+    verb: get
+    noun: aicr_run
+    short: "Get one review run: harness get aicr_run <repo_path>/<run_id>"
+    handler_type: workflow
+    workflow_id: get_aicr_run
+    id_formats: ["<repo_path...>/<run_id>"]
+    endpoint:
+      path: /gateway/aicr/api/v1/runs/{{ctx.ids.run_id}}
+      item_expr: it
+      yaml_pick_expr: it
+      validators_endpoint: [aicr_ids_validator]
+      query_params:
+        repo_path: ctx.ids.repo_path
+
+  - command: list aicr_repository
+    verb: list
+    noun: aicr_repository
+    short: "List repositories configured for AI code review in the current scope: harness list aicr_repository"
+    long: |
+      Lists every repository with an AI review configuration, including repositories where
+      review was later disabled; the list has no enabled flag.
+    handler_type: endpoint
+    flags:
+      - name: query
+        description: Filter by repository path
+    endpoint:
+      path: /gateway/aicr/api/v1/repos
+      items_expr: it ?? []
+      get_id_expr: it.repo_path
+      fetch_fn: aicr_repository_fetch
+      query_params:
+        space_path: auth.scope
+        query: flags.query
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 100
+        page_base: 1
+        total_header: X-Total
+      columns: [repo_path, provider, connector_ref, updated]
+
+  - command: get aicr_setting
+    verb: get
+    noun: aicr_setting
+    short: "Get effective AI review settings: harness get aicr_setting [--repo <repo_path>]"
+    long: |
+      Without --repo shows the current scope's settings; with --repo shows the repository's
+      effective settings. Values inherited from parent scopes are included, with their source scope.
+    handler_type: workflow
+    workflow_id: get_aicr_setting
+    no_id: true
+    flags:
+      - name: repo
+        description: "Show this repository's settings: <account>/<org>/<project>/<repo>"
+    endpoint:
+      path: '/gateway/aicr/api/v1/config/{{flags.repo == "" ? "space" : "repo"}}'
+      item_expr: it
+      yaml_pick_expr: it
+      query_params_fn: aicr_setting_query_params
+      query_params:
+        space_path: 'flags.repo == "" ? auth.scope : ""'
+        recursive: '"true"'
+
+  - command: get aicr_gate
+    verb: get
+    noun: aicr_gate
+    short: "Get the merge gates of AI review: harness get aicr_gate [--repo <repo_path>]"
+    long: |
+      Without --repo shows the current scope's gates; with --repo shows the repository's gates.
+      A repository must have AI review enabled.
+    handler_type: workflow
+    workflow_id: get_aicr_gate
+    no_id: true
+    flags:
+      - name: repo
+        description: "Show this repository's gates: <account>/<org>/<project>/<repo>"
+    endpoint:
+      path: /gateway/aicr/api/v1/gates
+      item_expr: it
+      yaml_pick_expr: it
+      query_params_fn: aicr_repo_config_query_params
+      query_params:
+        space_path: 'flags.repo == "" ? auth.scope : ""'
+        repo_path: flags.repo
+
+  - command: list aicr_rule
+    verb: list
+    noun: aicr_rule
+    short: "List custom AI review rules: harness list aicr_rule [--repo <repo_path>]"
+    handler_type: endpoint
+    flags:
+      - name: repo
+        description: "List this repository's rules: <account>/<org>/<project>/<repo>"
+      - name: status
+        default: active
+        description: "Filter by status: active, archived, all"
+        completion_values: [active, archived, all]
+      - name: query
+        description: Filter by title or description
+    endpoint:
+      path: /gateway/aicr/api/v1/rules
+      items_expr: it ?? []
+      get_id_expr: string(it.id)
+      fetch_fn: aicr_rule_fetch
+      query_params_fn: aicr_repo_config_query_params
+      query_params:
+        space_path: 'flags.repo == "" ? auth.scope : ""'
+        repo_path: flags.repo
+        status: flags.status
+        query: flags.query
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 100
+        page_base: 1
+        total_header: X-Total
+      columns: [id, title, enabled, status, overridable, inherited, updated]
+
+  - command: get aicr_rule
+    verb: get
+    noun: aicr_rule
+    short: "Get a custom AI review rule: harness get aicr_rule <id> [--repo <repo_path>]"
+    handler_type: workflow
+    workflow_id: get_aicr_rule
+    flags:
+      - name: repo
+        description: "Repository the rule applies to: <account>/<org>/<project>/<repo>"
+    endpoint:
+      path: /gateway/aicr/api/v1/rules/{{ctx.id}}
+      item_expr: it
+      yaml_pick_expr: it
+      query_params:
+        space_path: 'flags.repo == "" ? auth.scope : ""'
+        repo_path: flags.repo
+
+  - command: list aicr_convention
+    verb: list
+    noun: aicr_convention
+    short: "List custom AI review conventions: harness list aicr_convention [--repo <repo_path>]"
+    handler_type: endpoint
+    flags:
+      - name: repo
+        description: "List this repository's conventions: <account>/<org>/<project>/<repo>"
+      - name: status
+        default: active
+        description: "Filter by status: active, archived, all"
+        completion_values: [active, archived, all]
+      - name: query
+        description: Filter by title or body
+    endpoint:
+      path: /gateway/aicr/api/v1/conventions
+      items_expr: it ?? []
+      get_id_expr: string(it.id)
+      fetch_fn: aicr_convention_fetch
+      query_params_fn: aicr_repo_config_query_params
+      query_params:
+        space_path: 'flags.repo == "" ? auth.scope : ""'
+        repo_path: flags.repo
+        status: flags.status
+        query: flags.query
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 100
+        page_base: 1
+        total_header: X-Total
+      columns: [id, title, enabled, status, inherited, updated]
+
+  - command: get aicr_convention
+    verb: get
+    noun: aicr_convention
+    short: "Get a custom AI review convention: harness get aicr_convention <id> [--repo <repo_path>]"
+    handler_type: workflow
+    workflow_id: get_aicr_convention
+    flags:
+      - name: repo
+        description: "Repository the convention applies to: <account>/<org>/<project>/<repo>"
+    endpoint:
+      path: /gateway/aicr/api/v1/conventions/{{ctx.id}}
+      item_expr: it
+      yaml_pick_expr: it
+      query_params:
+        space_path: 'flags.repo == "" ? auth.scope : ""'
+        repo_path: flags.repo
+
+  # ── AICR writes: review start, repository, findings ──
+
+  - command: execute aicr_review:start
+    verb: execute
+    noun: aicr_review
+    noun_variant: start
+    short: "Start an AI review of a pull request: harness execute aicr_review:start <repo_path>/<pr_number>"
+    long: |
+      Starts an AI review run on the current head of an open pull request. If a run is
+      already active for that head, the existing run is returned instead of a new one.
+      Refused when AI code review is not enabled for the repository; see
+      `harness update aicr_repository:enable`.
+    handler_type: workflow
+    workflow_id: start_aicr_review
+    id_formats: ["<repo_path...>/<pr_number>"]
+    flags:
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+
+  - command: update aicr_repository:enable
+    verb: update
+    noun: aicr_repository
+    noun_variant: enable
+    short: "Enable AI code review for a Harness Code repository: harness update aicr_repository:enable <repo_path>"
+    long: |
+      Onboards the repository for AI code review and recreates its review triggers.
+      <repo_path> is <account>/<org>/<project>/<repo>.
+    handler_type: workflow
+    workflow_id: enable_aicr_repository
+    id_formats: ["<repo_path...>"]
+    flags:
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+
+  - command: update aicr_repository:disable
+    verb: update
+    noun: aicr_repository
+    noun_variant: disable
+    short: "Disable AI code review for a Harness Code repository: harness update aicr_repository:disable <repo_path>"
+    long: |
+      Turns AI code review off for the repository. Its review triggers are removed;
+      the AI review configuration, rules and history are kept.
+      <repo_path> is <account>/<org>/<project>/<repo>. Re-enable with
+      `harness update aicr_repository:enable`.
+    handler_type: workflow
+    workflow_id: disable_aicr_repository
+    id_formats: ["<repo_path...>"]
+    flags:
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+
+  - command: update aicr_finding:dismiss
+    verb: update
+    noun: aicr_finding
+    noun_variant: dismiss
+    short: "Dismiss a finding of a pull request: harness update aicr_finding:dismiss <repo_path>/<pr_number> --key <finding_key> --reason <reason>"
+    long: |
+      Sets a finding of the latest successful review aside. The dismissal carries over to
+      later runs of the same pull request. The grade, verdict and gates are recalculated right away.
+    handler_type: workflow
+    workflow_id: dismiss_aicr_finding
+    id_formats: ["<repo_path...>/<pr_number>"]
+    flags:
+      - name: key
+        description: Finding key, as shown by harness list aicr_finding
+        required: true
+      - name: reason
+        description: "Why it is dismissed: not_a_real_problem, intended_behaviour, accepted_risk"
+        required: true
+        completion_values: [not_a_real_problem, intended_behaviour, accepted_risk]
+      - name: note
+        description: Optional note, at most 1000 bytes
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+
+  - command: update aicr_finding:undo_dismiss
+    verb: update
+    noun: aicr_finding
+    noun_variant: undo_dismiss
+    short: "Restore a dismissed finding: harness update aicr_finding:undo_dismiss <repo_path>/<pr_number> --key <finding_key>"
+    long: |
+      Brings a dismissed finding back. This applies to the latest successful review run and
+      later runs. The grade, verdict and gates are recalculated right away.
+    handler_type: workflow
+    workflow_id: undo_dismiss_aicr_finding
+    id_formats: ["<repo_path...>/<pr_number>"]
+    flags:
+      - name: key
+        description: Finding key, as shown by harness list aicr_finding
+        required: true
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+
+  # ── AICR writes: settings, gates, rules, conventions ──
+
+  - command: update aicr_setting
+    verb: update
+    noun: aicr_setting
+    short: "Update AI review settings: harness update aicr_setting [--repo <repo_path>] [--on-pr-open <true|false|inherit>] ..."
+    long: |
+      Changes the settings stored on the current scope (a space), or on one repository with --repo.
+      Only the flags you pass change; every other stored setting is kept. Use "inherit" to clear a
+      trigger or --dismissable value so the parent scope's value applies again, and --connector inherit
+      to clear the connector.
+
+      A repository must have AI review enabled first (harness update aicr_repository:enable).
+      Repositories only accept --on-pr-open, --on-push, --drafts, --dismissable, --add-path and
+      --remove-path; the connector and MCP servers are space settings.
+
+      Paths are <type>:<glob> where type is excluded or tests. Only paths stored on the selected
+      scope can be removed; inherited paths are changed in the scope that owns them.
+
+      Examples:
+        harness update aicr_setting --on-push false --drafts inherit
+        harness update aicr_setting --add-path excluded:vendor/** --remove-path tests:legacy/**
+        harness update aicr_setting --connector account.myConnector --set-mcp-server docs=account.mcpDocs
+        harness update aicr_setting --repo <repo_path> --on-pr-open false
+
+      Use --preview-request to inspect the redacted request without sending it.
+    handler_type: workflow
+    workflow_id: update_aicr_setting
+    no_id: true
+    flags:
+      - name: repo
+        description: "Update this repository's settings: <account>/<org>/<project>/<repo>"
+      - name: on-pr-open
+        description: "Review when a pull request opens: true, false or inherit"
+        completion_values: [true, false, inherit]
+      - name: on-push
+        description: "Review on every push to a pull request: true, false or inherit"
+        completion_values: [true, false, inherit]
+      - name: drafts
+        description: "Review draft pull requests: true, false or inherit"
+        completion_values: [true, false, inherit]
+      - name: dismissable
+        description: "Allow findings to be dismissed: true, false or inherit"
+        completion_values: [true, false, inherit]
+      - name: connector
+        description: "LLM connector reference, or inherit (space only)"
+      - name: set-mcp-server
+        description: "Add or change an MCP server as <name>=<connector_path> (space only, repeatable)"
+        is_multi: true
+      - name: mcp-tools
+        description: "Limit an MCP server to tools as <name>=<tool>,<tool>; an empty list allows all (space only, repeatable)"
+        is_multi: true
+      - name: remove-mcp-server
+        description: "Remove an MCP server by name (space only, repeatable)"
+        is_multi: true
+      - name: add-path
+        description: "Add a path as <type>:<glob> (repeatable)"
+        is_multi: true
+      - name: remove-path
+        description: "Remove a path stored on this scope as <type>:<glob> (repeatable)"
+        is_multi: true
+      - name: preview-request
+        description: "Print the redacted write request without sending it"
+        is_bool: true
+        hidden: true
+    endpoint:
+      method: PUT
+      path: '/gateway/aicr/api/v1/config/{{flags.repo == "" ? "space" : "repo"}}'
+      item_expr: it
+      text_header: "\nUpdated AI review settings\n"
+
+  - command: update aicr_gate
+    verb: update
+    noun: aicr_gate
+    short: "Set one merge gate of AI review: harness update aicr_gate [--repo <repo_path>] --category <name> --reported <true|false> --fail-at <level>"
+    long: |
+      Sets one gate category on the current scope, or on one repository with --repo. Other categories
+      keep their current values. Both --reported and --fail-at are required, even when --reported is
+      false. A scope cannot loosen a gate below what its parent scopes require; the API's message
+      is shown as is.
+
+      --fail-at values: never, critical, major_and_above, any.
+
+      Examples:
+        harness update aicr_gate --category security --reported true --fail-at critical
+        harness update aicr_gate --repo <repo_path> --category hygiene --reported false --fail-at never
+    handler_type: workflow
+    workflow_id: update_aicr_gate
+    no_id: true
+    flags:
+      - name: repo
+        description: "Update this repository's gate: <account>/<org>/<project>/<repo>"
+      - name: category
+        description: "Gate category: security, reliability, complexity or hygiene"
+        required: true
+        completion_values: [security, reliability, complexity, hygiene]
+      - name: reported
+        description: "Required: report findings of this category on the pull request (true or false)"
+        completion_values: [true, false]
+      - name: fail-at
+        description: "Required: severity that fails the gate (never, critical, major_and_above or any)"
+        required: true
+        completion_values: [never, critical, major_and_above, any]
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+    endpoint:
+      method: PUT
+      path: /gateway/aicr/api/v1/gates
+      item_expr: it
+      text_header: "\nUpdated AI review gate\n"
+
+  - command: create aicr_rule
+    verb: create
+    noun: aicr_rule
+    short: "Create a custom AI review rule: harness create aicr_rule [--repo <repo_path>] --set title=... --set description=..."
+    long: |
+      Creates a rule on the current scope, or on one repository with --repo. A title is required.
+      Rules are active when created; archive one later with
+      harness update aicr_rule <id> --set status=archived.
+
+      Examples:
+        harness create aicr_rule --set title="No raw SQL" --set description="Use the query builder" --add paths.src/**
+        harness create aicr_rule --repo <repo_path> --set title="Check migrations" --set overridable=false
+    handler_type: workflow
+    workflow_id: create_aicr_rule
+    no_id: true
+    flags_builtin:
+      set: true
+    flags:
+      - name: repo
+        description: "Create the rule on this repository: <account>/<org>/<project>/<repo>"
+      - name: list-fields
+        description: "Print the settable fields and exit"
+        is_bool: true
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+    endpoint:
+      method: POST
+      path: /gateway/aicr/api/v1/rules
+      create_strategy: set-fields
+      create_body_wrap: ""
+      item_expr: it
+      query_params:
+        space_path: 'flags.repo == "" ? auth.scope : ""'
+        repo_path: flags.repo
+        repo_config_id: flags.repo_config_id
+      text_header: "\nCreated rule {{it.id}}\n"
+
+  - command: update aicr_rule
+    verb: update
+    noun: aicr_rule
+    short: "Update or archive a custom AI review rule: harness update aicr_rule <id> [--repo <repo_path>] --set title=..."
+    long: |
+      Changes the listed fields of a rule that belongs to the selected scope: the current scope, or the
+      repository given by --repo. Rules inherited from a parent scope are not changed here; use
+      harness update aicr_rule:override to switch one on or off for a repository.
+
+      Archive a rule with --set status=archived and restore it with --set status=active. Paths are a
+      set: --add paths.<glob>, --del paths.<glob>.
+
+      Examples:
+        harness update aicr_rule <id> --set enabled=false
+        harness update aicr_rule <id> --repo <repo_path> --add paths.src/** --del paths.docs/**
+        harness update aicr_rule <id> --set status=archived
+    handler_type: workflow
+    workflow_id: update_aicr_rule
+    flags_builtin:
+      set: true
+      del: true
+    flags:
+      - name: repo
+        description: "Repository the rule belongs to: <account>/<org>/<project>/<repo>"
+      - name: list-fields
+        description: "Print the settable fields and exit"
+        is_bool: true
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+    endpoint:
+      method: PATCH
+      path: /gateway/aicr/api/v1/rules/{{ctx.id}}
+      update_strategy: get-then-patch
+      update_body_pick: it
+      item_expr: it
+      query_params:
+        space_path: 'flags.repo == "" ? auth.scope : ""'
+        repo_path: flags.repo
+      text_header: "\nUpdated rule {{it.id}}\n"
+
+  - command: update aicr_rule:override
+    verb: update
+    noun: aicr_rule
+    noun_variant: override
+    short: "Switch an inherited rule on or off for a repository: harness update aicr_rule:override <id> --repo <repo_path> --enabled <true|false>"
+    long: |
+      Overrides an inherited space rule for one repository. The rule must be active and marked
+      overridable in a parent space. The first override creates a repository rule that follows the
+      parent; running the command again changes its enabled state.
+
+      Example:
+        harness update aicr_rule:override <id> --repo <repo_path> --enabled false
+    handler_type: workflow
+    workflow_id: override_aicr_rule
+    flags:
+      - name: repo
+        description: "Repository to override the rule for: <account>/<org>/<project>/<repo>"
+        required: true
+      - name: enabled
+        description: "Required: whether the rule runs on this repository (true or false)"
+        completion_values: [true, false]
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+    endpoint:
+      method: PUT
+      path: /gateway/aicr/api/v1/rules/{{ctx.id}}/override
+      item_expr: it
+      text_header: "\nUpdated rule override {{it.id}}\n"
+
+  - command: create aicr_convention
+    verb: create
+    noun: aicr_convention
+    short: "Create a custom AI review convention: harness create aicr_convention [--repo <repo_path>] --set title=... --set body=..."
+    long: |
+      Creates a convention on the current scope, or on one repository with --repo. A title is required.
+      Conventions are active when created; archive one later with
+      harness update aicr_convention <id> --set status=archived.
+
+      Examples:
+        harness create aicr_convention --set title="Error handling" --set body="Wrap errors with context" --add languages.go
+        harness create aicr_convention --repo <repo_path> --set title="Naming" --set body="Use snake_case"
+    handler_type: workflow
+    workflow_id: create_aicr_convention
+    no_id: true
+    flags_builtin:
+      set: true
+    flags:
+      - name: repo
+        description: "Create the convention on this repository: <account>/<org>/<project>/<repo>"
+      - name: list-fields
+        description: "Print the settable fields and exit"
+        is_bool: true
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+    endpoint:
+      method: POST
+      path: /gateway/aicr/api/v1/conventions
+      create_strategy: set-fields
+      create_body_wrap: ""
+      item_expr: it
+      query_params:
+        space_path: 'flags.repo == "" ? auth.scope : ""'
+        repo_path: flags.repo
+        repo_config_id: flags.repo_config_id
+      text_header: "\nCreated convention {{it.id}}\n"
+
+  - command: update aicr_convention
+    verb: update
+    noun: aicr_convention
+    short: "Update or archive a custom AI review convention: harness update aicr_convention <id> [--repo <repo_path>] --set title=..."
+    long: |
+      Changes the listed fields of a convention that belongs to the selected scope: the current scope,
+      or the repository given by --repo. Conventions inherited from a parent scope are changed in the
+      scope that owns them.
+
+      Archive a convention with --set status=archived and restore it with --set status=active. Paths,
+      languages and repos are sets: --add languages.go, --del repos.<name>.
+
+      Examples:
+        harness update aicr_convention <id> --set enabled=false
+        harness update aicr_convention <id> --repo <repo_path> --add languages.go
+        harness update aicr_convention <id> --set status=archived
+    handler_type: workflow
+    workflow_id: update_aicr_convention
+    flags_builtin:
+      set: true
+      del: true
+    flags:
+      - name: repo
+        description: "Repository the convention belongs to: <account>/<org>/<project>/<repo>"
+      - name: list-fields
+        description: "Print the settable fields and exit"
+        is_bool: true
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+    endpoint:
+      method: PATCH
+      path: /gateway/aicr/api/v1/conventions/{{ctx.id}}
+      update_strategy: get-then-patch
+      update_body_pick: it
+      item_expr: it
+      query_params:
+        space_path: 'flags.repo == "" ? auth.scope : ""'
+        repo_path: flags.repo
+      text_header: "\nUpdated convention {{it.id}}\n"

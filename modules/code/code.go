@@ -35,7 +35,7 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterItemFn(getPRCheckItemFnID, getPRCheckItemFn)
 	reg.RegisterItemFn(getPRCheckLogItemFnID, getPRCheckLogItemFn)
 	reg.RegisterTextFormatter(reviewGroupTextFormatterID, reviewGroupTextFormatter)
-	reg.RegisterTextFormatter(insightTextFormatterID, insightTextFormatter)
 	reg.RegisterTextFormatter(prConversationTextFormatterID, prConversationTextFormatter)
 	reg.RegisterTextFormatter(prTextFormatterID, prTextFormatter)
+	registerAICR(reg)
 }

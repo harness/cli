@@ -31,7 +31,7 @@ func FetchItems(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, pf cmdctx.PagingFlags) (
 
 // FetchRange fetches items [wantStart, wantStart+wantCount) using the FetchFn
 // resolved from ep. It is strategy-blind: all paging knowledge lives in the FetchFn.
-// If wantCount is 0 it defaults to defaultPageSize.
+// If wantCount is 0 it defaults to the endpoint's page_size_default, or defaultPageSize when unset.
 func FetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int) ([]any, *cmdctx.PageMeta, error) {
 	return fetchRange(ctx, ep, wantStart, wantCount, nil)
 }
@@ -44,7 +44,7 @@ func fetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int
 		return nil, nil, err
 	}
 	if wantCount == 0 {
-		wantCount = defaultPageSize
+		wantCount = defaultCount(ep)
 	}
 
 	wantEnd := wantStart + wantCount
@@ -97,6 +97,13 @@ func fetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int
 
 	meta.Count = len(out)
 	return out, meta, nil
+}
+
+func defaultCount(ep *spec.EndpointSpec) int {
+	if ep.Paging != nil && ep.Paging.PageSizeDefault > 0 {
+		return ep.Paging.PageSizeDefault
+	}
+	return defaultPageSize
 }
 
 // FetchAll fetches every available item from offset 0.

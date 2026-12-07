@@ -451,8 +451,7 @@ func writeReplies(w io.Writer, replies []activity) {
 }
 
 // aiCodeReviewAuthor is the display name the AI Code Review service account
-// posts under (see modules/code/insight.go's own "AI Code Review" heading) —
-// exact-matched here so its comments get the sparkles icon instead of the
+// posts under — exact-matched here so its comments get the sparkles icon instead of the
 // plain "●" every other commenter gets.
 const aiCodeReviewAuthor = "AI Code Review"
 

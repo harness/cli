@@ -55,8 +55,8 @@ with a single consistent grammar.
 - **Human and machine friendly** — the same command outputs a colored table for you, or JSON / JSONL / YAML / CSV / TSV / Markdown for scripts and agents. See [docs/format.md](docs/format.md) for when to pick each format.
 - **Interactive when you want, headless when you don't** — TUI wizards for onboarding and picking, non-interactive flags for CI, and `HARNESS_API_KEY` for zero-config env-var auth.
 - **Live log streaming** — follow pipeline executions with real-time SSE-based log tailing; `get execution_log --ui` opens an interactive log viewer with step navigation and back (`b`).
-- **Interactive TUI (`--ui`)** — browse paginated lists, drill into PRs (details → AI review → conversation → checks → logs), and pick resources without memorizing IDs. Browser-like back navigation and link replay.
-- **Harness Code, end to end** — clone repos (`pull repository`), review PRs (`list pr:review_pending`, `execute pr:review`), merge/label/comment, configure AI Code Review (`repo_settings:aicr`), and read AI review insights (`get pr:insight`, `get pr:conversation`).
+- **Interactive TUI (`--ui`)** — browse paginated lists, drill into PRs (details → conversation → checks → logs), and pick resources without memorizing IDs. Browser-like back navigation and link replay.
+- **Harness Code, end to end** — clone repos (`pull repository`), review PRs (`list pr:review_pending`, `execute pr:review`), merge/label/comment, configure AI code review (`update aicr_setting`, `update aicr_repository:enable`), and read AI review output (`get aicr_review`, `list aicr_finding`, `get pr:conversation`).
 - **GitOps & load testing** — manage Argo CD agents, applications, clusters, and ApplicationSets; run JMeter/Locust/k6 load tests with `--follow` streaming.
 - **SSO login** — `harness auth login --sso` (or the in-wizard "Login with SSO" option) drives a browser-based OAuth2 PKCE flow, no PAT/SAT required.
 - **Tab completion that talks to the API** — completions for IDs return live `id<tab>Name` suggestions.
@@ -502,7 +502,6 @@ CD nouns are multi-level: pass `--level account|org|project` (with `--org` / `--
 | `pr:review`             |      |     |        |        |        |    ✓    |      |
 | `pr:label`              |      |     |        |        |        |    ✓    |      |
 | `pr:unlabel`            |      |     |        |        |        |    ✓    |      |
-| `pr:insight`            |      |  ✓  |        |        |        |         |      |
 | `pr:review_group`       |      |  ✓  |        |        |        |         |      |
 | `pr:conversation`       |      |  ✓  |        |        |        |         |      |
 | `branch`                |  ✓   |  ✓  |   S    |        |   ✓    |         |      |
@@ -521,11 +520,17 @@ CD nouns are multi-level: pass `--level account|org|project` (with `--org` / `--
 | `pr_label`              |  ✓   |     |        |        |        |         |      |
 | `pr_suggested_reviewer` |  ✓   |     |        |        |        |         |      |
 | `pr_suggested_label`    |  ✓   |     |        |        |        |         |      |
-| `pr_success_criterion`  |  ✓   |     |        |        |        |         |      |
-| `repo_settings:aicr`    |      |  ✓  |   Y    |  GTP   |        |         |      |
 | `repo_settings:general` |      |  ✓  |        |        |        |         |      |
+| `aicr_review`           |  ✓   |  ✓  |        |        |        |    ✓    |      |
+| `aicr_finding`          |  ✓   |     |        |   ✓    |        |         |      |
+| `aicr_run`              |  ✓   |  ✓  |        |        |        |         |      |
+| `aicr_repository`       |  ✓   |     |        |   ✓    |        |         |      |
+| `aicr_setting`          |      |  ✓  |        |   ✓    |        |         |      |
+| `aicr_gate`             |      |  ✓  |        |   ✓    |        |         |      |
+| `aicr_rule`             |  ✓   |  ✓  |   S    |   S    |        |         |      |
+| `aicr_convention`       |  ✓   |  ✓  |   S    |   S    |        |         |      |
 
-`get pr` renders a rich PR summary; add `--ui` to browse details, AI review, conversation, checks, and logs interactively.
+`get pr` renders a rich PR summary, including an AI Review section when a review exists; add `--ui` to browse details, conversation, checks, and logs interactively.
 
 **Review workflow** — list PRs awaiting your review, submit a decision, and inspect CI checks:
 
@@ -537,15 +542,58 @@ harness get pr_check:log <repo>/<pr>/<check-id>
 harness pull repository <repo_id> [<dest-dir>]   # clone to a local directory
 ```
 
-**AI review insights** — surface Harness Code's AI code-review output for a PR without leaving the terminal:
+**AI code review** — read and manage Harness Code's AI review of pull requests. Repo ids are full paths, `<account>/<org>/<project>/<repo>`, followed by `/<pr>` (or `/<run_id>` for runs). A **review** is the per-PR summary (verdict, criteria, overview); a **run** is one execution of the reviewer on one commit, and a PR can have many. Findings come from the latest successful run, which may be older than the PR head. Custom rules (`aicr_rule`) replace the removed success criteria. Settings, gates, rules and conventions inherit from space to repository; reads show the effective values and where each came from. Disabling a repository keeps its config, rules and history; enabling recreates the triggers.
 
 ```sh
-harness get pr:insight <repo>/<pr>              # risk summary for the PR
+# Reviews and status
+harness list aicr_review --status blocked
+harness get aicr_review <account>/<org>/<project>/<repo>/<pr>
+harness get aicr_review:status <account>/<org>/<project>/<repo>/<pr>
+harness execute aicr_review:start <account>/<org>/<project>/<repo>/<pr>
+
+# Findings (latest successful run)
+harness list aicr_finding <account>/<org>/<project>/<repo>/<pr> --severity critical
+harness update aicr_finding:dismiss <account>/<org>/<project>/<repo>/<pr> --key <key> --reason not_a_real_problem --note "Handled upstream"
+harness update aicr_finding:undo_dismiss <account>/<org>/<project>/<repo>/<pr> --key <key>
+
+# Runs
+harness list aicr_run <account>/<org>/<project>/<repo>/<pr>
+harness get aicr_run <account>/<org>/<project>/<repo>/<run_id>
+harness list aicr_finding:run <account>/<org>/<project>/<repo>/<run_id> --severity major
+
+# Repositories
+harness list aicr_repository
+harness update aicr_repository:enable <account>/<org>/<project>/<repo>
+harness update aicr_repository:disable <account>/<org>/<project>/<repo>
+
+# Settings and gates
+harness get aicr_setting --repo <account>/<org>/<project>/<repo>
+harness update aicr_setting --repo <account>/<org>/<project>/<repo> --on-push false
+harness get aicr_gate --repo <account>/<org>/<project>/<repo>
+harness update aicr_gate --repo <account>/<org>/<project>/<repo> --category security --reported true --fail-at critical
+
+# Rules
+harness list aicr_rule --repo <account>/<org>/<project>/<repo>
+harness get aicr_rule <rule_id>
+harness create aicr_rule --repo <account>/<org>/<project>/<repo> --set title="No raw SQL" --set description="Use the query builder" --add 'paths.src/**'
+harness update aicr_rule <rule_id> --set description="Use parameterized queries"
+harness update aicr_rule <rule_id> --set status=archived
+harness update aicr_rule:override <rule_id> --repo <account>/<org>/<project>/<repo> --enabled false
+
+# Conventions
+harness create aicr_convention --repo <account>/<org>/<project>/<repo> --set title="Error handling" --set body="Wrap errors with context" --add languages.go
+
+# Print any write's request without sending it
+harness update aicr_setting --on-push false --preview-request
+```
+
+**PR review helpers**:
+
+```sh
 harness get pr:review_group <repo>/<pr>         # findings bucketed by risk group
 harness get pr:conversation <repo>/<pr>         # full conversation thread view
 harness list pr_suggested_reviewer <repo>/<pr>  # AI-suggested reviewers
 harness list pr_suggested_label <repo>/<pr>     # AI-suggested labels
-harness list pr_success_criterion <repo>/<pr>   # AI review success-criteria checks
 ```
 
 </details>

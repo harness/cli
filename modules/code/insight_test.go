@@ -71,8 +71,6 @@ func (s spyResolver) ResolveTextFormatter(id string) cmdctx.TextFormatterFn {
 	switch id {
 	case reviewGroupTextFormatterID:
 		return reviewGroupTextFormatter
-	case insightTextFormatterID:
-		return insightTextFormatter
 	default:
 		return nil
 	}
@@ -86,8 +84,6 @@ func (s spyResolver) GetNoun(noun string) *spec.NounDef {
 	switch noun {
 	case "pr":
 		return &spec.NounDef{UrlPath: testNounURLPath, Fields: []spec.FieldDef{{ID: "number", Expr: "it.number"}}}
-	case "pr_insight":
-		return &spec.NounDef{UrlPath: testNounURLPath, Fields: []spec.FieldDef{{ID: "risk", Expr: "it.risk"}}}
 	case "pr_review_group":
 		return &spec.NounDef{UrlPath: testNounURLPath}
 	default:
@@ -99,19 +95,7 @@ func prSpec(path string) *spec.CommandSpec {
 	return &spec.CommandSpec{
 		Command: "get pr", Verb: "get", VerbHandler: "get",
 		Noun: "pr", Module: "code", HandlerType: spec.HandlerWorkflow,
-		Endpoint: &spec.EndpointSpec{Method: "GET", Path: path, ItemExpr: "it", TextFooter: "\n{{url(it)}}\n"},
-	}
-}
-
-func insightSpec(path string) *spec.CommandSpec {
-	return &spec.CommandSpec{
-		Command: "get pr:insight", Verb: "get", VerbHandler: "get",
-		Noun: "pr", NounVariant: "insight", FieldsNoun: "pr_insight", Module: "code",
-		HandlerType: spec.HandlerEndpoint,
-		Endpoint: &spec.EndpointSpec{
-			Method: "GET", Path: path, ItemExpr: "it", TextFooter: "\n{{url(it)}}\n",
-			TextFormatter: insightTextFormatterID,
-		},
+		Endpoint: &spec.EndpointSpec{Method: "GET", Path: path, ItemExpr: "it", YamlPickExpr: "it", TextFooter: "\n{{url(it)}}\n"},
 	}
 }
 
@@ -135,8 +119,6 @@ func insightTestCtx(srvURL, format string) *cmdctx.Ctx {
 		FlagValues:  map[string]any{},
 		Resolver: spyResolver{getSpec: func(verb, noun string) *spec.CommandSpec {
 			switch noun {
-			case "pr:insight":
-				return insightSpec("/insight")
 			case "pr:review_group":
 				return reviewGroupSpec("/review_groups")
 			default:
@@ -191,87 +173,26 @@ func TestGetPRWorkflow_BasePRFails(t *testing.T) {
 	}
 }
 
-func TestGetPRWorkflow_MachineFormatSkipsInsight(t *testing.T) {
-	var insightHits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/insight" {
-			insightHits.Add(1)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"number":1}`))
-	}))
-	defer srv.Close()
+func TestGetPRWorkflow_MachineFormatsMakeExactlyOneRequest(t *testing.T) {
+	for _, format := range []string{"json", "jsonl", "yaml", "csv", "tsv", "markdown", "ui"} {
+		t.Run(format, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(`{"number":1}`))
+			}))
+			defer srv.Close()
 
-	if err := GetPRWorkflow(insightTestCtx(srv.URL, "json")); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got := insightHits.Load(); got != 0 {
-		t.Fatalf("insight endpoint called %d times, want 0 for --format json", got)
-	}
-}
-
-func TestGetPRWorkflow_InsightFailureOmitsSectionButSucceeds(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/insight" {
-			w.WriteHeader(500)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"number":1}`))
-	}))
-	defer srv.Close()
-
-	var err error
-	out := captureStdout(t, func() {
-		err = GetPRWorkflow(insightTestCtx(srv.URL, ""))
-	})
-	if err != nil {
-		t.Fatalf("get pr must succeed even when an insight endpoint fails, got: %v", err)
-	}
-	if strings.Contains(out, "AI Code Review") {
-		t.Fatalf("output must omit failed sections, got:\n%s", out)
-	}
-}
-
-func TestGetPRWorkflow_InsightSuccessRendersSection(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/insight":
-			w.Write([]byte(`{"risk":"low","content":"looks fine"}`))
-		default:
-			w.Write([]byte(`{"number":1}`))
-		}
-	}))
-	defer srv.Close()
-
-	var err error
-	out := captureStdout(t, func() {
-		err = GetPRWorkflow(insightTestCtx(srv.URL, ""))
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !strings.Contains(out, "AI Code Review") {
-		t.Fatalf("output must contain the AI Code Review heading, got:\n%s", out)
-	}
-	if !strings.Contains(out, "#1") {
-		t.Fatalf("output must contain the PR header, got:\n%s", out)
-	}
-
-	// The header must render first, Insight last (right before the link), and the
-	// PR link must print exactly once, at the very end.
-	numberIdx := strings.Index(out, "#1")
-	insightIdx := strings.Index(out, "AI Code Review")
-	if insightIdx == -1 || numberIdx == -1 || insightIdx < numberIdx {
-		t.Fatalf("expected the header to render before Insight, got:\n%s", out)
-	}
-	lastLinkIdx := strings.LastIndex(out, "/pulls/42")
-	if lastLinkIdx == -1 || lastLinkIdx < insightIdx {
-		t.Fatalf("expected the PR link to appear after the Insight section, got:\n%s", out)
-	}
-	if linkCount := strings.Count(out, "/pulls/42"); linkCount != 1 {
-		t.Fatalf("expected exactly one PR link (sections must not duplicate it), got %d in:\n%s", linkCount, out)
+			// Formats the single-item renderer rejects still fetch the base PR once.
+			err := GetPRWorkflow(insightTestCtx(srv.URL, format))
+			if err != nil && (format == "json" || format == "yaml") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := hits.Load(); got != 1 {
+				t.Fatalf("%d requests for --format %s, want exactly 1", got, format)
+			}
+		})
 	}
 }
 
@@ -295,6 +216,29 @@ func TestGetPRWorkflow_ActivityFailureOmitsSectionButSucceeds(t *testing.T) {
 	}
 	if strings.Contains(out, "Not showing") {
 		t.Fatalf("output must omit the comments summary when the activity fetch fails, got:\n%s", out)
+	}
+}
+
+func TestGetPRWorkflow_AICRFailureStillPrintsPR(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/aicr/") {
+			w.WriteHeader(500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"number":1,"title":"Fix the thing"}`))
+	}))
+	defer srv.Close()
+
+	var err error
+	out := captureStdout(t, func() {
+		err = GetPRWorkflow(insightTestCtx(srv.URL, ""))
+	})
+	if err != nil {
+		t.Fatalf("get pr must succeed when AICR fails, got: %v", err)
+	}
+	if !strings.Contains(out, "Fix the thing") {
+		t.Fatalf("base PR output missing:\n%s", out)
 	}
 }
 

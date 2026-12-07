@@ -6,10 +6,12 @@ package endpoint
 import (
 	"context"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/auth"
+	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/spec"
 )
@@ -157,6 +159,86 @@ func TestAsJSONObject(t *testing.T) {
 			}
 			if !tc.wantErr && !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+type fetchFnResolver struct {
+	cmdctx.Resolver
+	fn cmdctx.FetchFn
+}
+
+func (r fetchFnResolver) ResolveFetchFn(string) (cmdctx.FetchFn, error) { return r.fn, nil }
+func (r fetchFnResolver) GetNoun(string) *spec.NounDef                  { return nil }
+func (r fetchFnResolver) GetSpec(string, string) *spec.CommandSpec      { return nil }
+
+// fakePageIndexAPI serves total items through the real page_index strategy,
+// reporting totalItems only when withTotal is set, and records the requested page sizes.
+func fakePageIndexAPI(total int, withTotal bool, sizes *[]int) cmdctx.FetchFn {
+	return func(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int, _ any) (*cmdctx.PageResult, error) {
+		st := pageIndexStrategy{}
+		req := &client.Request{}
+		data := st.InjectPaging(req, ep.Paging, wantStart, wantCount)
+		page, _ := strconv.Atoi(req.QueryParams["page"])
+		size, _ := strconv.Atoi(req.QueryParams["size"])
+		*sizes = append(*sizes, size)
+		lo := min((page-ep.Paging.PageBase)*size, total)
+		hi := min(lo+size, total)
+		items := make([]any, 0, hi-lo)
+		for i := lo; i < hi; i++ {
+			items = append(items, i)
+		}
+		raw := map[string]any{"totalItems": total}
+		return st.ExtractPaging(ctx, ep, raw, items, nil, data)
+	}
+}
+
+func TestFetchItems_PageIndexDriver(t *testing.T) {
+	tests := []struct {
+		name      string
+		total     int
+		withTotal bool
+		pageSize  int
+		max       int
+		limit     int
+		all       bool
+		wantItems int
+		wantSizes []int
+	}{
+		{"page_size_default honored", 100, true, 30, 100, 0, false, 30, []int{30}},
+		{"unset page_size_default falls back to 20", 100, true, 0, 100, 0, false, 20, []int{20}},
+		{"explicit limit beats page_size_default", 100, true, 30, 100, 5, false, 5, []int{5}},
+		{"full last page then empty page terminates", 20, false, 10, 10, 0, true, 20, []int{10, 10, 10}},
+		{"total_expr stops without an extra request", 20, true, 10, 10, 0, true, 20, []int{10, 10}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var sizes []int
+			pg := &spec.PagingSpec{
+				PagingStrategy:  spec.PagingStrategyPageIndex,
+				PageIndexParam:  "page",
+				PageSizeParam:   "size",
+				PageSizeDefault: tc.pageSize,
+				PageSizeMax:     tc.max,
+				PageBase:        1,
+			}
+			if tc.withTotal {
+				pg.TotalExpr = "it.totalItems"
+			}
+			ep := &spec.EndpointSpec{FetchFn: "fake", Paging: pg}
+			ctx := &cmdctx.Ctx{
+				Context:  context.Background(),
+				Auth:     &auth.ResolvedAuth{AccountID: "acct"},
+				Resolver: fetchFnResolver{fn: fakePageIndexAPI(tc.total, tc.withTotal, &sizes)},
+			}
+
+			items, _, err := FetchItems(ctx, ep, cmdctx.PagingFlags{All: tc.all, Limit: tc.limit})
+			if err != nil {
+				t.Fatalf("FetchItems: %v", err)
+			}
+			if len(items) != tc.wantItems || !reflect.DeepEqual(sizes, tc.wantSizes) {
+				t.Fatalf("items=%d sizes=%v, want items=%d sizes=%v", len(items), sizes, tc.wantItems, tc.wantSizes)
 			}
 		})
 	}

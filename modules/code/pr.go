@@ -4,6 +4,7 @@
 package code
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -23,18 +24,17 @@ const getPRWorkflowID = "get_pr"
 const prTextFormatterID = "pr_text"
 
 // isMachineFormat mirrors exprenv.isMachineFormat (unexported): these formats are
-// meant for structured consumption, so the insight section (extra, ad hoc text) is skipped.
+// meant for structured consumption, so extra ad hoc sections are skipped.
 func isMachineFormat(format string) bool {
 	switch format {
-	case "json", "jsonl", "csv", "tsv", "markdown", "ui":
+	case "json", "jsonl", "yaml", "csv", "tsv", "markdown", "ui":
 		return true
 	}
 	return false
 }
 
-// GetPRWorkflow implements "get pr". It fetches the base pull request (hard fail on
-// error) and the "pr:insight" section (best-effort — a failure only omits it, it never
-// fails the command), then hands everything fetched to renderPR.
+// GetPRWorkflow implements "get pr". The base pull request is a hard fail; the activity
+// summary and the AI review are best-effort and never fail the command.
 func GetPRWorkflow(ctx *cmdctx.Ctx) error {
 	baseSpec := ctx.Resolver.GetSpec("get", "pr")
 	if baseSpec == nil || baseSpec.Endpoint == nil {
@@ -51,19 +51,6 @@ func GetPRWorkflow(ctx *cmdctx.Ctx) error {
 		return err
 	}
 
-	insightSpec := ctx.Resolver.GetSpec("get", "pr:insight")
-	var insightData any
-	if insightSpec == nil || insightSpec.Endpoint == nil {
-		hlog.Warn("insight section spec not found, omitting from get pr")
-		insightSpec = nil
-	} else {
-		insightData, err = registry.CallEndpoint(ctx, insightSpec.Endpoint)
-		if err != nil {
-			hlog.Warn("insight fetch failed, omitting from get pr", "err", err)
-			insightSpec = nil
-		}
-	}
-
 	activityEndpoint := &spec.EndpointSpec{
 		Path: "/code/api/v1/repos/{{ctx.idParts[0]}}/pullreq/{{ctx.idParts[1]}}/activities",
 	}
@@ -73,14 +60,35 @@ func GetPRWorkflow(ctx *cmdctx.Ctx) error {
 		activityData = nil
 	}
 
-	return renderPR(ctx, baseSpec, pr, insightSpec, insightData, activityData)
+	return renderPR(ctx, baseSpec, pr, activityData, fetchPRAICRReview(ctx))
 }
 
-// renderPR prints "get pr" output in parts so the AI Code Review (Insight) and
-// comments sections can sit where they belong: labeled fields, then the insight
-// section (best-effort — a failure here still only omits it), then the description
-// text block, then a collapsed comments summary (best-effort), then the footer.
-func renderPR(ctx *cmdctx.Ctx, baseSpec *spec.CommandSpec, pr any, insightSpec *spec.CommandSpec, insightData any, activityData any) error {
+func fetchPRAICRReview(ctx *cmdctx.Ctx) map[string]any {
+	parts := strings.Split(ctx.Id, "/")
+	if len(parts) != 2 {
+		return nil
+	}
+	a := ctx.ScopedAuth()
+	scope := make([]string, 0, 4)
+	for _, p := range []string{a.AccountID, a.OrgID, a.ProjectID, parts[0]} {
+		if p != "" {
+			scope = append(scope, p)
+		}
+	}
+	review, err := fetchAICRReview(ctx, strings.Join(scope, "/"), parts[1])
+	if err != nil {
+		hlog.Warn("AI review fetch failed, omitting it from get pr", "err", err)
+		if errors.Is(err, errNoPR) {
+			return nil
+		}
+		return map[string]any{"unavailable": map[string]any{"review": err.Error()}}
+	}
+	return review
+}
+
+// renderPR prints "get pr" in parts: labeled fields, description, comments summary,
+// AI review, footer.
+func renderPR(ctx *cmdctx.Ctx, baseSpec *spec.CommandSpec, pr any, activityData any, aicr map[string]any) error {
 	w, err := format.OpenWriter(ctx.FormatFlags.OutFile)
 	if err != nil {
 		return err
@@ -95,18 +103,18 @@ func renderPR(ctx *cmdctx.Ctx, baseSpec *spec.CommandSpec, pr any, insightSpec *
 
 	renderPRHeader(w, data)
 
-	if insightSpec != nil {
-		sectionData := extractutil.MakeDataAccessor(exprEnv, insightData)
-		if err := insightTextFormatter(w, sectionData); err != nil {
-			hlog.Warn("insight render failed, omitting from get pr", "err", err)
-		}
-	}
-
 	renderPRDescription(w, data)
 
 	if activities, ok := activityData.([]any); ok {
 		fmt.Fprintln(w)
 		renderCommentsSummary(w, activities, time.Now(), "harness list pr_comment "+ctx.Id)
+	}
+
+	if aicr != nil {
+		fmt.Fprintln(w)
+		printDivider(w, "AI Review")
+		writeAICRReview(w, aicr)
+		fmt.Fprintln(w)
 	}
 
 	_, err = fmt.Fprint(w, interpolate(baseSpec.Endpoint.TextFooter, pr))
@@ -189,7 +197,7 @@ func renderPRDescription(w io.Writer, d cmdctx.DataAccessor) {
 // output and the --ui detail pane. It's registered as the "pr" endpoint's
 // text_formatter so both paths render consistently — the --ui pane only ever fetches
 // the base pr payload (a TextFormatterFn has no access to ctx.Resolver to also pull
-// in the insight/activity sections GetPRWorkflow composes separately).
+// in the activity section GetPRWorkflow composes separately).
 func prTextFormatter(w io.Writer, d cmdctx.DataAccessor) error {
 	renderPRHeader(w, d)
 	renderPRDescription(w, d)
