@@ -361,3 +361,35 @@ func TestCoverageLookup_KnownNameWrongContentsRejected(t *testing.T) {
 		t.Fatalf("Lookup() error = %v, want unrecognized contents rejected", err)
 	}
 }
+
+func TestCoverageLookup_LargeCoverallsExplicitFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "coveralls.json")
+	body := `{"source_files":[{"name":"a.go","coverage":[1]}],"pad":"` + strings.Repeat("x", 70<<10) + `"}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	found, err := Lookup(path)
+	if err != nil {
+		t.Fatalf("Lookup() error = %v", err)
+	}
+	if len(found) != 1 || found[0].Format != format.FormatCoveralls {
+		t.Fatalf("found = %+v, want coveralls", found)
+	}
+}
+
+func TestCoverageLookup_LargeCoverallsAutoDiscover(t *testing.T) {
+	tempDir := t.TempDir()
+	chdir(t, tempDir)
+	body := `{"source_files":[{"name":"a.go","coverage":[1]}],"pad":"` + strings.Repeat("x", 70<<10) + `"}`
+	if err := os.WriteFile(filepath.Join(tempDir, "coveralls.json"), []byte(body), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	found, err := Lookup()
+	if err != nil {
+		t.Fatalf("Lookup() error = %v", err)
+	}
+	if len(found) != 1 || found[0].Format != format.FormatCoveralls {
+		t.Fatalf("found = %+v, want coveralls", found)
+	}
+}
