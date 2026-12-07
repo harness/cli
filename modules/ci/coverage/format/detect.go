@@ -15,6 +15,7 @@ import (
 // (XML root tag with extra checks, JSON keys, or text markers) and pick
 // the first supported format that matches. The filename is never used.
 func Detect(data []byte) (string, error) {
+	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
 	if len(bytes.TrimSpace(data)) == 0 {
 		return "", fmt.Errorf("empty coverage report")
 	}
@@ -35,10 +36,10 @@ func Detect(data []byte) (string, error) {
 		}
 	}
 
-	if detectLCOV(data) {
+	if detectLCOV(trimmed) {
 		return FormatLCOV, nil
 	}
-	if detectGo(data) {
+	if detectGo(trimmed) {
 		return FormatGo, nil
 	}
 	return "", fmt.Errorf("unrecognized coverage report format")
@@ -60,7 +61,8 @@ func detectJSON(data []byte) (string, bool) {
 }
 
 // detectXML walks parsers in Codecov order for the formats we support:
-// Clover (coverage + generated), JaCoCo (report), Cobertura (coverage|scoverage).
+// Clover (coverage + clover/generated marker or <project> child), JaCoCo
+// (report), Cobertura (coverage|scoverage with packages/sources shape).
 func detectXML(data []byte) (string, bool) {
 	root, ok := xmlRoot(data)
 	if !ok {
@@ -68,8 +70,19 @@ func detectXML(data []byte) (string, bool) {
 	}
 	switch root.Name.Local {
 	case "coverage":
-		if xmlAttr(root, "generated") != "" {
+		// Codecov-style: clover= selects Clover; PHPUnit/OpenClover also set
+		// generated=. A bare <project> child is Clover's document shape;
+		// <packages>/<sources> is Cobertura's.
+		if xmlAttr(root, "clover") != "" || xmlAttr(root, "generated") != "" {
 			return FormatClover, true
+		}
+		if child, ok := xmlFirstElementChild(data); ok {
+			switch child {
+			case "project":
+				return FormatClover, true
+			case "packages", "sources":
+				return FormatCobertura, true
+			}
 		}
 		return FormatCobertura, true
 	case "report":
@@ -94,6 +107,31 @@ func xmlRoot(data []byte) (xml.StartElement, bool) {
 	}
 }
 
+// xmlFirstElementChild returns the local name of the first element nested
+// directly under the document root (skipping the root start tag itself).
+func xmlFirstElementChild(data []byte) (string, bool) {
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	depth := 0
+	for {
+		tok, err := decoder.Token()
+		if err != nil {
+			return "", false
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if depth == 1 {
+				return t.Name.Local, true
+			}
+			depth++
+		case xml.EndElement:
+			depth--
+			if depth < 0 {
+				return "", false
+			}
+		}
+	}
+}
+
 func xmlAttr(start xml.StartElement, name string) string {
 	for _, attr := range start.Attr {
 		if attr.Name.Local == name {
@@ -109,11 +147,10 @@ func detectLCOV(data []byte) bool {
 		bytes.Contains(data, []byte("\r\nend_of_record"))
 }
 
+// detectGo matches go test -coverprofile output the same way gotxtParser
+// does: the first non-empty line must start with "mode:".
 func detectGo(data []byte) bool {
-	if bytes.HasPrefix(bytes.TrimLeft(data, "\uFEFF"), []byte("mode: ")) {
-		return true
-	}
 	line, _, _ := bytes.Cut(data, []byte("\n"))
 	line = bytes.TrimSuffix(line, []byte("\r"))
-	return bytes.Contains(line, []byte(".go:"))
+	return bytes.HasPrefix(line, []byte("mode:"))
 }

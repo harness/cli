@@ -6,6 +6,7 @@ package file
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,12 @@ import (
 	"github.com/harness/cli/v3/modules/ci/coverage/format"
 	"github.com/harness/cli/v3/pkg/hlog"
 )
+
+// detectSniffBytes is how much of a candidate file Lookup reads to decide
+// format. Format markers (XML root, mode:, end_of_record, JSON keys) appear
+// near the start; capping avoids loading multi-GB *.out noise into memory
+// during auto-discovery. Parsers re-read the full file later.
+const detectSniffBytes = 64 << 10
 
 // File is a discovered coverage report and its inferred format.
 type File struct {
@@ -254,7 +261,7 @@ func Lookup(files ...string) ([]File, error) {
 }
 
 func resolveCoverageFile(path string) (File, bool, error) {
-	data, err := os.ReadFile(path)
+	data, err := readDetectSniff(path)
 	if err != nil {
 		return File{}, false, err
 	}
@@ -277,6 +284,15 @@ func resolveCoverageFile(path string) (File, bool, error) {
 	}
 
 	return File{}, false, nil
+}
+
+func readDetectSniff(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, detectSniffBytes))
 }
 
 func isDiscoveryCandidate(path string) bool {

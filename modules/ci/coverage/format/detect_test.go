@@ -32,6 +32,16 @@ func TestCoverageDetect(t *testing.T) {
 			want:    FormatClover,
 		},
 		{
+			name:    "clover coverage with clover attr",
+			content: `<coverage clover="4.0.0"><project><file name="a.php" path="a.php"><line num="1" type="stmt" count="1"/></file></project></coverage>`,
+			want:    FormatClover,
+		},
+		{
+			name:    "clover project child without attrs",
+			content: `<coverage><project><file name="a.php" path="a.php"><line num="1" type="stmt" count="1"/></file></project></coverage>`,
+			want:    FormatClover,
+		},
+		{
 			name:    "lcov end_of_record",
 			content: "SF:a.go\nDA:1,1\nend_of_record\n",
 			want:    FormatLCOV,
@@ -42,8 +52,8 @@ func TestCoverageDetect(t *testing.T) {
 			want:    FormatGo,
 		},
 		{
-			name:    "go first line path",
-			content: "pkg/foo.go:1.1,2.2 1 1\n",
+			name:    "go mode atomic no space after colon",
+			content: "mode:atomic\nfoo.go:1.1,2.2 1 1\n",
 			want:    FormatGo,
 		},
 		{
@@ -55,6 +65,16 @@ func TestCoverageDetect(t *testing.T) {
 			name:    "xml declaration before jacoco root",
 			content: `<?xml version="1.0"?><report name="p"></report>`,
 			want:    FormatJacoco,
+		},
+		{
+			name:    "bom prefixed jacoco",
+			content: "\uFEFF<?xml version=\"1.0\"?><report name=\"p\"></report>",
+			want:    FormatJacoco,
+		},
+		{
+			name:    "bom prefixed go mode",
+			content: "\uFEFFmode: set\nfoo.go:1.1,2.2 1 1\n",
+			want:    FormatGo,
 		},
 	}
 	for _, tt := range tests {
@@ -71,16 +91,30 @@ func TestCoverageDetect(t *testing.T) {
 }
 
 func TestCoverageDetect_Unrecognized(t *testing.T) {
-	for _, content := range []string{"", "   ", "not-a-report", `{"files":[]}`, `<root></root>`} {
+	for _, content := range []string{
+		"",
+		"   ",
+		"not-a-report",
+		`{"files":[]}`,
+		`<root></root>`,
+		"pkg/foo.go:1.1,2.2 1 1\n",
+	} {
 		if _, err := Detect([]byte(content)); err == nil {
 			t.Errorf("Detect(%q) = nil error, want unrecognized", content)
 		}
 	}
 }
 
-func TestCoverageDetect_CloverWinsOverCoberturaWhenGeneratedPresent(t *testing.T) {
-	// Both Clover and Cobertura use a <coverage> root; generated selects Clover.
+func TestCoverageDetect_CloverWinsOverCobertura(t *testing.T) {
 	got, err := Detect([]byte(`<coverage generated="1"><project></project></coverage>`))
+	if err != nil {
+		t.Fatalf("Detect() error = %v", err)
+	}
+	if got != FormatClover {
+		t.Fatalf("Detect() = %q, want %q", got, FormatClover)
+	}
+
+	got, err = Detect([]byte(`<coverage clover="3.2"><project></project></coverage>`))
 	if err != nil {
 		t.Fatalf("Detect() error = %v", err)
 	}

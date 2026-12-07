@@ -219,7 +219,7 @@ func TestCoverageLookup_ContentNotFilename(t *testing.T) {
 		filename string
 		format   string
 	}{
-		{"renamed cobertura", "tomsawesomecoverage.xml", format.FormatCobertura},
+		{"renamed cobertura", "report-renamed.xml", format.FormatCobertura},
 		{"jacoco contents named coverage.xml", "coverage.xml", format.FormatJacoco},
 		{"cobertura contents named jacoco.xml", "jacoco.xml", format.FormatCobertura},
 		{"clover contents named coverage.xml", "coverage.xml", format.FormatClover},
