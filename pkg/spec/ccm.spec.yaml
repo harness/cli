@@ -869,7 +869,8 @@ commands:
       method: PUT
       path: /ccm/api/budgets/{{ctx.id}}
       update_strategy: get-then-put
-      update_body_pick: '{accountId: it.data.accountId, uuid: it.data.uuid, name: it.data.name, type: it.data.type, period: it.data.period, startTime: it.data.startTime, budgetAmount: it.data.budgetAmount, growthRate: it.data.growthRate, customAlertMessage: it.data.customAlertMessage, notifyOnSlack: it.data.notifyOnSlack, disableCurrencyWarning: it.data.disableCurrencyWarning, folderId: it.data.folderId, alertThresholds: it.data.alertThresholds, scope: {type: it.data.scope.type, viewId: it.data.scope.viewId, viewName: it.data.scope.viewName}}'
+      update_body_pick: it.data
+      body_transform: ccm_budget_update_body
       item_expr: '{"id": ctx.id}'
       text_header: "\nUpdated budget {{ctx.id}}\n"
       fields_subset: [id]
