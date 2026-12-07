@@ -43,7 +43,13 @@ func (t *xAPIKeyTransport) RoundTrip(req *http2.Request) (*http2.Response, error
 	return t.base.RoundTrip(req)
 }
 
-func retryingHTTPClient() *http2.Client {
+const (
+	v1RequestTimeout = 20 * time.Second
+	// A files listing page of a large registry can outlast a v1 call.
+	v3RequestTimeout = 60 * time.Second
+)
+
+func retryingHTTPClient(timeout time.Duration) *http2.Client {
 	rc := retryablehttp.NewClient()
 	rc.RetryMax = 5
 	rc.RetryWaitMin = 200 * time.Millisecond
@@ -52,7 +58,7 @@ func retryingHTTPClient() *http2.Client {
 	rc.Logger = nil
 
 	std := rc.StandardClient() // returns *http.Client using a retrying RoundTripper
-	std.Timeout = 20 * time.Second
+	std.Timeout = timeout
 	return std
 }
 
@@ -81,13 +87,13 @@ func newClient(reg *types.RegistryConfig) *client {
 	}
 
 	arClient, _ := ar.NewClientWithResponses(reg.APIBaseURL+"/gateway/har/api/v1",
-		ar.WithHTTPClient(retryingHTTPClient()),
+		ar.WithHTTPClient(retryingHTTPClient(v1RequestTimeout)),
 		withXApiKey)
 
 	pkgClient, _ := ar_pkg.NewClientWithResponses(reg.Endpoint, withXApiKeyPkg)
 
 	v3Client, _ := ar_v3.NewClientWithResponses(reg.APIBaseURL+"/gateway/har/api/v3",
-		ar_v3.WithHTTPClient(retryingHTTPClient()),
+		ar_v3.WithHTTPClient(retryingHTTPClient(v3RequestTimeout)),
 		ar_v3.WithRequestEditorFn(func(_ context.Context, req *http2.Request) error {
 			req.Header.Set("x-api-key", token)
 			auth.SetAccountHeader(req, reg.AccountID)
@@ -1400,7 +1406,7 @@ func (c *client) uploadConanFile(
 }
 
 func (c *client) buildExistingIndex(ctx context.Context, registryRef string, concurrency int) (*types.ExistingIndex, error) {
-	if idx, ok, err := c.buildMavenIndexV3(ctx, registryRef, concurrency); ok || err != nil {
+	if idx, ok, err := c.buildMavenIndexV3(ctx, registryRef); ok || err != nil {
 		return idx, err
 	}
 	// Step 1: collect all artifact (package) names for this registry.

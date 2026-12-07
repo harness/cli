@@ -30,6 +30,15 @@ func NewStatusError(statusCode int, format string, args ...any) error {
 	return &StatusError{StatusCode: statusCode, Msg: fmt.Sprintf(format, args...)}
 }
 
+// PermanentStatus reports a 4xx status that a retry cannot fix. 408 and 429 are transient.
+func PermanentStatus(code int) bool {
+	return code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests
+}
+
+// ErrRetriesExhausted marks a failure the producer already retried. Callers must not
+// retry the whole operation again, which would multiply the load on the destination.
+var ErrRetriesExhausted = errors.New("retries exhausted")
+
 type File struct {
 	Name         string
 	Registry     string

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
@@ -35,9 +34,13 @@ func checkExistsWithRetry[T any](ctx context.Context, logger zerolog.Logger, che
 	return result, err
 }
 
-// isPermanentCheckError reports a 4xx response that a retry cannot fix. Errors without
-// a status code (timeouts, connection resets) are treated as transient.
+// isPermanentCheckError reports a failure a retry cannot fix: a 4xx response, or an error
+// the producer already retried. Errors without a status code (timeouts, connection
+// resets) are treated as transient.
 func isPermanentCheckError(err error) bool {
+	if errors.Is(err, types.ErrRetriesExhausted) {
+		return true
+	}
 	code := 0
 	var statusErr *types.StatusError
 	var ociErr *transport.Error
@@ -47,7 +50,7 @@ func isPermanentCheckError(err error) bool {
 	case errors.As(err, &ociErr):
 		code = ociErr.StatusCode
 	}
-	return code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests
+	return types.PermanentStatus(code)
 }
 
 func existenceCheckError(err error) error {
