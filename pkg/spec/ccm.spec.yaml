@@ -950,17 +950,22 @@ commands:
     verb: execute
     noun: ccm_budget
     noun_variant: bulk_delete
-    requires_id: true
-    id_label: budget_ids
+    no_id: true
     confirm_mode: prompt
-    short: "Delete several budgets in one asynchronous job: harness execute ccm_budget:bulk_delete <id>,<id>"
+    short: "Delete several budgets in one asynchronous job: harness execute ccm_budget:bulk_delete --budget-id <id>"
     handler_type: endpoint
+    flags:
+      - name: budget-id
+        required: true
+        is_multi: true
+        comma_separated: true
+        description: Budget ids to delete (repeatable or comma-separated)
     endpoint:
       method: POST
       path: /ccm/api/budgets/bulk/delete
       body_params:
-        budgetIds: 'split(ctx.id, ",")'
-      item_expr: '{"id": ctx.id}'
+        budgetIds: 'flags["budget-id"]'
+      item_expr: '{"id": join(flags["budget-id"], ",")}'
       text_header: "\nBulk delete accepted for\n"
       fields_subset: [id]
 
