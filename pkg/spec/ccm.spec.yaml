@@ -140,7 +140,6 @@ nouns:
         expr: it.folderId
       - id: period
         expr: it.period
-        mutable_path: period
       - id: type
         expr: it.type
         mutable_path: type
@@ -167,6 +166,17 @@ nouns:
       - id: notify_slack
         label: Notify Slack
         expr: it.notifyOnSlack
+
+  - noun: ccm_budget_move_result
+    short_desc: Outcome of moving budgets to a folder.
+    noun_aliases: [ccm_budget_move_results]
+    fields:
+      - id: moved
+        expr: it.moved
+      - id: requested
+        expr: it.requested
+      - id: folder
+        expr: it.folder
 
   - noun: ccm_budget_variance
     short_desc: Actual vs budgeted cost of a budget in one period.
@@ -699,16 +709,14 @@ commands:
       - name: perspective-name
         is_multi: true
         comma_separated: true
-        description: Only budgets of these perspective names (repeatable or comma-separated)
+        description: Only budgets of these perspective names, not ids (repeatable or comma-separated)
       - name: status
         is_multi: true
         comma_separated: true
         description: "Budget status (repeatable or comma-separated): ON_TRACK, AT_RISK, OVER_BUDGET"
         completion_values: [ON_TRACK, AT_RISK, OVER_BUDGET]
       - name: period
-        is_multi: true
-        comma_separated: true
-        description: "Budget period (repeatable or comma-separated): DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY"
+        description: "Budget period: DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY"
         completion_values: [DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY]
       - name: folder
         is_multi: true
@@ -731,7 +739,7 @@ commands:
         searchKey: 'flags.search != "" ? flags.search : nil'
         perspectiveNames: 'len(flags["perspective-name"]) > 0 ? flags["perspective-name"] : nil'
         budgetStatus: 'len(flags.status) > 0 ? flags.status : nil'
-        period: 'len(flags.period) > 0 ? flags.period[0] : nil'
+        period: 'flags.period != "" ? flags.period : nil'
         folderIds: 'len(flags.folder) > 0 ? flags.folder : nil'
       items_expr: it.data.summaries
       get_id_expr: it.id
@@ -900,6 +908,7 @@ commands:
     verb: update
     noun: ccm_budget
     noun_variant: move
+    fields_noun: ccm_budget_move_result
     no_id: true
     short: "Move budgets to a folder: harness update ccm_budget:move --budget-id <id> --folder <folder_id>"
     handler_type: endpoint
@@ -918,30 +927,24 @@ commands:
       body_params:
         newFolderId: flags.folder
         budgetIds: 'flags["budget-id"]'
-      item_expr: '{"id": join(flags["budget-id"], ",")}'
-      text_header: "\nMoved budgets to folder {{flags.folder}}\n"
-      fields_subset: [id]
+      item_expr: '{"moved": it.data, "requested": len(flags["budget-id"]), "folder": flags.folder}'
+      text_header: "\nMoved budgets\n"
 
   - command: execute ccm_budget:bulk_delete
     verb: execute
     noun: ccm_budget
     noun_variant: bulk_delete
-    no_id: true
+    requires_id: true
+    id_label: budget_ids
     confirm_mode: prompt
-    short: "Delete several budgets in one asynchronous job: harness execute ccm_budget:bulk_delete --budget-id <id>"
+    short: "Delete several budgets in one asynchronous job: harness execute ccm_budget:bulk_delete <id>,<id>"
     handler_type: endpoint
-    flags:
-      - name: budget-id
-        required: true
-        is_multi: true
-        comma_separated: true
-        description: Budget ids to delete (repeatable or comma-separated)
     endpoint:
       method: POST
       path: /ccm/api/budgets/bulk/delete
       body_params:
-        budgetIds: 'flags["budget-id"]'
-      item_expr: '{"id": join(flags["budget-id"], ",")}'
+        budgetIds: 'split(ctx.id, ",")'
+      item_expr: '{"id": ctx.id}'
       text_header: "\nBulk delete accepted for\n"
       fields_subset: [id]
 
