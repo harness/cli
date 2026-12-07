@@ -58,6 +58,22 @@ func TestCoverageGotxtParser_Parse_InvalidInput(t *testing.T) {
 	}
 }
 
+func TestCoverageGotxtParser_Parse_BOMPrefixedMode(t *testing.T) {
+	input := "\uFEFFmode: set\nexample.com/pkg/file.go:1.1,1.10 1 1\n"
+	p := newGotxtParser()
+	seq, err := p.Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	var n int
+	for range seq {
+		n++
+	}
+	if n != 1 {
+		t.Fatalf("got %d records, want 1", n)
+	}
+}
+
 func TestCoverageGotxtParser_MergesDuplicateSetModeBlocks(t *testing.T) {
 	input := `mode: set
 example.com/pkg/file.go:3.14,5.2 1 0

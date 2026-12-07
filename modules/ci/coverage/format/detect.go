@@ -78,7 +78,9 @@ func detectXML(data []byte) (string, bool) {
 		}
 		if child, ok := xmlFirstElementChild(data); ok {
 			switch child {
-			case "project":
+			case "project", "file":
+				// Clover may nest files under <project> or place <file>
+				// directly under <coverage> (see cloverParser).
 				return FormatClover, true
 			case "packages", "sources":
 				return FormatCobertura, true

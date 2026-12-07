@@ -42,6 +42,11 @@ func TestCoverageDetect(t *testing.T) {
 			want:    FormatClover,
 		},
 		{
+			name:    "clover file directly under coverage root",
+			content: `<coverage><file name="foo.go"><line num="1" type="stmt" count="1"/></file></coverage>`,
+			want:    FormatClover,
+		},
+		{
 			name:    "lcov end_of_record",
 			content: "SF:a.go\nDA:1,1\nend_of_record\n",
 			want:    FormatLCOV,
@@ -115,6 +120,14 @@ func TestCoverageDetect_CloverWinsOverCobertura(t *testing.T) {
 	}
 
 	got, err = Detect([]byte(`<coverage clover="3.2"><project></project></coverage>`))
+	if err != nil {
+		t.Fatalf("Detect() error = %v", err)
+	}
+	if got != FormatClover {
+		t.Fatalf("Detect() = %q, want %q", got, FormatClover)
+	}
+
+	got, err = Detect([]byte(`<coverage><file name="a.php"><line num="1" type="stmt" count="1"/></file></coverage>`))
 	if err != nil {
 		t.Fatalf("Detect() error = %v", err)
 	}
