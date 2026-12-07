@@ -874,6 +874,76 @@ commands:
       text_header: "\nUpdated budget {{ctx.id}}\n"
       fields_subset: [id]
 
+  - command: update ccm_budget:alert
+    verb: update
+    noun: ccm_budget
+    noun_variant: alert
+    requires_id: true
+    short: "Replace the alert thresholds of a budget from a file: harness update ccm_budget:alert <budget_id> -f alerts.yaml"
+    long: |
+      The file holds the full list of thresholds; it replaces the existing list.
+      Each entry has percentage, basedOn (ACTUAL_COST or FORECASTED_COST),
+      emailAddresses, userGroupIds and slackWebhooks.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/subscribe
+      file_body: required
+      query_params:
+        budgetId: ctx.id
+      item_expr: '{"id": ctx.id}'
+      text_header: "\nUpdated alerts of budget {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: update ccm_budget:move
+    verb: update
+    noun: ccm_budget
+    noun_variant: move
+    no_id: true
+    short: "Move budgets to a folder: harness update ccm_budget:move --budget-id <id> --folder <folder_id>"
+    handler_type: endpoint
+    flags:
+      - name: budget-id
+        required: true
+        is_multi: true
+        comma_separated: true
+        description: Budget ids to move (repeatable or comma-separated)
+      - name: folder
+        required: true
+        description: Id of the destination folder
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/moveBudgets
+      body_params:
+        newFolderId: flags.folder
+        budgetIds: 'flags["budget-id"]'
+      item_expr: '{"id": join(flags["budget-id"], ",")}'
+      text_header: "\nMoved budgets to folder {{flags.folder}}\n"
+      fields_subset: [id]
+
+  - command: execute ccm_budget:bulk_delete
+    verb: execute
+    noun: ccm_budget
+    noun_variant: bulk_delete
+    no_id: true
+    confirm_mode: prompt
+    short: "Delete several budgets in one asynchronous job: harness execute ccm_budget:bulk_delete --budget-id <id>"
+    handler_type: endpoint
+    flags:
+      - name: budget-id
+        required: true
+        is_multi: true
+        comma_separated: true
+        description: Budget ids to delete (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/bulk/delete
+      body_params:
+        budgetIds: 'flags["budget-id"]'
+      item_expr: '{"id": join(flags["budget-id"], ",")}'
+      text_header: "\nBulk delete accepted for\n"
+      fields_subset: [id]
+
   - command: delete ccm_budget
     verb: delete
     noun: ccm_budget
