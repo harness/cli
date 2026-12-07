@@ -2,9 +2,13 @@ package migrate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -21,10 +25,26 @@ import (
 // unused and return zero values.
 type fakeDestAdapter struct {
 	mu       sync.Mutex
-	uploads  []string         // URIs successfully uploaded
+	uploads  []fakeUpload     // files successfully uploaded
 	failWith map[string]error // uri -> error to return from UploadFile
 	failAll  error            // when non-nil, every upload fails
 	indexErr error            // returned by BuildExistingIndex
+	lose     map[string]bool  // uri -> upload reports success but the file never lands
+}
+
+type fakeUpload struct {
+	uri, pkg, version string
+}
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "validation-output")
+	if err != nil {
+		panic(err)
+	}
+	validationOutputDir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 func (f *fakeDestAdapter) GetKeyChain(string) (authn.Keychain, error) { return nil, nil }
@@ -47,7 +67,7 @@ func (f *fakeDestAdapter) SearchFiles(string) ([]types.SearchedFile, error) {
 func (f *fakeDestAdapter) DownloadFile(string, string) (io.ReadCloser, http.Header, error) {
 	return nil, nil, errors.New("fakeDestAdapter: DownloadFile not supported")
 }
-func (f *fakeDestAdapter) UploadFile(_ string, _ io.ReadCloser, file *types.File, _ http.Header, _, _ string, _ types.ArtifactType, _ map[string]interface{}) error {
+func (f *fakeDestAdapter) UploadFile(_ string, _ io.ReadCloser, file *types.File, _ http.Header, pkg, version string, _ types.ArtifactType, _ map[string]interface{}) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failAll != nil {
@@ -56,23 +76,61 @@ func (f *fakeDestAdapter) UploadFile(_ string, _ io.ReadCloser, file *types.File
 	if err, ok := f.failWith[file.Uri]; ok {
 		return err
 	}
-	f.uploads = append(f.uploads, file.Uri)
+	if f.lose[file.Uri] {
+		return nil
+	}
+	f.uploads = append(f.uploads, fakeUpload{uri: file.Uri, pkg: pkg, version: version})
 	return nil
+}
+
+// present reports whether uri is at the destination: uploaded, or rejected as already existing.
+func (f *fakeDestAdapter) present(uri string) bool {
+	f.mu.Lock()
+	err := f.failWith[uri]
+	f.mu.Unlock()
+	return errors.Is(err, types.ErrArtifactAlreadyExists) || f.uploaded(uri)
+}
+
+func (f *fakeDestAdapter) uploaded(uri string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.uploads {
+		if u.uri == uri {
+			return true
+		}
+	}
+	return false
 }
 func (f *fakeDestAdapter) GetOCIImagePath(string, string, string) (string, error) { return "", nil }
 func (f *fakeDestAdapter) AddNPMTag(string, string, string, string) error         { return nil }
 func (f *fakeDestAdapter) VersionExists(context.Context, types.Package, string, string, string, types.ArtifactType) (bool, error) {
 	return false, nil
 }
-func (f *fakeDestAdapter) FileExists(context.Context, string, string, string, *types.File, types.ArtifactType) (bool, error) {
-	return false, nil
+func (f *fakeDestAdapter) FileExists(_ context.Context, _, _, _ string, file *types.File, _ types.ArtifactType) (bool, error) {
+	return f.present(file.Uri), nil
 }
 
-func (*fakeDestAdapter) UploadExists(context.Context, string, *types.File, string, string, types.ArtifactType, map[string]interface{}) (bool, error) {
-	return false, nil
+func (f *fakeDestAdapter) UploadExists(_ context.Context, _ string, file *types.File, _, _ string, _ types.ArtifactType, _ map[string]interface{}) (bool, error) {
+	return f.present(file.Uri), nil
 }
-func (f *fakeDestAdapter) GetAllFilesForVersion(context.Context, string, string, string) ([]string, error) {
-	return nil, nil
+
+// GetAllFilesForVersion lists the source-relative URIs uploaded under pkg/version,
+// which is the form the per-version lookup matches for GENERIC and NUGET.
+func (f *fakeDestAdapter) GetAllFilesForVersion(_ context.Context, _, pkg, version string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var names []string
+	for _, u := range f.uploads {
+		if strings.EqualFold(u.pkg, pkg) && strings.EqualFold(u.version, version) {
+			names = append(names, u.uri)
+		}
+	}
+	for uri, err := range f.failWith {
+		if errors.Is(err, types.ErrArtifactAlreadyExists) {
+			names = append(names, uri)
+		}
+	}
+	return names, nil
 }
 func (f *fakeDestAdapter) BuildExistingIndex(context.Context, string, int) (*types.ExistingIndex, error) {
 	return nil, f.indexErr
@@ -85,7 +143,9 @@ func (f *fakeDestAdapter) uploadedURIs() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]string, len(f.uploads))
-	copy(out, f.uploads)
+	for i, u := range f.uploads {
+		out[i] = u.uri
+	}
 	return out
 }
 
@@ -147,6 +207,66 @@ func TestRunSucceedsOnCleanMigration(t *testing.T) {
 	uploads := dest.uploadedURIs()
 	if len(uploads) != 3 {
 		t.Fatalf("expected 3 uploads, got %d: %v", len(uploads), uploads)
+	}
+}
+
+// TestRunFailsValidationForLostUpload covers an upload the destination accepted but
+// does not hold: the migration stats report success, validation reports it missing,
+// the report is written and the run fails.
+func TestRunFailsValidationForLostUpload(t *testing.T) {
+	lost := "/foo/company.grpc.pkg/2.0.0/company.grpc.pkg.2.0.0.nupkg"
+	cfg := &types.Config{
+		Concurrency: 1,
+		Overwrite:   true,
+		Validate:    true,
+		Mappings:    []types.RegistryMapping{baseMapping(types.NUGET, "nuget-local")},
+	}
+	dest := &fakeDestAdapter{lose: map[string]bool{lost: true}}
+
+	err := newMockBackedService(cfg, dest).Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "1 of 3 migrated artifact(s) failed post-migration validation") {
+		t.Fatalf("err = %v, want a validation failure for the lost upload", err)
+	}
+
+	reports, _ := filepath.Glob(filepath.Join(validationOutputDir, "validation_report_*.json"))
+	if len(reports) == 0 {
+		t.Fatal("no validation report written")
+	}
+	sort.Strings(reports)
+	data, readErr := os.ReadFile(reports[len(reports)-1])
+	if readErr != nil {
+		t.Fatalf("read report: %v", readErr)
+	}
+	var report validationReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatalf("parse report: %v", err)
+	}
+	if report.Summary.Missing != 1 || report.Summary.Verified != 2 {
+		t.Fatalf("summary = %+v, want 1 missing and 2 verified", report.Summary)
+	}
+	for _, r := range report.Results {
+		if (r.Uri == lost) != (r.Status == types.ValidationMissing) {
+			t.Errorf("result %+v: only %s should be missing", r, lost)
+		}
+	}
+}
+
+// TestRunSkipsValidationUnlessRequested covers the default: without Validate the lost
+// upload goes unnoticed and no report is written.
+func TestRunSkipsValidationUnlessRequested(t *testing.T) {
+	lost := "/foo/company.grpc.pkg/2.0.0/company.grpc.pkg.2.0.0.nupkg"
+	cfg := &types.Config{
+		Concurrency: 1,
+		Overwrite:   true,
+		Mappings:    []types.RegistryMapping{baseMapping(types.NUGET, "nuget-local")},
+	}
+	before, _ := filepath.Glob(filepath.Join(validationOutputDir, "validation_report_*.json"))
+
+	if err := newMockBackedService(cfg, &fakeDestAdapter{lose: map[string]bool{lost: true}}).Run(context.Background()); err != nil {
+		t.Fatalf("err = %v, want nil with validation off", err)
+	}
+	if after, _ := filepath.Glob(filepath.Join(validationOutputDir, "validation_report_*.json")); len(after) != len(before) {
+		t.Errorf("validation report written with validation off: %v", after)
 	}
 }
 

@@ -19,43 +19,73 @@ import (
 // BuildExistingIndex returns, the struct is treated as immutable and all reads
 // are lock-free.
 type ExistingIndex struct {
-	files map[string]map[string]map[string]struct{}
+	files map[string]map[string]map[string]FileDigest
 	// flat holds destination paths of types that are matched by path alone
 	// (MAVEN), lowercased and without a leading slash.
-	flat map[string]struct{}
+	flat map[string]FileDigest
 	mu   sync.Mutex
+}
+
+// FileDigest holds the checksums the destination reports for a file, lowercased.
+// Empty values are unknown.
+type FileDigest struct {
+	SHA1   string
+	SHA256 string
 }
 
 func NewExistingIndex() *ExistingIndex {
 	return &ExistingIndex{
-		files: map[string]map[string]map[string]struct{}{},
+		files: map[string]map[string]map[string]FileDigest{},
 	}
 }
 
 // AddFile records a destination (HAR) file path under (pkg, version); the path
 // is lowercased for case-insensitive matching.
 func (i *ExistingIndex) AddFile(pkg, version, harPath string) {
-	lowerPkg := strings.ToLower(pkg)
-	lowerVersion := strings.ToLower(version)
+	i.AddFileDigest(pkg, version, harPath, FileDigest{})
+}
+
+// AddFileDigest is AddFile, also recording the file's destination checksums.
+func (i *ExistingIndex) AddFileDigest(pkg, version, harPath string, digest FileDigest) {
+	lowerPkg := coordinateKey(pkg)
+	lowerVersion := coordinateKey(version)
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.files[lowerPkg] == nil {
-		i.files[lowerPkg] = map[string]map[string]struct{}{}
+		i.files[lowerPkg] = map[string]map[string]FileDigest{}
 	}
 	if i.files[lowerPkg][lowerVersion] == nil {
-		i.files[lowerPkg][lowerVersion] = map[string]struct{}{}
+		i.files[lowerPkg][lowerVersion] = map[string]FileDigest{}
 	}
-	i.files[lowerPkg][lowerVersion][strings.ToLower(harPath)] = struct{}{}
+	i.files[lowerPkg][lowerVersion][strings.ToLower(harPath)] = digest.normalized()
 }
 
 // AddFlatFile records a destination path that is matched by path alone.
 func (i *ExistingIndex) AddFlatFile(harPath string) {
+	i.AddFlatFileDigest(harPath, FileDigest{})
+}
+
+// AddFlatFileDigest is AddFlatFile, also recording the file's destination checksums.
+func (i *ExistingIndex) AddFlatFileDigest(harPath string, digest FileDigest) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.flat == nil {
-		i.flat = map[string]struct{}{}
+		i.flat = map[string]FileDigest{}
 	}
-	i.flat[flatKey(harPath)] = struct{}{}
+	i.flat[flatKey(harPath)] = digest.normalized()
+}
+
+func (d FileDigest) normalized() FileDigest {
+	return FileDigest{
+		SHA1:   strings.ToLower(strings.TrimSpace(d.SHA1)),
+		SHA256: strings.ToLower(strings.TrimSpace(d.SHA256)),
+	}
+}
+
+// coordinateKey drops the edge slashes some sources leave on tree-derived names
+// (e.g. JFrog PYTHON package "requests/"), which HAR does not store.
+func coordinateKey(s string) string {
+	return strings.ToLower(strings.Trim(s, "/"))
 }
 
 func flatKey(p string) string {
@@ -86,18 +116,24 @@ func (i *ExistingIndex) Stats() (packages, versions, files int) {
 // stored paths back to source form (harToSourcePath) before comparing; the
 // query is lowercased to match the lowercased stored paths.
 func (i *ExistingIndex) HasFile(pkg, version, filePath string, artifactType ArtifactType) bool {
+	_, ok := i.LookupFile(pkg, version, filePath, artifactType)
+	return ok
+}
+
+// LookupFile is HasFile, also returning the checksums of the matched destination file.
+func (i *ExistingIndex) LookupFile(pkg, version, filePath string, artifactType ArtifactType) (FileDigest, bool) {
 	lower := strings.ToLower(filePath)
-	lowerPkg := strings.ToLower(pkg)
-	lowerVersion := strings.ToLower(version)
+	lowerPkg := coordinateKey(pkg)
+	lowerVersion := coordinateKey(version)
 
 	// NPM and MAVEN flatten all packages/versions under one pseudo-bucket in
 	// the source tree; scan every bucket converting stored HAR paths back.
 	if artifactType == MAVEN {
-		if _, ok := i.flat[flatKey(filePath)]; ok {
-			return true
+		if d, ok := i.flat[flatKey(filePath)]; ok {
+			return d, true
 		}
 		if len(i.files) == 0 {
-			return false
+			return FileDigest{}, false
 		}
 	}
 	if artifactType == NPM {
@@ -106,60 +142,60 @@ func (i *ExistingIndex) HasFile(pkg, version, filePath string, artifactType Arti
 	if artifactType == NPM || artifactType == MAVEN {
 		for p, fv := range i.files {
 			for v, fs := range fv {
-				for harPath := range fs {
+				for harPath, d := range fs {
 					src := harToSourcePath(artifactType, harPath, p, v)
 					if artifactType == NPM {
 						src = npmTarballKey(src)
 					}
 					if src == lower {
-						return true
+						return d, true
 					}
 				}
 			}
 		}
-		return false
+		return FileDigest{}, false
 	}
 
 	if artifactType == DART {
 		name, ver, ok := DartCoordinates(lowerVersion, lower)
 		if !ok {
-			return false
+			return FileDigest{}, false
 		}
-		for harPath := range i.files[name][ver] {
+		for harPath, d := range i.files[name][ver] {
 			if strings.HasSuffix(harPath, ".tar.gz") {
-				return true
+				return d, true
 			}
 		}
-		return false
+		return FileDigest{}, false
 	}
 
 	fs := i.files[lowerPkg][lowerVersion]
 	if fs != nil {
 		// O(1) direct lookup covers RAW/PYTHON/CONAN etc.
-		if _, ok := fs[lower]; ok {
-			return true
+		if d, ok := fs[lower]; ok {
+			return d, true
 		}
 
 		switch artifactType {
 		case GENERIC:
 			// Generic uploads land at "<pkg>/<version>/<source path>".
-			if _, ok := fs["/"+lowerPkg+"/"+lowerVersion+"/"+strings.TrimPrefix(lower, "/")]; ok {
-				return true
+			if d, ok := fs["/"+lowerPkg+"/"+lowerVersion+"/"+strings.TrimPrefix(lower, "/")]; ok {
+				return d, true
 			}
 		case PUPPET:
 			// HAR stores the module tarball at "/<module>/<version>/<file>"; a version holds one tarball.
-			for harPath := range fs {
+			for harPath, d := range fs {
 				if path.Base(harPath) == path.Base(lower) {
-					return true
+					return d, true
 				}
 			}
 		}
 
 		// Types with a HAR prefix rewrite (NUGET) need per-entry conversion.
 		if needsPathRewrite(artifactType) {
-			for harPath := range fs {
+			for harPath, d := range fs {
 				if harToSourcePath(artifactType, harPath, lowerPkg, lowerVersion) == lower {
-					return true
+					return d, true
 				}
 			}
 		}
@@ -174,15 +210,15 @@ func (i *ExistingIndex) HasFile(pkg, version, filePath string, artifactType Arti
 	if artifactType == NUGET {
 		for _, versions := range i.files {
 			for _, files := range versions {
-				for harPath := range files {
+				for harPath, d := range files {
 					if harToSourcePath(NUGET, harPath, "", "") == lower {
-						return true
+						return d, true
 					}
 				}
 			}
 		}
 	}
-	return false
+	return FileDigest{}, false
 }
 
 // harToSourcePath converts a stored HAR file path back to source-relative form

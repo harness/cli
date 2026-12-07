@@ -116,6 +116,39 @@ type FileStat struct {
 type TransferStats struct {
 	mu        sync.Mutex
 	FileStats []FileStat
+	expecting bool
+	expected  []ExpectedArtifact
+}
+
+// RecordExpected makes Expect keep coordinates; without it Expect discards them.
+func (s *TransferStats) RecordExpected() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expecting = true
+}
+
+// Expect records a coordinate for post-migration validation.
+func (s *TransferStats) Expect(a ExpectedArtifact) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.expecting {
+		s.expected = append(s.expected, a)
+	}
+}
+
+// ExpectedArtifacts returns a copy of the coordinates recorded with Expect.
+func (s *TransferStats) ExpectedArtifacts() []ExpectedArtifact {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]ExpectedArtifact, len(s.expected))
+	copy(out, s.expected)
+	return out
 }
 
 // Add appends a single FileStat under the lock. Safe for concurrent use across

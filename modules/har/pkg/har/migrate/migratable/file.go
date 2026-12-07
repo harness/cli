@@ -100,6 +100,13 @@ func NewFileJob(
 	}
 }
 
+// record adds stat and, when it reports the file at the destination, queues the file
+// for post-migration validation.
+func (r *File) record(stat types.FileStat) {
+	r.stats.Add(stat)
+	expectFile(r.stats, r.destAdapter, r.registry.Path, r.artifactType, r.pkg.Name, r.version, r.file, stat)
+}
+
 func (r *File) Info() string {
 	info := r.srcRegistry + ":" + r.destRegistry + ":" + r.pkg.Name + ":" + r.version.Name
 	if r.file != nil {
@@ -139,7 +146,7 @@ func (r *File) Pre(ctx context.Context) error {
 				Status:   types.StatusSkip,
 				Reason:   types.SkipReasonAlreadyExists,
 			}
-			r.stats.Add(stat)
+			r.record(stat)
 		}
 	}
 
@@ -223,7 +230,7 @@ func (r *File) migrate(ctx context.Context) error {
 		} else {
 			pterm.Success.Println(title)
 		}
-		r.stats.Add(stat)
+		r.record(stat)
 		return nil
 	}
 
@@ -261,7 +268,7 @@ func (r *File) migrate(ctx context.Context) error {
 		} else {
 			pterm.Success.Println(title)
 		}
-		r.stats.Add(stat)
+		r.record(stat)
 	}
 
 	if r.artifactType == types.PYTHON {
@@ -345,7 +352,7 @@ func (r *File) migrate(ctx context.Context) error {
 		} else {
 			pterm.Success.Println(title)
 		}
-		r.stats.Add(stat)
+		r.record(stat)
 	} else if r.artifactType == types.NPM {
 		tarFileURL := r.file.Uri
 		logger.Info().Msg("Downloading tar file from " + tarFileURL)
@@ -431,7 +438,7 @@ func (r *File) migrate(ctx context.Context) error {
 				Msgf("Successfully uploaded NPM package %s@%s", pkgName, version)
 			pterm.Success.Println(title)
 		}
-		r.stats.Add(stat)
+		r.record(stat)
 	} else if r.artifactType == types.DART {
 		if r.file == nil {
 			return fmt.Errorf("no file provided for Dart migration")
@@ -475,7 +482,7 @@ func (r *File) migrate(ctx context.Context) error {
 			pterm.Success.Println(title)
 		}
 
-		r.stats.Add(stat)
+		r.record(stat)
 	}
 
 	logger.Info().

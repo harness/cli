@@ -1462,6 +1462,15 @@ commands:
         --result-file  writes one JSON-lines record per migrated coordinate (status,
                        reason, error) for scripts/CI to consume, even when the run fails.
 
+      Post-migration validation (opt-in: --validate, or validate: true in the config; ignored with --dry-run):
+        After all registries are migrated, every coordinate reported as uploaded or
+        already present is checked at the destination: files are looked up in a fresh
+        listing of the destination registry and their SHA-256 (or SHA-1) compared with
+        the source's when the source provides one; Docker/Helm OCI tags are compared by
+        manifest digest; other types are checked for presence. A summary is printed and
+        the report is written to ./validation-output/validation_report_<timestamp>.json.
+        Any missing coordinate, checksum mismatch or failed check fails the run.
+
       Environment variables can be used in the config file using ${VAR_NAME} syntax.
       Unknown config keys are rejected. Top-level keys starting with x- are allowed,
       e.g. to hold a YAML anchor: x-creds: &creds {username: ..., password: ...}
@@ -1491,6 +1500,9 @@ commands:
         is_bool: true
       - name: result-file
         description: "Path to a JSON-lines file to write one per-coordinate result record (overrides config)"
+      - name: validate
+        description: "After migrating, check every migrated artifact at the destination and write ./validation-output/validation_report_<timestamp>.json"
+        is_bool: true
 
   - command: configure registry:npm
     verb: configure

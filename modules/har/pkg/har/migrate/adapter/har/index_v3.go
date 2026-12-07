@@ -95,7 +95,7 @@ func (c *client) buildMavenIndexV3(ctx context.Context, registryRef string, conc
 				return nil, true, fmt.Errorf("list files of %s, page %d: %w", registryRef, page+int64(i), errs[i])
 			}
 			for _, f := range p.Items {
-				idx.AddFlatFile(f.Path)
+				idx.AddFlatFileDigest(f.Path, types.FileDigest{SHA1: f.Sha1, SHA256: f.Sha256})
 			}
 			more = more && p.HasMore
 		}
