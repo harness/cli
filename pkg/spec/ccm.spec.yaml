@@ -119,6 +119,98 @@ nouns:
       - id: cost
         expr: it.value
 
+  - noun: ccm_budget
+    short_desc: A spend target for a perspective, with alert thresholds that fire as cost approaches it.
+    noun_aliases: [ccm_budgets]
+    fields:
+      - id: id
+        expr: it.uuid ?? it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: perspective
+        expr: it.perspectiveName ?? join(it.scope.entityNames ?? [], ", ")
+        width_max: 40
+      - id: perspective_id
+        label: Perspective ID
+        expr: it.perspectiveId ?? join(it.scope.entityIds ?? [], ", ")
+      - id: folder_id
+        label: Folder ID
+        expr: it.folderId
+      - id: period
+        expr: it.period
+      - id: type
+        expr: it.type
+      - id: amount
+        expr: it.budgetAmount
+      - id: actual_cost
+        label: Actual Cost
+        expr: it.actualCost
+      - id: forecast_cost
+        label: Forecast Cost
+        expr: it.forecastCost
+      - id: growth_rate
+        label: Growth Rate
+        expr: it.growthRate
+      - id: time_left
+        label: Time Left
+        expr: 'it.timeLeft != nil ? string(it.timeLeft) + " " + (it.timeUnit ?? "") : nil'
+
+  - noun: ccm_budget_variance
+    short_desc: Actual vs budgeted cost of a budget in one period.
+    noun_aliases: [ccm_budget_variances]
+    fields:
+      - id: start
+        expr: epochMs(it.time)
+      - id: end
+        expr: epochMs(it.endTime)
+      - id: budgeted
+        expr: it.budgeted
+      - id: actual
+        expr: it.actualCost
+      - id: forecast
+        expr: it.forecastCost
+      - id: variance
+        expr: it.budgetVariance
+      - id: variance_pct
+        label: Variance %
+        expr: it.budgetVariancePercentage
+
+  - noun: ccm_budget_metrics
+    short_desc: Count of budgets and how many are over budget.
+    noun_aliases: [ccm_budget_metric]
+    fields:
+      - id: total
+        expr: it.total
+      - id: over_budget
+        label: Over Budget
+        expr: it.overBudget
+
+  - noun: ccm_budget_alert
+    short_desc: An alert threshold of a budget.
+    noun_aliases: [ccm_budget_alerts]
+    fields:
+      - id: percentage
+        expr: it.percentage
+      - id: based_on
+        label: Based On
+        expr: it.basedOn
+      - id: emails
+        expr: join(it.emailAddresses ?? [], ", ")
+        width_max: 40
+      - id: user_groups
+        label: User Groups
+        expr: join(it.userGroupIds ?? [], ", ")
+      - id: slack
+        expr: join(it.slackWebhooks ?? [], ", ")
+        width_max: 30
+      - id: alerts_sent
+        label: Alerts Sent
+        expr: it.alertsSent
+      - id: crossed_at
+        label: Crossed At
+        expr: epochMs(it.crossedAt)
+
 commands:
   - command: list perspective
     verb: list
@@ -583,3 +675,150 @@ commands:
         perspectiveId: flags.perspective
       item_expr: it
       text_header: "\nSent perspective report {{ctx.id}}\n"
+
+  - command: list ccm_budget
+    verb: list
+    noun: ccm_budget
+    short: List cost budgets
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Only budgets whose name contains this text
+      - name: perspective-name
+        is_multi: true
+        comma_separated: true
+        description: Only budgets of these perspective names (repeatable or comma-separated)
+      - name: status
+        is_multi: true
+        comma_separated: true
+        description: "Budget status (repeatable or comma-separated): ON_TRACK, AT_RISK, OVER_BUDGET"
+        completion_values: [ON_TRACK, AT_RISK, OVER_BUDGET]
+      - name: period
+        is_multi: true
+        comma_separated: true
+        description: "Budget period (repeatable or comma-separated): DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY"
+        completion_values: [DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY]
+      - name: folder
+        is_multi: true
+        comma_separated: true
+        description: Only budgets in these folder ids (repeatable or comma-separated)
+      - name: sort
+        description: "Sort field: BUDGET_AMOUNT, NAME, ACTUAL_COST, FORECASTED_COST"
+        completion_values: [BUDGET_AMOUNT, NAME, ACTUAL_COST, FORECASTED_COST]
+      - name: order
+        description: "Sort direction: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/v2/list
+      query_params:
+        sortType: flags.sort
+        sortOrder: flags.order
+      body_params:
+        filterType: '"CCMBudget"'
+        searchKey: 'flags.search != "" ? flags.search : nil'
+        perspectiveNames: 'len(flags["perspective-name"]) > 0 ? flags["perspective-name"] : nil'
+        budgetStatus: 'len(flags.status) > 0 ? flags.status : nil'
+        period: 'len(flags.period) > 0 ? flags.period[0] : nil'
+        folderIds: 'len(flags.folder) > 0 ? flags.folder : nil'
+      items_expr: it.data.summaries
+      get_id_expr: it.id
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: offset
+        page_size_param: limit
+        page_size_max: 100
+        total_expr: it.data.totalCount
+        countable: true
+      columns: [id, name, perspective, period, type, amount, actual_cost, forecast_cost, time_left]
+
+  - command: get ccm_budget
+    verb: get
+    noun: ccm_budget
+    short: "Get a cost budget: harness get ccm_budget <id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/budgets/{{ctx.id}}
+      item_expr: it.data
+      yaml_pick_expr: it.data
+      fields_subset: [id, name, perspective, perspective_id, folder_id, period, type, amount, actual_cost, forecast_cost, growth_rate]
+
+  - command: list ccm_budget:variance
+    verb: list
+    noun: ccm_budget
+    noun_variant: variance
+    fields_noun: ccm_budget_variance
+    requires_parentid: true
+    parentid_label: budget_id
+    short: "Actual vs budgeted cost of a budget per period: harness list ccm_budget:variance <budget_id> [--breakdown MONTHLY|YEARLY]"
+    handler_type: endpoint
+    flags:
+      - name: breakdown
+        description: "Period grouping: MONTHLY, YEARLY"
+        completion_values: [MONTHLY, YEARLY]
+    endpoint:
+      method: GET
+      path: /ccm/api/budgets/{{ctx.parentId}}/costDetails
+      query_params:
+        breakdown: flags.breakdown
+      items_expr: it.data.costData
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [start, end, budgeted, actual, forecast, variance, variance_pct]
+
+  - command: get ccm_budget:metrics
+    verb: get
+    noun: ccm_budget
+    noun_variant: metrics
+    fields_noun: ccm_budget_metrics
+    no_id: true
+    short: "Count budgets and how many are over budget: harness get ccm_budget:metrics"
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/v2/metrics
+      body_params:
+        filterType: '"CCMBudget"'
+      item_expr: it.data
+
+  - command: list ccm_budget:by_perspective
+    verb: list
+    noun: ccm_budget
+    noun_variant: by_perspective
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "List the budgets of a perspective: harness list ccm_budget:by_perspective <perspective_id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/budgets/perspectiveBudgets
+      query_params:
+        perspectiveId: ctx.parentId
+      items_expr: it.data
+      get_id_expr: it.uuid ?? it.id
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, period, type, amount, actual_cost, forecast_cost]
+
+  - command: list ccm_budget:alert
+    verb: list
+    noun: ccm_budget
+    noun_variant: alert
+    fields_noun: ccm_budget_alert
+    requires_parentid: true
+    parentid_label: budget_id
+    short: "List the alert thresholds of a budget: harness list ccm_budget:alert <budget_id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/budgets/subscribe/list
+      query_params:
+        budgetId: ctx.parentId
+      items_expr: it.data
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [percentage, based_on, emails, user_groups, slack, alerts_sent]
