@@ -155,6 +155,12 @@ nouns:
       - id: time_left
         label: Time Left
         expr: 'it.timeLeft != nil ? string(it.timeLeft) + " " + (it.timeUnit ?? "") : nil'
+      - id: message
+        label: Alert Message
+        expr: it.customAlertMessage
+      - id: notify_slack
+        label: Notify Slack
+        expr: it.notifyOnSlack
 
   - noun: ccm_budget_variance
     short_desc: Actual vs budgeted cost of a budget in one period.
@@ -822,3 +828,57 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [percentage, based_on, emails, user_groups, slack, alerts_sent]
+
+  - command: create ccm_budget
+    verb: create
+    noun: ccm_budget
+    short: "Create a cost budget from a file: harness create ccm_budget -f budget.yaml"
+    long: |
+      The file holds the budget definition: name, type (SPECIFIED_AMOUNT,
+      PREVIOUS_MONTH_SPEND, PREVIOUS_PERIOD_SPEND), budgetAmount, period,
+      startTime (epoch ms), growthRate, scope ({type: PERSPECTIVE, viewId,
+      viewName}), folderId, alertThresholds and notification recipients.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets
+      file_body: required
+      create_strategy: set-fields
+      create_body_init:
+        accountId: auth.account
+        isNgBudget: "true"
+      item_expr: '{"id": it.data}'
+      text_header: "\nCreated budget\n"
+      fields_subset: [id]
+
+  - command: delete ccm_budget
+    verb: delete
+    noun: ccm_budget
+    confirm_mode: prompt
+    short: "Delete a cost budget: harness delete ccm_budget <id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/budgets/{{ctx.id}}
+      item_expr: it
+      text_header: "\nDeleted budget {{ctx.id}}\n"
+
+  - command: execute ccm_budget:clone
+    verb: execute
+    noun: ccm_budget
+    noun_variant: clone
+    requires_id: true
+    short: "Clone a cost budget: harness execute ccm_budget:clone <id> --name <clone name>"
+    handler_type: endpoint
+    flags:
+      - name: name
+        required: true
+        description: Name for the cloned budget
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/{{ctx.id}}
+      query_params:
+        cloneName: flags.name
+      item_expr: '{"id": it.data}'
+      text_header: "\nCloned budget {{ctx.id}}\n"
+      fields_subset: [id]
