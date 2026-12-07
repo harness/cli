@@ -3,9 +3,32 @@
 
 package ccm
 
-import "github.com/harness/cli/v3/pkg/registry"
+import (
+	"fmt"
+
+	"github.com/harness/cli/v3/pkg/cmdctx"
+	"github.com/harness/cli/v3/pkg/registry"
+)
+
+const budgetUpdateBodyFnID = "ccm_budget_update_body"
+
+// PUT /budgets/{id} answers 500 when the derived scope keys that GET returns are sent back.
+var budgetScopeDerivedKeys = []string{"entityIds", "entityNames", "budgetScopeType"}
 
 // ModuleInit registers CCM body transforms. Commands are declared in ccm.spec.yaml.
 func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterBodyTransformFn(budgetUpdateBodyFnID, budgetUpdateBody)
+}
+
+func budgetUpdateBody(_ *cmdctx.Ctx, body any) (any, error) {
+	m, ok := body.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("budget update body is %T, want an object", body)
+	}
+	if scope, ok := m["scope"].(map[string]any); ok {
+		for _, k := range budgetScopeDerivedKeys {
+			delete(scope, k)
+		}
+	}
+	return m, nil
 }
