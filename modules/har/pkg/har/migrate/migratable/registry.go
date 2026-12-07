@@ -522,15 +522,7 @@ func (r *Registry) migrateFiles(
 // nil index when the type does not consult one or the lookup can fall back to
 // per-version checks.
 func (r *Registry) buildExistingIndex(ctx context.Context, logger zerolog.Logger) (*types.ExistingIndex, error) {
-	indexApplicable := func(t types.ArtifactType) bool {
-		switch t {
-		case types.GENERIC, types.RAW, types.MAVEN, types.PYTHON,
-			types.NUGET, types.NPM, types.DART, types.PUPPET:
-			return true
-		}
-		return false
-	}
-	if r.config.DryRun || r.config.Overwrite || !indexApplicable(r.artifactType) {
+	if r.config.DryRun || r.config.Overwrite || !indexCovered(r.artifactType) {
 		return nil, nil
 	}
 

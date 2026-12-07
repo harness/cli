@@ -230,12 +230,24 @@ func (offsetLimitStrategy) InjectPaging(req *client.Request, pg *spec.PagingSpec
 	if offsetParam == "" {
 		offsetParam = "offset"
 	}
-	if req.QueryParams == nil {
-		req.QueryParams = map[string]string{}
-	}
-	req.QueryParams[offsetParam] = strconv.Itoa(offset)
-	if pg.PageSizeParam != "" && pageSize > 0 {
-		req.QueryParams[pg.PageSizeParam] = strconv.Itoa(pageSize)
+	if pg.PageParamsIn == spec.PageParamsInBody {
+		body, _ := req.Body.(map[string]any)
+		if body == nil {
+			body = map[string]any{}
+			req.Body = body
+		}
+		body[offsetParam] = offset
+		if pg.PageSizeParam != "" && pageSize > 0 {
+			body[pg.PageSizeParam] = pageSize
+		}
+	} else {
+		if req.QueryParams == nil {
+			req.QueryParams = map[string]string{}
+		}
+		req.QueryParams[offsetParam] = strconv.Itoa(offset)
+		if pg.PageSizeParam != "" && pageSize > 0 {
+			req.QueryParams[pg.PageSizeParam] = strconv.Itoa(pageSize)
+		}
 	}
 
 	return offsetLimitData{offset: offset, pageSize: pageSize}

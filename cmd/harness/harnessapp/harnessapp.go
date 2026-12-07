@@ -15,6 +15,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/harness/cli/v3/modules/aievals"
+	"github.com/harness/cli/v3/modules/ccm"
 	"github.com/harness/cli/v3/modules/ci"
 	"github.com/harness/cli/v3/modules/code"
 	"github.com/harness/cli/v3/modules/core"
@@ -88,6 +89,7 @@ func Run(opts Options) {
 		hbase.Exit(1)
 	}
 	aievals.ModuleInit(reg.Module("aievals"))
+	ccm.ModuleInit(reg.Module("ccm"))
 	ci.ModuleInit(reg.Module("ci"))
 	code.ModuleInit(reg.Module("code"))
 	core.ModuleInit(reg.Module("core"))

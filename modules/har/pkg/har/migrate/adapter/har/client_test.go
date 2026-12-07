@@ -37,7 +37,8 @@ func TestBuildExistingIndexStoresFilePaths(t *testing.T) {
 			_, _ = io.WriteString(w, `{"status":"SUCCESS","data":{"artifactVersions":[{"name":"1.0.1","fileCount":1}]}}`)
 		case strings.HasSuffix(p, "/files"):
 			_, _ = io.WriteString(w, `{"status":"SUCCESS","data":{"files":[`+
-				`{"name":"@acme/demo-1.0.1.tgz","path":"/@acme/demo/1.0.1/@acme/demo-1.0.1.tgz"}]}}`)
+				`{"name":"@acme/demo-1.0.1.tgz","path":"/@acme/demo/1.0.1/@acme/demo-1.0.1.tgz",`+
+				`"checksums":["SHA-512: ee","SHA-256: BB22","SHA-1: aa11","MD5: dd"]}]}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -52,8 +53,12 @@ func TestBuildExistingIndexStoresFilePaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildExistingIndex: %v", err)
 	}
-	if !idx.HasFile("@acme/demo", "1.0.1", "/@acme/demo/-/@acme/demo-1.0.1.tgz", types.NPM) {
-		t.Error("expected the migrated npm tarball to be found in the index")
+	digest, ok := idx.LookupFile("@acme/demo", "1.0.1", "/@acme/demo/-/@acme/demo-1.0.1.tgz", types.NPM)
+	if !ok {
+		t.Fatal("expected the migrated npm tarball to be found in the index")
+	}
+	if want := (types.FileDigest{SHA1: "aa11", SHA256: "bb22"}); digest != want {
+		t.Errorf("digest = %+v, want %+v", digest, want)
 	}
 }
 

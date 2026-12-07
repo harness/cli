@@ -435,7 +435,7 @@ type PagingSpec struct {
 	PageSizeDefault int    `yaml:"page_size_default,omitempty"` // default page size (e.g. 50)
 	PageSizeMax     int    `yaml:"page_size_max,omitempty"`     // max page size the API accepts (e.g. 100)
 
-	// PageParamsIn selects where page_index writes its index and size params:
+	// PageParamsIn selects where page_index and offset_limit write their index and size params:
 	// PageParamsInQuery (default) or PageParamsInBody (JSON request body).
 	PageParamsIn string `yaml:"page_params_in,omitempty"`
 
@@ -589,6 +589,10 @@ type EndpointSpec struct {
 	// BodyFn names a registered CreateBodyFn that builds the POST body instead of the
 	// default body_params / body construction. Qualified by module at registration time.
 	BodyFn string `yaml:"body_fn,omitempty"`
+	// BodyTransform names a registered BodyTransformFn that rewrites the assembled JSON
+	// body just before it is sent (get-then-put/patch updates and body_params/body_fn
+	// writes). Qualified by module at registration time.
+	BodyTransform string `yaml:"body_transform,omitempty"`
 	// QueryParamsFn names a registered QueryParamsFn whose returned map is merged into
 	// the request query params after CEL query_params are evaluated. Use when a query
 	// param requires Go logic (e.g. a pre-fetch to resolve an ID) that cannot be expressed
@@ -633,6 +637,10 @@ type EndpointSpec struct {
 	// initial object before --set mutations are applied. Used to inject required fields
 	// like identifier and name defaults. e.g. {"identifier": "ctx.id", "name": "coalesce(setArgs.name, ctx.id)"}
 	CreateBodyInit map[string]string `yaml:"create_body_init,omitempty"`
+	// UpdateBodyInit is a map of dot-path → expr-lang expression applied to the -f body of a PUT/PATCH.
+	// A missing path is set to the expression's value; a path that already holds a different value
+	// fails the command. e.g. {"uuid": "ctx.id"} keeps the file's uuid in step with the id argument.
+	UpdateBodyInit map[string]string `yaml:"update_body_init,omitempty"`
 	// CreateBodyWrap is the key name used to wrap the body before POST.
 	// e.g. "project" → POST body becomes {"project": <mutated object>}
 	CreateBodyWrap string `yaml:"create_body_wrap,omitempty"`

@@ -12,8 +12,10 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
+	"github.com/expr-lang/expr"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/harness/cli/v3/pkg/client"
@@ -24,6 +26,7 @@ import (
 	"github.com/harness/cli/v3/pkg/format"
 	"github.com/harness/cli/v3/pkg/hlog"
 	"github.com/harness/cli/v3/pkg/spec"
+	"github.com/harness/cli/v3/pkg/strutil"
 )
 
 // CallEndpoint executes an API call described by ep using auth and flags from ctx.
@@ -111,6 +114,12 @@ func callEndpointFull(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, extraQueryParams m
 		body, ct, err := cmdctx.NormalizeFileBody(rawBody, resolveFileBodyContentType(ep, method), cmdctx.GetString(ctx.FlagValues, "file"))
 		if err != nil {
 			return nil, nil, err
+		}
+		if len(ep.UpdateBodyInit) > 0 && (method == "PUT" || method == "PATCH") {
+			body, err = applyUpdateBodyInit(ctx, ep, body)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 		qp := evalQueryParams(ctx, ep.QueryParams, true, extraQueryParams)
 		if err := runEndpointValidators(ctx, ep, cmdctx.EndpointRequest{
@@ -232,12 +241,22 @@ func callEndpointFull(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, extraQueryParams m
 		}); err != nil {
 			return nil, nil, err
 		}
+		bodyFn, err := resolveBodyTransform(ctx, ep)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, ok := body.(*cmdctx.RawBody); ok && bodyFn != nil {
+			return nil, nil, fmt.Errorf("body_transform %q cannot rewrite a raw body", ep.BodyTransform)
+		}
 		if rb, ok := body.(*cmdctx.RawBody); ok {
 			hlog.Debug("raw body", "content_type", rb.ContentType, "size", len(rb.Content))
 			if len(extraHeaders) > 0 {
 				return c.DoRequest(client.Request{Method: method, Path: path, QueryParams: qp, Body: rb.Content, BodyContentType: rb.ContentType, Headers: extraHeaders})
 			}
 			return c.PostRaw(path, qp, rb.Content, rb.ContentType)
+		}
+		if bodyFn != nil {
+			return c.DoRequest(client.Request{Method: method, Path: path, QueryParams: qp, Body: body, Headers: extraHeaders, BodyFn: bodyFn})
 		}
 		if len(extraHeaders) > 0 {
 			ct := ""
@@ -578,6 +597,21 @@ func resolveBody(ep *spec.EndpointSpec, ctx *cmdctx.Ctx) (any, error) {
 	return nil, nil
 }
 
+// resolveBodyTransform returns the client.BodyFunc for ep.BodyTransform, or nil when unset.
+func resolveBodyTransform(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (client.BodyFunc, error) {
+	if ep.BodyTransform == "" {
+		return nil, nil
+	}
+	if ctx.Resolver == nil {
+		return nil, fmt.Errorf("body_transform %q declared but no resolver available", ep.BodyTransform)
+	}
+	fn := ctx.Resolver.ResolveBodyTransformFn(ep.BodyTransform)
+	if fn == nil {
+		return nil, fmt.Errorf("body_transform %q not registered", ep.BodyTransform)
+	}
+	return func(body any) (any, error) { return fn(ctx, body) }, nil
+}
+
 // evalQueryParams builds a query param map by evaluating each expr string against an
 // exprEnv derived from ctx. If withScope is true, orgIdentifier/projectIdentifier are
 // seeded from ctx.Auth first.
@@ -663,6 +697,54 @@ func setDotPath(m map[string]any, path string, val any) {
 		m[parts[0]] = child
 	}
 	setDotPath(child, parts[1], val)
+}
+
+// applyUpdateBodyInit fills update_body_init paths that the -f body leaves out and rejects a body
+// whose value at a path differs from the expression's value.
+func applyUpdateBodyInit(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, body string) (string, error) {
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+		return "", fmt.Errorf("update_body_init: -f body must be a JSON object: %w", err)
+	}
+	target := parsed
+	if ep.UpdateBodyWrap != "" {
+		if inner, ok := parsed[ep.UpdateBodyWrap].(map[string]any); ok {
+			target = inner
+		}
+	}
+	env := exprenv.Make(ctx)
+	paths := slices.Sorted(maps.Keys(ep.UpdateBodyInit))
+	for _, path := range paths {
+		want, err := evalUpdateBodyInit(env, ep.UpdateBodyInit[path])
+		if err != nil {
+			return "", fmt.Errorf("update_body_init %s: %w", path, err)
+		}
+		if want == nil {
+			continue
+		}
+		have, present := getDotPathValuePresent(target, path)
+		if !present || have == nil {
+			setDotPath(target, path, want)
+			continue
+		}
+		if strutil.Stringify(have) != strutil.Stringify(want) {
+			return "", fmt.Errorf("-f body has %s %q but the command resolves it to %q", path, strutil.Stringify(have), strutil.Stringify(want))
+		}
+	}
+	out, err := json.Marshal(parsed)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+// evalUpdateBodyInit returns an error for a failing expression so a broken guard cannot silently skip.
+func evalUpdateBodyInit(env map[string]any, s string) (any, error) {
+	program, err := expr.Compile(s, expr.Env(env), expr.AsAny())
+	if err != nil {
+		return nil, err
+	}
+	return expr.Run(program, env)
 }
 
 // unwrapIfAlreadyWrapped guards against double-wrapping when the -f file is a full
@@ -831,6 +913,10 @@ func runGetThenUpdate(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, c *client.Client, 
 		}
 		updateBody = string(out)
 	}
+	bodyFn, err := resolveBodyTransform(ctx, ep)
+	if err != nil {
+		return nil, err
+	}
 	updateQP := evalQueryParams(ctx, ep.QueryParams, true)
 	result, _, err := c.DoRequest(client.Request{
 		Method:          method,
@@ -839,6 +925,7 @@ func runGetThenUpdate(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, c *client.Client, 
 		Body:            updateBody,
 		BodyContentType: contentType,
 		Headers:         extraHeaders,
+		BodyFn:          bodyFn,
 	})
 	return result, err
 }

@@ -22,6 +22,12 @@ help_text: |
   `get scs_artifact` shows the ids needed by later steps: the enforcement id
   for policy violations and the orchestration id for the SBOM.
 
+  Components are identified by their package URL (purl, e.g.
+  `pkg:npm/express@4.18.0`). `list scs_component <artifact_id>` returns the
+  purls to append to the artifact id (`<artifact_id>/<purl>`) for `scs_component:dependencies`, `scs_component:risk` and
+  `scs_component:vulnerability`. `scs_component:search` finds a component by
+  name across all artifacts. `get sbom <orchestration_id>` downloads the SBOM.
+
   ### Nouns
 
   {{nouns}}
@@ -175,6 +181,531 @@ nouns:
         label: Last Scan
         expr: 'it.last_scan?.triggered_at != nil ? epochMs(it.last_scan.triggered_at) : ""'
 
+  - noun: scs_custody_event
+    short_desc: A chain of custody event in an artifact's lifecycle, such as orchestration, signing, enforcement or deployment.
+    noun_aliases: [scs_custody_events]
+    fields:
+      - id: time
+        expr: 'it.created_at != nil ? epochMs(it.created_at) : ""'
+      - id: activity
+        expr: it.activity?.type
+      - id: artifact
+        expr: 'it.artifact_details?.name != nil ? it.artifact_details.name + (it.artifact_details.tag != nil ? ":" + it.artifact_details.tag : "") : ""'
+        width_max: 50
+      - id: context
+        label: Context
+        expr: it.execution_context?.type
+      - id: pipeline
+        expr: it.execution_context?.pipeline_name
+      - id: execution_id
+        label: Execution ID
+        expr: it.execution_context?.pipeline_execution_id
+      - id: orchestration_id
+        label: Orchestration ID
+        expr: it.activity?.orchestration_id
+
+  - noun: scs_oss_risk
+    short_desc: OSS risk counts (end-of-life, unmaintained, outdated, malicious) for the project or for one scanned artifact.
+    noun_aliases: [scs_oss_risks]
+    fields:
+      - id: artifact_id
+        label: Artifact ID
+        expr: it.artifact_id
+      - id: artifact
+        expr: it.artifact_name
+        width_max: 50
+      - id: type
+        expr: it.artifact_type
+      - id: definite_eol
+        label: Definite EOL
+        expr: it.aggregate?.definite_eol_component_count ?? it.oss_risks_summary?.definite_eol_component_count
+        align: right
+      - id: derived_eol
+        label: Derived EOL
+        expr: it.aggregate?.derived_eol_component_count ?? it.oss_risks_summary?.derived_eol_component_count
+        align: right
+      - id: close_to_eol
+        label: Close to EOL
+        expr: it.aggregate?.close_to_eol_component_count ?? it.oss_risks_summary?.close_to_eol_component_count
+        align: right
+      - id: total_eol
+        label: Total EOL
+        expr: it.aggregate?.total_eol_component_count ?? it.oss_risks_summary?.total_eol_component_count
+        align: right
+      - id: unmaintained
+        expr: it.aggregate?.unmaintained_component_count ?? it.oss_risks_summary?.unmaintained_component_count
+        align: right
+      - id: outdated
+        expr: it.aggregate?.outdated_component_count ?? it.oss_risks_summary?.outdated_component_count
+        align: right
+      - id: malicious
+        expr: it.aggregate?.malicious_component_count ?? it.oss_risks_summary?.malicious_component_count
+        align: right
+      - id: typosquatted
+        expr: it.aggregate?.typosquatted_component_count ?? it.oss_risks_summary?.typosquatted_component_count
+        align: right
+      - id: artifacts_in_scope
+        label: Artifacts In Scope
+        expr: it.total_artifacts_in_scope
+        align: right
+      - id: artifacts_scanned
+        label: Artifacts Scanned
+        expr: it.total_artifacts_scanned
+        align: right
+      - id: artifacts_with_risks
+        label: Artifacts With Risks
+        expr: it.total_artifacts_with_risks
+        align: right
+
+  - noun: scs_security_overview
+    short_desc: Project-wide supply chain security posture across all scanned artifacts.
+    noun_aliases: [scs_security_overviews]
+    fields:
+      - id: artifacts
+        expr: it.artifact_count?.total
+        align: right
+      - id: images
+        expr: it.artifact_count?.images
+        align: right
+      - id: repositories
+        expr: it.artifact_count?.repositories
+        align: right
+      - id: components
+        expr: it.sbom_coverage?.total_components
+        align: right
+      - id: artifacts_with_sbom
+        label: With SBOM
+        expr: it.sbom_coverage?.artifacts_with_sbom
+        align: right
+      - id: artifacts_without_sbom
+        label: Without SBOM
+        expr: it.sbom_coverage?.artifacts_without_sbom
+        align: right
+      - id: vulnerabilities
+        expr: it.vulnerability_summary?.total
+        align: right
+      - id: critical
+        expr: it.vulnerability_summary?.critical
+        align: right
+      - id: high
+        expr: it.vulnerability_summary?.high
+        align: right
+      - id: medium
+        expr: it.vulnerability_summary?.medium
+        align: right
+      - id: low
+        expr: it.vulnerability_summary?.low
+        align: right
+      - id: artifacts_with_vulnerabilities
+        label: Artifacts With Vulns
+        expr: it.vulnerability_summary?.artifacts_with_vulnerabilities
+        align: right
+      - id: deny_violations
+        label: Deny Violations
+        expr: it.enforcement_summary?.deny_list_violations
+        align: right
+      - id: allow_violations
+        label: Allow Violations
+        expr: it.enforcement_summary?.allow_list_violations
+        align: right
+      - id: artifacts_with_violations
+        label: Artifacts With Violations
+        expr: it.enforcement_summary?.artifacts_with_violations
+        align: right
+      - id: checks_passed
+        expr: it.compliance_summary?.checks_passed
+        align: right
+      - id: checks_failed
+        expr: it.compliance_summary?.checks_failed
+        align: right
+      - id: compliance_critical
+        label: Compliance Critical
+        expr: it.compliance_summary?.critical_failures
+        align: right
+      - id: compliance_high
+        label: Compliance High
+        expr: it.compliance_summary?.high_failures
+        align: right
+      - id: compliance_medium
+        label: Compliance Medium
+        expr: it.compliance_summary?.medium_failures
+        align: right
+      - id: compliance_low
+        label: Compliance Low
+        expr: it.compliance_summary?.low_failures
+        align: right
+      - id: artifacts_with_failures
+        label: Artifacts With Failures
+        expr: it.compliance_summary?.artifacts_with_failures
+        align: right
+      - id: artifacts_in_prod
+        label: In Prod
+        expr: it.deployment_summary?.artifacts_in_prod
+        align: right
+      - id: artifacts_in_non_prod
+        label: In Non-Prod
+        expr: it.deployment_summary?.artifacts_in_non_prod
+        align: right
+
+  - noun: scs_compliance_result
+    short_desc: A CIS or OWASP benchmark check evaluated against a scanned artifact.
+    noun_aliases: [scs_compliance_results]
+    fields:
+      - id: id
+        label: Check
+        expr: it.compliance_id
+      - id: title
+        expr: it.title
+        width_max: 60
+      - id: standards
+        expr: join(it.standards ?? [], ", ")
+      - id: severity
+        expr: it.severity
+      - id: status
+        expr: it.status
+      - id: evaluated
+        expr: 'it.evaluation_time != nil ? epochMs(it.evaluation_time) : ""'
+      - id: reason
+        expr: it.reason
+        width_max: 60
+      - id: description
+        expr: it.description
+      - id: remediation
+        expr: it.remediation
+      - id: tags
+        expr: join(it.tags ?? [], ", ")
+
+  - noun: bom_violation
+    short_desc: A component that violated a deny-list or allow-list policy in a BOM enforcement run.
+    noun_aliases: [bom_violations]
+    fields:
+      - id: id
+        expr: it.purl
+      - id: name
+        expr: it.name
+        width_max: 40
+      - id: version
+        expr: it.version
+      - id: purl
+        expr: it.purl
+        width_max: 60
+      - id: type
+        label: Violation
+        expr: it.violation_type
+      - id: details
+        expr: it.violation_details
+        width_max: 60
+      - id: license
+        expr: 'type(it.license) == "string" ? it.license : join(it.license ?? [], ", ")'
+        width_max: 40
+      - id: supplier
+        expr: it.supplier
+      - id: package_manager
+        label: Manager
+        expr: it.package_manager
+      - id: exempted
+        expr: it.is_exempted
+      - id: exemption_id
+        label: Exemption ID
+        expr: it.exemption_id
+      - id: artifact_id
+        label: Artifact ID
+        expr: it.artifact_id
+      - id: image
+        expr: 'it.image_name != nil ? it.image_name + (it.tag != nil ? ":" + it.tag : "") : ""'
+        width_max: 50
+      - id: layer
+        expr: join(it.filter_tags ?? [], ", ")
+      - id: enforcement_id
+        label: Enforcement ID
+        expr: it.enforcement_id
+
+  - noun: bom_enforcement
+    short_desc: A BOM enforcement run, with its deny-list and allow-list violation counts.
+    noun_aliases: [bom_enforcements]
+    fields:
+      - id: enforcement_id
+        label: Enforcement ID
+        expr: it.enforcement_id
+      - id: status
+        expr: it.status
+      - id: deny_violations
+        label: Deny Violations
+        expr: it.deny_list_violation_count
+        align: right
+      - id: allow_violations
+        label: Allow Violations
+        expr: it.allow_list_violation_count
+        align: right
+      - id: exempted_components
+        label: Exempted Components
+        expr: it.exempted_component_count
+        align: right
+      - id: summary_artifact
+        label: Artifact
+        expr: it.artifact?.name
+        width_max: 60
+
+  - noun: sbom_drift
+    short_desc: A comparison of two SBOM versions of an artifact, with the components and licenses added, deleted or modified.
+    noun_aliases: [sbom_drifts]
+    fields:
+      - id: status
+        expr: it.status
+      - id: name
+        expr: it.new_component?.package_name ?? it.old_component?.package_name
+        width_max: 40
+      - id: old_version
+        label: Old Version
+        expr: it.old_component?.package_version
+      - id: new_version
+        label: New Version
+        expr: it.new_component?.package_version
+      - id: purl
+        expr: it.new_component?.purl ?? it.old_component?.purl
+        width_max: 60
+      - id: license
+        expr: it.new_component?.package_license ?? it.old_component?.package_license
+        width_max: 40
+      - id: supplier
+        expr: it.new_component?.package_supplier ?? it.old_component?.package_supplier
+      - id: manager
+        expr: it.new_component?.package_manager ?? it.old_component?.package_manager
+
+  - noun: scs_component
+    short_desc: A software component (package) found in a scanned artifact, plus its dependencies, OSS risk and vulnerabilities.
+    noun_aliases: [scs_components]
+    fields:
+      - id: name
+        expr: it.package_name ?? it.name
+        width_max: 40
+      - id: version
+        expr: it.package_version ?? it.version
+        width_max: 20
+      - id: purl
+        expr: it.purl ?? it.packageUrl
+        width_max: 70
+      - id: license
+        expr: it.package_license ?? it.license
+        width_max: 30
+      - id: supplier
+        expr: it.package_supplier ?? it.supplier
+        width_max: 30
+      - id: manager
+        label: Package Manager
+        expr: it.package_manager ?? it.packageManager
+      - id: dependency_type
+        label: Dependency
+        expr: it.dependency_type
+      - id: vulnerabilities
+        expr: it.vulnerability_count ?? it.vulnerabilities_count
+        align: right
+      - id: relationship
+        expr: it.relationship
+      - id: relationship_path
+        label: Path
+        expr: 'type(it.relationship_path) == "string" ? it.relationship_path : join(it.relationship_path ?? [], " > ")'
+        width_max: 60
+      - id: artifact
+        expr: it.artifact_name ?? it.artifactName
+        width_max: 40
+      - id: outdated
+        expr: it.is_outdated
+      - id: unmaintained
+        expr: it.is_unmaintained
+      - id: deprecated
+        expr: it.is_deprecated
+      - id: eol_status
+        label: EOL Status
+        expr: it.eol_status
+      - id: eol_score
+        label: EOL Score
+        expr: it.eol_score
+        align: right
+      - id: latest_version
+        label: Latest Version
+        expr: it.latest_version
+      - id: description
+        expr: it.description
+        width_max: 80
+      - id: severity
+        expr: it.severity
+      - id: cve
+        label: CVE
+        expr: 'first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.vulnerability_id ?? it.id'
+      - id: score
+        expr: it.severity_score ?? it.cvss ?? it.cvss_score
+        align: right
+      - id: current_version
+        label: Current Version
+        expr: it.current_version
+      - id: recommended_version
+        label: Recommended Version
+        expr: it.recommended_version
+      - id: remediation_warnings
+        label: Warnings
+        expr: 'join(map(it.remediation_warnings ?? [], {.message}), "; ")'
+        width_max: 80
+      - id: dependency_changes
+        label: Dependency Changes
+        expr: it.dependency_changes
+      - id: code_preview
+        label: Code Preview
+        expr: it.code_preview
+
+  - noun: scs_remediation_pr
+    short_desc: A pull request that upgrades a vulnerable or outdated component of a repository artifact.
+    noun_aliases: [scs_remediation_prs]
+    fields:
+      - id: id
+        expr: it.id
+      - id: purl
+        expr: it.purl
+        width_max: 60
+      - id: package
+        expr: it.package_name
+        width_max: 40
+      - id: current_version
+        label: Current Version
+        expr: it.current_version
+      - id: target_version
+        label: Target Version
+        expr: it.target_version
+      - id: status
+        expr: it.pr_status
+      - id: pr_number
+        label: PR
+        expr: it.pr_number
+        align: right
+      - id: pr_url
+        label: PR URL
+        expr: it.pr_url
+        width_max: 70
+      - id: repo
+        expr: it.repo_name
+        width_max: 40
+      - id: base_branch
+        label: Base Branch
+        expr: it.base_branch
+      - id: remediation_branch
+        label: Remediation Branch
+        expr: it.remediation_branch
+        width_max: 50
+      - id: trigger
+        expr: it.trigger_type
+      - id: created_by
+        label: Created By
+        expr: it.created_by
+      - id: created
+        expr: 'it.created_at != nil ? epochMs(it.created_at) : ""'
+      - id: updated
+        expr: 'it.updated_at != nil ? epochMs(it.updated_at) : ""'
+
+  - noun: scs_auto_pr_config
+    short_desc: The account-wide rules for automatically opening remediation PRs.
+    noun_aliases: [scs_auto_pr_configs]
+    fields:
+      - id: enabled
+        expr: it.enabled
+      - id: preset
+        expr: it.preset
+      - id: allow_override
+        expr: it.allow_override
+      - id: schedule
+        expr: 'it.auto_pr_schedule != nil ? toJSON(it.auto_pr_schedule) : ""'
+      - id: security_rule
+        expr: 'it.security_rule != nil ? toJSON(it.security_rule) : ""'
+      - id: versioning_rule
+        expr: 'it.versioning_rule != nil ? toJSON(it.versioning_rule) : ""'
+      - id: dependency_safety_rule
+        expr: 'it.dependency_safety_rule != nil ? toJSON(it.dependency_safety_rule) : ""'
+      - id: compliance_rule
+        expr: 'it.compliance_rule != nil ? toJSON(it.compliance_rule) : ""'
+      - id: cooldown_rule
+        expr: 'it.cooldown_rule != nil ? toJSON(it.cooldown_rule) : ""'
+      - id: advanced_rule
+        expr: 'it.advanced_rule != nil ? toJSON(it.advanced_rule) : ""'
+      - id: updated
+        expr: 'it.updated_at != nil ? epochMs(it.updated_at) : ""'
+
+  - noun: sbom_score
+    short_desc: The quality score of the SBOM of an orchestration, with its per-category checks.
+    noun_aliases: [sbom_scores]
+    fields:
+      - id: orchestration_id
+        label: Orchestration ID
+        expr: it.orchestration_id
+      - id: avg_score
+        label: Avg Score
+        expr: it.avg_score
+        align: right
+      - id: max_score
+        label: Max Score
+        expr: it.max_score
+        align: right
+      - id: created
+        expr: it.creation_on
+      - id: sbom_format
+        label: SBOM Format
+        expr: it.sbom_details?.sbom_format
+      - id: sbom_version
+        label: SBOM Version
+        expr: it.sbom_details?.sbom_version
+      - id: sbom_file
+        label: SBOM File
+        expr: it.sbom_details?.sbom_file_name
+        width_max: 50
+      - id: tool
+        expr: 'it.score_card_info?.tool_name != nil ? it.score_card_info.tool_name + " " + (it.score_card_info.tool_version ?? "") : ""'
+      - id: categories
+        expr: 'join(map(filter(it.category ?? [], {.is_enabled != "false"}), {.name + " " + (.score ?? "-") + "/" + (.max_score ?? "-")}), ", ")'
+        width_max: 120
+
+  - noun: sbom
+    short_desc: The software bill of materials produced by an SCS orchestration.
+    noun_aliases: [sboms]
+    fields:
+      - id: sbom
+        expr: it.download_url ?? it.sbom
+      - id: expires_at
+        label: Expires
+        expr: 'it.expires_at != nil ? epochMs(it.expires_at) : ""'
+      - id: drift_id
+        label: Drift ID
+        expr: it.drift_id
+      - id: artifact
+        expr: it.artifact_name
+        width_max: 60
+      - id: tag
+        expr: it.tag
+      - id: base_tag
+        label: Base Tag
+        expr: it.base_tag
+      - id: total_drifts
+        label: Total Drifts
+        expr: it.total_drifts
+        align: right
+      - id: components_added
+        label: Components Added
+        expr: it.component_drift_summary?.added
+        align: right
+      - id: components_deleted
+        label: Components Deleted
+        expr: it.component_drift_summary?.deleted
+        align: right
+      - id: components_modified
+        label: Components Modified
+        expr: it.component_drift_summary?.modified
+        align: right
+      - id: licenses_added
+        label: Licenses Added
+        expr: it.license_drift_summary?.added
+        align: right
+      - id: licenses_deleted
+        label: Licenses Deleted
+        expr: it.license_drift_summary?.deleted
+        align: right
+
 commands:
   - command: list scs_artifact_source
     verb: list
@@ -266,6 +797,151 @@ commands:
       item_expr: it
       fields_subset: [id, name, tags, digest, url, source_id, critical, high, deny_violations, allow_violations, enforcement_id, components, orchestration_id, drift_id, total_drifts, prod, nonprod, score, max_score, pipeline, updated]
 
+  - command: list scs_custody_event
+    verb: list
+    noun: scs_custody_event
+    short: "List the chain of custody events of a scanned artifact: harness list scs_custody_event <artifact_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact...>"]
+    endpoint:
+      path: /gateway/ssca-manager/v2/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/chain-of-custody
+      items_expr: it
+      paging:
+        paging_strategy: flat_list
+      columns: [time, activity, context, pipeline, execution_id, orchestration_id]
+
+  - command: get scs_oss_risk
+    verb: get
+    noun: scs_oss_risk
+    short: "Get the project-wide OSS risk summary: harness get scs_oss_risk"
+    handler_type: endpoint
+    no_id: true
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/oss-risks/summary
+      item_expr: it
+      fields_subset: [artifacts_in_scope, artifacts_scanned, artifacts_with_risks, definite_eol, derived_eol, close_to_eol, total_eol, unmaintained, outdated, malicious, typosquatted]
+
+  - command: list scs_oss_risk:artifact
+    verb: list
+    noun: scs_oss_risk
+    noun_variant: artifact
+    short: "List OSS risk counts per scanned artifact: harness list scs_oss_risk:artifact"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/oss-risks/summary
+      items_expr: it.artifacts ?? []
+      get_id_expr: it.artifact_id
+      paging:
+        paging_strategy: flat_list
+      columns: [artifact_id, artifact, type, total_eol, unmaintained, outdated, malicious, typosquatted]
+
+  - command: get scs_security_overview
+    verb: get
+    noun: scs_security_overview
+    short: "Get the project-wide supply chain security overview: harness get scs_security_overview"
+    handler_type: endpoint
+    no_id: true
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/security-overview
+      item_expr: it
+
+  - command: list scs_compliance_result
+    verb: list
+    noun: scs_compliance_result
+    short: "List CIS/OWASP compliance check results of a scanned artifact: harness list scs_compliance_result <artifact_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact...>"]
+    flags:
+      - name: standard
+        description: "Filter by standard: CIS or OWASP"
+        is_array: true
+        completion_values: [CIS, OWASP]
+      - name: status
+        description: "Filter by result status: PASSED, FAILED or UNKNOWN"
+        is_array: true
+        completion_values: [PASSED, FAILED, UNKNOWN]
+      - name: severity
+        description: "Filter by check severity: CRITICAL, HIGH, MEDIUM or LOW"
+        completion_values: [CRITICAL, HIGH, MEDIUM, LOW]
+      - name: search
+        description: Filter checks by title
+      - name: sort
+        description: "Sort key: title or severity"
+        completion_values: [title, severity]
+      - name: order
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifact/{{ctx.ids.artifact}}/compliance-results/list
+      query_params:
+        sort: flags.sort
+        order: 'flags.order != "" ? upper(flags.order) : nil'
+      body_params:
+        standards: 'len(flags.standard) > 0 ? map(flags.standard, {upper(#)}) : nil'
+        status: 'len(flags.status) > 0 ? map(flags.status, {upper(#)}) : nil'
+        severity: 'flags.severity != "" ? upper(flags.severity) : nil'
+        search_term: 'flags.search != "" ? flags.search : nil'
+      items_expr: it
+      get_id_expr: it.compliance_id
+      paging:
+        paging_strategy: page_header
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [id, title, standards, severity, status, evaluated]
+
+  - command: list bom_violation
+    verb: list
+    noun: bom_violation
+    short: "List the deny-list and allow-list violations of a BOM enforcement run: harness list bom_violation <enforcement_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    parentid_label: "<enforcement_id>"
+    flags:
+      - name: search
+        description: Filter violations by component name or purl
+      - name: layer
+        description: "Filter by image layer: BASE, APP or DISTRO"
+        completion_values: [BASE, APP, DISTRO]
+      - name: sort
+        description: "Sort key: name, identifier, created, updated, license or supplier"
+        completion_values: [name, identifier, created, updated, license, supplier]
+      - name: order
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
+    endpoint:
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/enforcement/{{ctx.parentId}}/policy-violations
+      query_params:
+        search_text: 'flags.search != "" ? flags.search : nil'
+        image_layer: 'flags.layer != "" ? upper(flags.layer) : nil'
+        sort: flags.sort
+        order: 'flags.order != "" ? upper(flags.order) : nil'
+      items_expr: it
+      get_id_expr: it.purl
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [name, version, type, license, supplier, exempted]
+
+  - command: get bom_enforcement:summary
+    verb: get
+    noun: bom_enforcement
+    noun_variant: summary
+    short: "Get the violation counts of a BOM enforcement run: harness get bom_enforcement:summary <enforcement_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/enforcement/{{ctx.id}}/summary
+      item_expr: it
+      fields_subset: [enforcement_id, status, deny_violations, allow_violations, exempted_components, summary_artifact]
+
   - command: list scs_code_repo
     verb: list
     noun: scs_code_repo
@@ -312,3 +988,324 @@ commands:
       path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/code-repos/{{ctx.id}}/overview
       item_expr: it
       fields_subset: [id, name, url, platform, variant, last_commit, critical, high, dependencies, orchestration_id, score]
+
+  - command: list scs_component
+    verb: list
+    noun: scs_component
+    short: "List components in a scanned artifact: harness list scs_component <artifact_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact...>"]
+    flags:
+      - name: search
+        description: Filter components by name
+      - name: dependency-type
+        description: "Filter by dependency type: DIRECT or TRANSITIVE"
+        completion_values: [DIRECT, TRANSITIVE]
+      - name: oss-risk
+        description: "Filter by OSS risk, comma-separated: DEFINITE_EOL, DERIVED_EOL, CLOSE_TO_EOL, UNMAINTAINED, OUTDATED"
+        is_array: true
+        completion_values: [DEFINITE_EOL, DERIVED_EOL, CLOSE_TO_EOL, UNMAINTAINED, OUTDATED]
+      - name: sort
+        description: "Sort key: package_name or package_supplier (default package_name)"
+        completion_values: [package_name, package_supplier]
+      - name: order
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/components
+      query_params:
+        sort: 'flags.sort != "" ? flags.sort : nil'
+        order: 'flags.order != "" ? upper(flags.order) : nil'
+      body_params:
+        search_term: 'flags.search != "" ? flags.search : nil'
+        dependency_type_filter: 'flags["dependency-type"] != "" ? [upper(flags["dependency-type"])] : nil'
+        oss_risk_filter: 'len(flags["oss-risk"]) > 0 ? flags["oss-risk"] : nil'
+      items_expr: it
+      get_id_expr: it.purl
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [name, version, purl, license, supplier, dependency_type, vulnerabilities, outdated, unmaintained, eol_status]
+
+  - command: list scs_component:search
+    verb: list
+    noun: scs_component
+    noun_variant: search
+    short: Search components by name across all scanned artifacts in the project
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Component name to search for (case-insensitive prefix match)
+        required: true
+      - name: order
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/components/search
+      query_params:
+        search_term: flags.search
+        order: 'flags.order != "" ? upper(flags.order) : nil'
+      items_expr: it
+      get_id_expr: it.purl
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [name, version, purl, license, manager, artifact]
+
+  - command: list scs_component:dependencies
+    verb: list
+    noun: scs_component
+    noun_variant: dependencies
+    short: "List what a component depends on, direct and transitive: harness list scs_component:dependencies <artifact_id>/<purl>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact>/<purl...>"]
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/dependencies
+      query_params:
+        purl: ctx.ids.purl
+      items_expr: it
+      get_id_expr: it.purl
+      paging:
+        paging_strategy: page_header
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [name, version, purl, relationship, relationship_path, vulnerabilities]
+
+  - command: get scs_component:risk
+    verb: get
+    noun: scs_component
+    noun_variant: risk
+    short: "Get the OSS risk of a component: end-of-life, maintenance and outdated status: harness get scs_component:risk <artifact_id>/<purl>"
+    handler_type: endpoint
+    id_formats: ["<artifact>/<purl...>"]
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/overview
+      query_params:
+        purl: ctx.ids.purl
+      item_expr: it
+      fields_subset: [name, version, purl, license, vulnerabilities, outdated, unmaintained, deprecated, eol_status, eol_score, latest_version, description]
+
+  - command: get scs_component:remediation
+    verb: get
+    noun: scs_component
+    noun_variant: remediation
+    short: "Get the safe upgrade version of a component and the dependencies it changes. Repository artifacts only: harness get scs_component:remediation <artifact_id>/<purl>"
+    handler_type: endpoint
+    id_formats: ["<artifact>/<purl...>"]
+    flags:
+      - name: target-version
+        description: Evaluate an upgrade to this specific version instead of the recommended one
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation
+      query_params:
+        purl: 'ctx.ids.purl != "" ? ctx.ids.purl : nil'
+        targetVersion: 'flags["target-version"] != "" ? flags["target-version"] : nil'
+      item_expr: it
+      fields_subset: [purl, current_version, recommended_version, remediation_warnings, dependency_changes, code_preview]
+
+  - command: list scs_remediation_pr
+    verb: list
+    noun: scs_remediation_pr
+    short: "List the remediation PRs of a repository artifact: harness list scs_remediation_pr <artifact_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact>"]
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation/pull-requests
+      items_expr: it.items ?? it
+      get_id_expr: it.id
+      paging:
+        paging_strategy: page_header
+        page_index_param: page
+        page_size_param: size
+        page_size_default: 10
+        page_size_max: 100
+      columns: [purl, current_version, target_version, status, pr_number, pr_url, created]
+
+  - command: create scs_remediation_pr
+    verb: create
+    noun: scs_remediation_pr
+    short: "Open a PR that upgrades a component of a repository artifact: harness create scs_remediation_pr <artifact_id>/<purl> --target-version <version>"
+    handler_type: endpoint
+    requires_id: true
+    id_formats: ["<artifact>/<purl...>"]
+    flags:
+      - name: target-version
+        description: "Version to upgrade to; see 'harness get scs_component:remediation' for the recommended one"
+        required: true
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/remediation/create-pull-request
+      body_params:
+        purl: 'ctx.ids.purl != "" ? ctx.ids.purl : nil'
+        target_version: flags["target-version"]
+      item_expr: it
+
+  - command: list scs_component:vulnerability
+    verb: list
+    noun: scs_component
+    noun_variant: vulnerability
+    short: "List the CVEs affecting a component: harness list scs_component:vulnerability <artifact_id>/<purl>"
+    handler_type: endpoint
+    requires_parentid: true
+    id_formats: ["<artifact>/<purl...>"]
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/artifacts/{{ctx.ids.artifact}}/component/vulnerabilities
+      query_params:
+        purl: ctx.ids.purl
+      items_expr: it
+      get_id_expr: first(filter(it.reference_identifiers ?? [], {.type == "cve"}))?.id ?? it.cve ?? it.cve_id ?? it.id
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [cve, severity, score]
+
+  - command: execute sbom:drift
+    verb: execute
+    noun: sbom
+    noun_variant: drift
+    short: "Compare the SBOM of an orchestration step against a base version: harness execute sbom:drift <orchestration_id>"
+    handler_type: endpoint
+    flags:
+      - name: base
+        description: "What to compare against: last_generated_sbom (default), baseline or repository"
+        default: last_generated_sbom
+        completion_values: [last_generated_sbom, baseline, repository]
+      - name: variant-type
+        description: "The kind of version to compare against: tag, branch, gitTag or commit. Used only with --base repository"
+        completion_values: [tag, branch, gitTag, commit]
+      - name: variant-value
+        description: "The tag, branch or commit to compare against. Used only with --base repository"
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/orchestration/{{ctx.id}}/sbom-drift
+      body_params:
+        base: flags.base
+        variant.type: 'flags.base == "repository" && flags["variant-type"] != "" ? flags["variant-type"] : nil'
+        variant.value: 'flags.base == "repository" && flags["variant-value"] != "" ? flags["variant-value"] : nil'
+      item_expr: it
+      fields_subset: [drift_id, artifact, tag, base_tag, total_drifts, components_added, components_deleted, components_modified, licenses_added, licenses_deleted]
+
+  - command: list sbom_drift:component
+    verb: list
+    noun: sbom_drift
+    noun_variant: component
+    short: "List the components added, deleted or modified in an SBOM drift: harness list sbom_drift:component <drift_id>"
+    handler_type: endpoint
+    requires_parentid: true
+    parentid_label: "<drift_id>"
+    flags:
+      - name: status
+        description: "Filter by change: all, added, modified or deleted"
+        completion_values: [all, added, modified, deleted]
+      - name: search
+        description: Filter components by name
+    endpoint:
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/sbom-drift/{{ctx.parentId}}/components
+      query_params:
+        status: flags.status
+        search_term: 'flags.search != "" ? flags.search : nil'
+      items_expr: it
+      get_id_expr: it.new_component?.purl ?? it.old_component?.purl
+      paging:
+        paging_strategy: page_header
+        countable: true
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 30
+        page_size_max: 1000
+      columns: [status, name, old_version, new_version, license, supplier]
+
+  - command: get sbom
+    verb: get
+    noun: sbom
+    short: "Get a download link for the SBOM of an orchestration: harness get sbom <orchestration_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/orchestration/{{ctx.id}}/sbom-download
+      item_expr: it
+      fields_subset: [sbom, expires_at]
+
+  - command: execute sbom:download
+    verb: execute
+    noun: sbom
+    noun_variant: download
+    short: "Download the SBOM of an image or repository artifact: harness execute sbom:download --image <name> [--tag <tag>]"
+    handler_type: endpoint
+    no_id: true
+    flags:
+      - name: image
+        description: "Fully-qualified image name without the tag, e.g. us.gcr.io/playground/quickstart-image"
+      - name: tag
+        description: Image tag. With neither --tag nor --digest the latest orchestrated image is used
+      - name: digest
+        description: Image digest
+      - name: repo-url
+        description: "Repository URL for a repository artifact, e.g. https://github.com/org/repo (use instead of --image)"
+      - name: branch
+        description: Branch of the repository artifact
+    endpoint:
+      method: POST
+      path: /gateway/ssca-manager/v1/orgs/{{auth.org}}/projects/{{auth.project}}/sbom-download
+      body_params:
+        spec.type: 'flags["repo-url"] != "" ? "REPOSITORY" : "IMAGE"'
+        spec.image_name: 'flags["repo-url"] == "" && flags.image != "" ? flags.image : nil'
+        spec.image_tag: 'flags["repo-url"] == "" && flags.tag != "" ? flags.tag : nil'
+        spec.digest: 'flags["repo-url"] == "" && flags.digest != "" ? flags.digest : nil'
+        spec.repo_url: 'flags["repo-url"] != "" ? flags["repo-url"] : nil'
+        spec.branch: 'flags["repo-url"] != "" && flags.branch != "" ? flags.branch : nil'
+      item_expr: it
+      fields_subset: [sbom, expires_at]
+
+  - command: get sbom_score
+    verb: get
+    noun: sbom_score
+    short: "Get the SBOM quality score of an orchestration: harness get sbom_score <orchestration_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/ssca-manager/v1/org/{{auth.org}}/project/{{auth.project}}/orchestration/{{ctx.id}}/sbom-scorecard
+      item_expr: it
+
+  - command: get scs_auto_pr_config
+    verb: get
+    noun: scs_auto_pr_config
+    short: "Get the account-wide auto-PR configuration: harness get scs_auto_pr_config"
+    handler_type: endpoint
+    no_id: true
+    endpoint:
+      path: /gateway/ssca-manager/v1/ssca-config/auto-pr-config
+      query_params:
+        org_id: auth.org
+        project_id: auth.project
+      item_expr: it
+
+  - command: update scs_auto_pr_config
+    verb: update
+    noun: scs_auto_pr_config
+    short: "Replace the account-wide auto-PR configuration from a JSON file (start from 'harness get scs_auto_pr_config --format json'): harness update scs_auto_pr_config -f config.json"
+    handler_type: endpoint
+    no_id: true
+    endpoint:
+      method: PUT
+      path: /gateway/ssca-manager/v1/ssca-config/auto-pr-config
+      query_params:
+        org_id: auth.org
+        project_id: auth.project
+      file_body: required

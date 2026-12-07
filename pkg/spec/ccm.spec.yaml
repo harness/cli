@@ -1,0 +1,1003 @@
+spec_version: 1
+module_type: builtin
+module_desc: Harness Cloud Cost Management — perspectives, budgets, anomalies, recommendations and cloud spend analysis
+help_text: |
+  ## Cloud Cost Management (ccm)
+
+  CCM shows where cloud spend goes and who owns it. All commands are account
+  scoped.
+
+  ### Domain Model
+
+  A perspective is a saved cost view: a set of filter rules over your cloud
+  and Kubernetes cost data, with a time range and a default grouping. Most
+  CCM features are keyed off a perspective id, so start with `list perspective`.
+
+  Perspectives are organised into folders (`list perspective_folder`); the
+  folder id appears on each perspective as `folder_id`.
+
+  A perspective report (`list perspective_report`) is a scheduled email of a
+  perspective's costs to a list of recipients.
+
+  ### Nouns
+
+  {{nouns}}
+
+nouns:
+  - noun: perspective
+    short_desc: A saved cloud cost view with filter rules, a time range and a grouping.
+    noun_aliases: [perspectives]
+    fields:
+      - id: id
+        expr: it.uuid ?? it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+        mutable_path: name
+      - id: folder
+        label: Folder
+        expr: it.folderName
+      - id: folder_id
+        label: Folder ID
+        expr: it.folderId
+        mutable_path: folderId
+      - id: type
+        expr: it.viewType
+      - id: state
+        expr: it.viewState
+        mutable_path: viewState
+      - id: time_range
+        label: Time Range
+        expr: it.viewTimeRange.viewTimeRangeType
+        mutable_path: viewTimeRange.viewTimeRangeType
+      - id: granularity
+        expr: it.viewVisualization.granularity
+        mutable_path: viewVisualization.granularity
+      - id: group_by
+        label: Group By
+        expr: it.viewVisualization.groupBy.fieldName
+      - id: data_sources
+        label: Data Sources
+        expr: join(it.dataSources ?? [], ", ")
+
+  - noun: perspective_folder
+    short_desc: A folder that groups cost perspectives.
+    noun_aliases: [perspective_folders]
+    fields:
+      - id: id
+        expr: it.uuid
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: description
+        expr: it.description
+        width_max: 60
+      - id: pinned
+        expr: it.pinned ?? false
+      - id: tags
+        expr: join(it.tags ?? [], ", ")
+      - id: type
+        expr: it.viewType
+      - id: created
+        expr: epochMs(it.createdAt)
+      - id: updated
+        expr: epochMs(it.lastUpdatedAt)
+
+  - noun: perspective_report
+    short_desc: A scheduled email report of one or more cost perspectives.
+    noun_aliases: [perspective_reports]
+    fields:
+      - id: id
+        expr: it.uuid
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: perspective_id
+        label: Perspective ID
+        expr: it.perspectiveId ?? join(it.viewsId ?? [], ", ")
+      - id: perspective
+        expr: it.perspectiveName
+      - id: enabled
+        expr: it.enabled
+      - id: schedule
+        expr: it.userCron
+      - id: timezone
+        expr: it.userCronTimeZone
+      - id: recipients
+        expr: join(it.recipients ?? [], ", ")
+        width_max: 50
+      - id: next_run
+        label: Next Run
+        expr: epochMs(it.nextExecution)
+
+  - noun: perspective_cost
+    short_desc: Cost of a perspective in one period.
+    noun_aliases: [perspective_costs]
+    fields:
+      - id: time
+        expr: epochMs(it.time)
+      - id: cost
+        expr: it.value
+
+  - noun: ccm_budget
+    short_desc: A spend target for a perspective, with alert thresholds that fire as cost approaches it.
+    noun_aliases: [ccm_budgets]
+    fields:
+      - id: id
+        expr: it.uuid ?? it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+        mutable_path: name
+      - id: perspective
+        expr: it.perspectiveName ?? join(it.scope.entityNames ?? [], ", ")
+        width_max: 40
+      - id: perspective_id
+        label: Perspective ID
+        expr: it.perspectiveId ?? join(it.scope.entityIds ?? [], ", ")
+        mutable_path: scope.viewId
+        mutable_on: create
+      - id: folder_id
+        label: Folder ID
+        expr: it.folderId
+        mutable_path: folderId
+        mutable_on: create
+      - id: period
+        expr: it.period
+        mutable_path: period
+        mutable_on: create
+      - id: start_time
+        label: Start Time
+        expr: it.startTime
+        mutable_path: startTime
+        field_type: int
+        mutable_on: create
+      - id: type
+        expr: it.type
+        mutable_path: type
+      - id: amount
+        expr: it.budgetAmount
+        mutable_path: budgetAmount
+      - id: actual_cost
+        label: Actual Cost
+        expr: it.actualCost
+      - id: forecast_cost
+        label: Forecast Cost
+        expr: it.forecastCost
+      - id: growth_rate
+        label: Growth Rate
+        expr: it.growthRate
+        mutable_path: growthRate
+      - id: time_left
+        label: Time Left
+        expr: 'it.timeLeft != nil ? string(it.timeLeft) + " " + (it.timeUnit ?? "") : nil'
+      - id: message
+        label: Alert Message
+        expr: it.customAlertMessage
+        mutable_path: customAlertMessage
+      - id: notify_slack
+        label: Notify Slack
+        expr: it.notifyOnSlack
+        mutable_path: notifyOnSlack
+        field_type: bool
+
+  - noun: ccm_budget_move_result
+    short_desc: Outcome of moving budgets to a folder.
+    noun_aliases: [ccm_budget_move_results]
+    fields:
+      - id: moved
+        expr: it.moved
+      - id: requested
+        expr: it.requested
+      - id: folder
+        expr: it.folder
+
+  - noun: ccm_budget_variance
+    short_desc: Actual vs budgeted cost of a budget in one period.
+    noun_aliases: [ccm_budget_variances]
+    fields:
+      - id: start
+        expr: epochMs(it.time)
+      - id: end
+        expr: epochMs(it.endTime)
+      - id: budgeted
+        expr: it.budgeted
+      - id: actual
+        expr: it.actualCost
+      - id: forecast
+        expr: it.forecastCost
+      - id: variance
+        expr: it.budgetVariance
+      - id: variance_pct
+        label: Variance %
+        expr: it.budgetVariancePercentage
+
+  - noun: ccm_budget_metrics
+    short_desc: Count of budgets and how many are over budget.
+    noun_aliases: [ccm_budget_metric]
+    fields:
+      - id: total
+        expr: it.total
+      - id: over_budget
+        label: Over Budget
+        expr: it.overBudget
+
+  - noun: ccm_budget_alert
+    short_desc: An alert threshold of a budget.
+    noun_aliases: [ccm_budget_alerts]
+    fields:
+      - id: percentage
+        expr: it.percentage
+      - id: based_on
+        label: Based On
+        expr: it.basedOn
+      - id: emails
+        expr: join(it.emailAddresses ?? [], ", ")
+        width_max: 40
+      - id: user_groups
+        label: User Groups
+        expr: join(it.userGroupIds ?? [], ", ")
+      - id: slack
+        label: Slack Webhooks
+        expr: len(it.slackWebhooks ?? [])
+        width_max: 30
+      - id: alerts_sent
+        label: Alerts Sent
+        expr: it.alertsSent
+      - id: crossed_at
+        label: Crossed At
+        expr: epochMs(it.crossedAt)
+
+commands:
+  - command: list perspective
+    verb: list
+    noun: perspective
+    short: List cost perspectives
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Filter perspectives by name
+      - name: sort
+        description: "Sort field: TIME, COST, NAME, LAST_UPDATED"
+        completion_values: [TIME, COST, NAME, LAST_UPDATED]
+      - name: order
+        description: "Sort direction: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+      - name: cloud
+        is_multi: true
+        comma_separated: true
+        description: "Cloud provider filter (repeatable or comma-separated): AWS, GCP, AZURE, CLUSTER, DEFAULT"
+        completion_values: [AWS, GCP, AZURE, CLUSTER, DEFAULT]
+      - name: state
+        description: "Perspective state: DRAFT, COMPLETED"
+        completion_values: [DRAFT, COMPLETED]
+      - name: type
+        description: "Perspective type: SAMPLE, CUSTOMER, DEFAULT"
+        completion_values: [SAMPLE, CUSTOMER, DEFAULT]
+      - name: ids
+        is_multi: true
+        comma_separated: true
+        description: Only these perspective ids (repeatable or comma-separated)
+    endpoint:
+      method: GET
+      path: /ccm/api/perspective/getAllPerspectives
+      query_params:
+        searchKey: flags.search
+        sortType: flags.sort
+        sortOrder: flags.order
+        cloudFilters: multiparam(flags.cloud)
+        viewState: flags.state
+        viewType: flags.type
+        viewIds: multiparam(flags.ids)
+      items_expr: it.data.views
+      get_id_expr: it.id
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_index_param: pageNo
+        page_size_param: pageSize
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.data.totalCount
+      columns: [id, name, folder, folder_id]
+
+  - command: get perspective
+    verb: get
+    noun: perspective
+    short: "Get a cost perspective: harness get perspective <id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/perspective
+      query_params:
+        perspectiveId: ctx.id
+      item_expr: it.data
+      yaml_pick_expr: it.data
+      fields_subset: [id, name, folder_id, type, state, time_range, granularity, group_by, data_sources]
+
+  - command: create perspective
+    verb: create
+    noun: perspective
+    short: "Create a cost perspective from a file: harness create perspective -f perspective.yaml"
+    long: |
+      The file holds the full perspective definition: name, viewRules (filter
+      rules), viewVisualization (granularity, groupBy, chartType),
+      viewTimeRange, dataSources and viewPreferences. Rules in a perspective are
+      OR-ed; the conditions inside one rule are AND-ed.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/perspective
+      file_body: required
+      item_expr: it.data
+      text_header: "\nCreated perspective\n"
+      fields_subset: [id, name, folder_id, type, state, time_range, granularity, group_by, data_sources]
+
+  - command: update perspective
+    verb: update
+    noun: perspective
+    short: "Update a cost perspective: harness update perspective <id> --set name=<name>, or -f perspective.yaml for a full replace"
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+      del: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/perspective
+      query_params:
+        perspectiveId: ctx.id
+      file_body: optional
+      update_body_init:
+        uuid: ctx.id
+      update_strategy: get-then-put
+      update_body_pick: it.data
+      item_expr: it.data
+      text_header: "\nUpdated perspective {{ctx.id}}\n"
+      fields_subset: [id, name, folder_id, type, state, time_range, granularity, group_by, data_sources]
+
+  - command: delete perspective
+    verb: delete
+    noun: perspective
+    confirm_mode: prompt
+    short: "Delete a cost perspective: harness delete perspective <id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/perspective
+      query_params:
+        perspectiveId: ctx.id
+      item_expr: it
+      text_header: "\nDeleted perspective {{ctx.id}}\n"
+
+  - command: execute perspective:clone
+    verb: execute
+    noun: perspective
+    noun_variant: clone
+    requires_id: true
+    short: "Clone a cost perspective: harness execute perspective:clone <id> --name <clone name> [--folder <folder id>]"
+    handler_type: endpoint
+    flags:
+      - name: name
+        required: true
+        description: Name for the cloned perspective
+      - name: folder
+        description: Folder id to place the clone in (defaults to the source folder)
+    endpoint:
+      method: POST
+      path: /ccm/api/perspective/clone/{{ctx.id}}
+      query_params:
+        cloneName: flags.name
+        destinationFolderId: 'flags.folder != "" ? flags.folder : nil'
+      item_expr: it.data
+      text_header: "\nCloned perspective {{ctx.id}}\n"
+      fields_subset: [id, name, folder_id, type, state, time_range, granularity, group_by, data_sources]
+
+  - command: list perspective_folder
+    verb: list
+    noun: perspective_folder
+    short: List perspective folders
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Only folders whose name contains this text
+    endpoint:
+      method: GET
+      path: /ccm/api/perspectiveFolders
+      query_params:
+        folderNamePattern: flags.search
+      items_expr: it.data
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, description, pinned, type]
+
+  - command: create perspective_folder
+    verb: create
+    noun: perspective_folder
+    short: "Create a perspective folder: harness create perspective_folder --name <name> [--description <text>] [--tag <tag>]"
+    handler_type: endpoint
+    flags:
+      - name: name
+        required: true
+        description: Folder name (1-80 characters)
+      - name: description
+        description: Folder description
+      - name: tag
+        is_multi: true
+        comma_separated: true
+        description: Folder tag (repeatable or comma-separated)
+      - name: perspective
+        is_multi: true
+        comma_separated: true
+        description: Perspective id to move into the new folder (repeatable or comma-separated)
+      - name: budget
+        is_multi: true
+        comma_separated: true
+        description: Budget id to associate with the new folder (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /ccm/api/perspectiveFolders/create
+      body_params:
+        ceViewFolder.name: flags.name
+        ceViewFolder.description: 'flags.description != "" ? flags.description : nil'
+        ceViewFolder.tags: 'len(flags.tag) > 0 ? flags.tag : nil'
+        perspectiveIds: 'len(flags.perspective) > 0 ? flags.perspective : nil'
+        budgetIds: 'len(flags.budget) > 0 ? flags.budget : nil'
+      item_expr: it.data
+      text_header: "\nCreated perspective folder\n"
+
+  - command: update perspective_folder
+    verb: update
+    noun: perspective_folder
+    short: "Update a perspective folder: harness update perspective_folder <id> --name <name> [--description <text>] [--pinned] [--tag <tag>]"
+    long: |
+      Omitted description and tags are kept, but pinned is reset to false
+      unless --pinned is passed.
+    handler_type: endpoint
+    flags:
+      - name: name
+        required: true
+        description: Folder name (1-80 characters)
+      - name: description
+        description: Folder description
+      - name: pinned
+        is_bool: true
+        description: Pin the folder
+      - name: tag
+        is_multi: true
+        comma_separated: true
+        description: Folder tag (repeatable or comma-separated)
+    endpoint:
+      method: PUT
+      path: /ccm/api/perspectiveFolders
+      body_params:
+        uuid: ctx.id
+        name: flags.name
+        description: 'flags.description != "" ? flags.description : nil'
+        pinned: 'flags.pinned ? true : nil'
+        tags: 'len(flags.tag) > 0 ? flags.tag : nil'
+      item_expr: it.data
+      text_header: "\nUpdated perspective folder {{ctx.id}}\n"
+
+  - command: delete perspective_folder
+    verb: delete
+    noun: perspective_folder
+    confirm_mode: prompt
+    short: "Delete a perspective folder: harness delete perspective_folder <id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/perspectiveFolders/{{ctx.id}}
+      item_expr: it
+      text_header: "\nDeleted perspective folder {{ctx.id}}\n"
+
+  - command: list perspective:in_folder
+    verb: list
+    noun: perspective
+    noun_variant: in_folder
+    requires_parentid: true
+    parentid_label: folder_id
+    short: "List the perspectives in a folder: harness list perspective:in_folder <folder_id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/perspectiveFolders/{{ctx.parentId}}/perspectives
+      items_expr: it.data
+      get_id_expr: it.uuid ?? it.id
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, folder, folder_id]
+
+  - command: update perspective:move
+    verb: update
+    noun: perspective
+    noun_variant: move
+    requires_id: true
+    short: "Move a perspective to a folder: harness update perspective:move <id> --to-folder <folder_id> [--perspective <id>] [--with-budgets]"
+    handler_type: endpoint
+    flags:
+      - name: to-folder
+        required: true
+        description: Destination folder id
+      - name: perspective
+        is_multi: true
+        comma_separated: true
+        description: More perspective ids to move in the same call (repeatable or comma-separated)
+      - name: with-budgets
+        is_bool: true
+        description: Also move budgets associated with the perspectives
+    endpoint:
+      method: POST
+      path: /ccm/api/perspectiveFolders/movePerspectives
+      body_params:
+        newFolderId: flags["to-folder"]
+        perspectiveIds: 'concat([ctx.id], flags.perspective ?? [])'
+        moveAssociatedBudgets: 'flags["with-budgets"] ? true : nil'
+      item_expr: it.data[0]
+      text_header: "\nMoved perspective {{ctx.id}}\n"
+      fields_subset: [id, name, folder_id]
+
+  - command: get perspective:last_period_cost
+    verb: get
+    noun: perspective
+    noun_variant: last_period_cost
+    fields_noun: perspective_cost
+    requires_id: true
+    short: "Cost of a perspective in the period before a start time: harness get perspective:last_period_cost <id> --period <period> --start-time <epoch ms>"
+    handler_type: endpoint
+    flags:
+      - name: period
+        required: true
+        description: "Period length: DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY"
+        completion_values: [DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY]
+      - name: start-time
+        required: true
+        description: Start of the current period, in epoch milliseconds
+    endpoint:
+      method: GET
+      path: /ccm/api/perspective/lastPeriodCost
+      query_params:
+        perspectiveId: ctx.id
+        period: flags.period
+        startTime: flags["start-time"]
+      item_expr: '{"value": it.data}'
+      fields_subset: [cost]
+
+  - command: list perspective:cost_history
+    verb: list
+    noun: perspective
+    noun_variant: cost_history
+    fields_noun: perspective_cost
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "Cost of a perspective per month over the last year: harness list perspective:cost_history <id> --start-time <epoch ms>"
+    long: |
+      Only --period YEARLY with --breakdown MONTHLY returned data when tested
+      (twelve monthly points); other combinations return no rows.
+    handler_type: endpoint
+    flags:
+      - name: period
+        description: "Period length: DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY"
+        default: YEARLY
+        completion_values: [DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY]
+      - name: start-time
+        required: true
+        description: Start of the current period, in epoch milliseconds
+      - name: type
+        description: "Budget type the history is computed for. The API documents only PREVIOUS_PERIOD_SPEND; the other values were accepted when tested: SPECIFIED_AMOUNT, PREVIOUS_MONTH_SPEND, PREVIOUS_PERIOD_SPEND"
+        default: PREVIOUS_PERIOD_SPEND
+        completion_values: [SPECIFIED_AMOUNT, PREVIOUS_MONTH_SPEND, PREVIOUS_PERIOD_SPEND]
+      - name: breakdown
+        description: "Breakdown: MONTHLY, YEARLY"
+        default: MONTHLY
+        completion_values: [MONTHLY, YEARLY]
+    endpoint:
+      method: GET
+      path: /ccm/api/perspective/lastYearMonthlyCost
+      query_params:
+        perspectiveId: ctx.parentId
+        period: flags.period
+        startTime: flags["start-time"]
+        type: flags.type
+        breakdown: flags.breakdown
+      items_expr: it.data
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [time, cost]
+
+  - command: list perspective_report
+    verb: list
+    noun: perspective_report
+    short: List scheduled perspective reports
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Only reports whose name contains this text
+      - name: perspective
+        is_multi: true
+        comma_separated: true
+        description: Only reports of these perspective ids (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /ccm/api/perspectiveReport/getAllReports
+      body_params:
+        searchText: 'flags.search != "" ? flags.search : nil'
+        perspectiveIds: 'len(flags.perspective) > 0 ? flags.perspective : nil'
+      items_expr: it.data.ceReportSchedules
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: offset
+        page_size_param: limit
+        page_size_max: 100
+        total_expr: it.data.totalCount
+        countable: true
+      columns: [id, name, perspective_id, schedule, enabled, recipients]
+
+  - command: get perspective_report
+    verb: get
+    noun: perspective_report
+    short: "Get a scheduled perspective report: harness get perspective_report <id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/perspectiveReport/{{auth.account}}
+      query_params:
+        reportId: ctx.id
+      item_expr: it.data[0]
+      yaml_pick_expr: it.data[0]
+
+  - command: create perspective_report
+    verb: create
+    noun: perspective_report
+    short: "Create a scheduled perspective report from a file: harness create perspective_report -f report.yaml"
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/perspectiveReport/{{auth.account}}
+      file_body: required
+      item_expr: it.data[0]
+      text_header: "\nCreated perspective report\n"
+
+  - command: update perspective_report
+    verb: update
+    noun: perspective_report
+    short: "Replace a scheduled perspective report from a file: harness update perspective_report <id> -f report.yaml"
+    long: |
+      The file holds the full report definition (see get perspective_report
+      --format yaml). The update is a full replace and does not merge with the
+      stored report.
+    handler_type: endpoint
+    endpoint:
+      method: PUT
+      path: /ccm/api/perspectiveReport/{{auth.account}}
+      file_body: required
+      update_body_init:
+        uuid: ctx.id
+      item_expr: it.data[0]
+      text_header: "\nUpdated perspective report {{ctx.id}}\n"
+
+  - command: delete perspective_report
+    verb: delete
+    noun: perspective_report
+    confirm_mode: prompt
+    short: "Delete a scheduled perspective report: harness delete perspective_report <id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/perspectiveReport/{{auth.account}}
+      query_params:
+        reportId: ctx.id
+      item_expr: it
+      text_header: "\nDeleted perspective report {{ctx.id}}\n"
+
+  - command: execute perspective_report:send
+    verb: execute
+    noun: perspective_report
+    noun_variant: send
+    requires_id: true
+    short: "Email a scheduled report to its recipients now: harness execute perspective_report:send <id> --perspective <perspective_id>"
+    handler_type: endpoint
+    flags:
+      - name: perspective
+        required: true
+        description: Perspective id the report belongs to
+    endpoint:
+      method: POST
+      path: /ccm/api/perspectiveReport/sendMail
+      body_params:
+        reportId: ctx.id
+        perspectiveId: flags.perspective
+      item_expr: it
+      text_header: "\nSent perspective report {{ctx.id}}\n"
+
+  - command: list ccm_budget
+    verb: list
+    noun: ccm_budget
+    short: List cost budgets
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Only budgets whose name contains this text
+      - name: perspective-name
+        is_multi: true
+        comma_separated: true
+        description: Only budgets of these perspective names, not ids (repeatable or comma-separated)
+      - name: status
+        is_multi: true
+        comma_separated: true
+        description: "Budget status (repeatable or comma-separated): ON_TRACK, AT_RISK, OVER_BUDGET"
+        completion_values: [ON_TRACK, AT_RISK, OVER_BUDGET]
+      - name: period
+        description: "Budget period: DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY"
+        completion_values: [DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY]
+      - name: folder
+        is_multi: true
+        comma_separated: true
+        description: Only budgets in these folder ids (repeatable or comma-separated)
+      - name: sort
+        description: "Sort field: BUDGET_AMOUNT, NAME, ACTUAL_COST, FORECASTED_COST"
+        completion_values: [BUDGET_AMOUNT, NAME, ACTUAL_COST, FORECASTED_COST]
+      - name: order
+        description: "Sort direction: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/v2/list
+      query_params:
+        sortType: flags.sort
+        sortOrder: flags.order
+      body_params:
+        filterType: '"CCMBudget"'
+        searchKey: 'flags.search != "" ? flags.search : nil'
+        perspectiveNames: 'len(flags["perspective-name"]) > 0 ? flags["perspective-name"] : nil'
+        budgetStatus: 'len(flags.status) > 0 ? flags.status : nil'
+        period: 'flags.period != "" ? flags.period : nil'
+        folderIds: 'len(flags.folder) > 0 ? flags.folder : nil'
+      items_expr: it.data.summaries
+      get_id_expr: it.id
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: offset
+        page_size_param: limit
+        page_size_max: 100
+        total_expr: it.data.totalCount
+        countable: true
+      columns: [id, name, perspective, period, type, amount, actual_cost, forecast_cost, time_left]
+
+  - command: get ccm_budget
+    verb: get
+    noun: ccm_budget
+    short: "Get a cost budget: harness get ccm_budget <id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/budgets/{{ctx.id}}
+      item_expr: it.data
+      yaml_pick_expr: it.data
+      fields_subset: [id, name, perspective, perspective_id, folder_id, period, type, amount, actual_cost, forecast_cost, growth_rate]
+
+  - command: list ccm_budget:variance
+    verb: list
+    noun: ccm_budget
+    noun_variant: variance
+    fields_noun: ccm_budget_variance
+    requires_parentid: true
+    parentid_label: budget_id
+    short: "Actual vs budgeted cost of a budget per period: harness list ccm_budget:variance <budget_id> [--breakdown MONTHLY|YEARLY]"
+    handler_type: endpoint
+    flags:
+      - name: breakdown
+        description: "Period grouping: MONTHLY, YEARLY"
+        completion_values: [MONTHLY, YEARLY]
+    endpoint:
+      method: GET
+      path: /ccm/api/budgets/{{ctx.parentId}}/costDetails
+      query_params:
+        breakdown: flags.breakdown
+      items_expr: it.data.costData
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [start, end, budgeted, actual, forecast, variance, variance_pct]
+
+  - command: get ccm_budget:metrics
+    verb: get
+    noun: ccm_budget
+    noun_variant: metrics
+    fields_noun: ccm_budget_metrics
+    no_id: true
+    short: "Count budgets and how many are over budget: harness get ccm_budget:metrics"
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/v2/metrics
+      body_params:
+        filterType: '"CCMBudget"'
+      item_expr: it.data
+
+  - command: list ccm_budget:by_perspective
+    verb: list
+    noun: ccm_budget
+    noun_variant: by_perspective
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "List the budgets of a perspective: harness list ccm_budget:by_perspective <perspective_id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/budgets/perspectiveBudgets
+      query_params:
+        perspectiveId: ctx.parentId
+      items_expr: it.data
+      get_id_expr: it.uuid ?? it.id
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, period, type, amount, actual_cost, forecast_cost]
+
+  - command: list ccm_budget:alert
+    verb: list
+    noun: ccm_budget
+    noun_variant: alert
+    fields_noun: ccm_budget_alert
+    requires_parentid: true
+    parentid_label: budget_id
+    short: "List the alert thresholds of a budget: harness list ccm_budget:alert <budget_id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/budgets/subscribe/list
+      query_params:
+        budgetId: ctx.parentId
+      items_expr: it.data
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [percentage, based_on, emails, user_groups, slack, alerts_sent]
+
+  - command: create ccm_budget
+    verb: create
+    noun: ccm_budget
+    short: "Create a perspective budget: harness create ccm_budget --set name=<n> --set perspective_id=<id> --set folder_id=<id> --set period=MONTHLY --set start_time=<epoch ms> --set amount=500"
+    long: |
+      Fields are given with --set (see --list-fields). perspective_id,
+      folder_id, period and start_time are required. type defaults to
+      SPECIFIED_AMOUNT. period (DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY) and
+      start_time can only be set at creation. Alert thresholds are added
+      afterwards with update ccm_budget:alert.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets
+      create_strategy: set-fields
+      create_body_init:
+        accountId: auth.account
+        isNgBudget: "true"
+        type: '"SPECIFIED_AMOUNT"'
+        scope.type: '"PERSPECTIVE"'
+      item_expr: '{"id": it.data}'
+      text_header: "\nCreated budget\n"
+      fields_subset: [id]
+
+  - command: update ccm_budget
+    verb: update
+    noun: ccm_budget
+    short: "Update a cost budget: harness update ccm_budget <id> --set amount=500"
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+      del: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/budgets/{{ctx.id}}
+      update_strategy: get-then-put
+      update_body_pick: it.data
+      body_transform: ccm_budget_update_body
+      item_expr: '{"id": ctx.id}'
+      text_header: "\nUpdated budget {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: update ccm_budget:alert
+    verb: update
+    noun: ccm_budget
+    noun_variant: alert
+    requires_id: true
+    short: "Replace the alert thresholds of a budget from a file: harness update ccm_budget:alert <budget_id> -f alerts.yaml"
+    long: |
+      The file holds the full list of thresholds; it replaces the existing list.
+      Each entry has percentage, basedOn (ACTUAL_COST or FORECASTED_COST),
+      emailAddresses, userGroupIds and slackWebhooks.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/subscribe
+      file_body: required
+      query_params:
+        budgetId: ctx.id
+      item_expr: '{"id": ctx.id}'
+      text_header: "\nUpdated alerts of budget {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: update ccm_budget:move
+    verb: update
+    noun: ccm_budget
+    noun_variant: move
+    fields_noun: ccm_budget_move_result
+    requires_id: true
+    id_label: folder_id
+    short: "Move budgets to a folder: harness update ccm_budget:move <folder_id> --budget-id <id>"
+    handler_type: endpoint
+    flags:
+      - name: budget-id
+        required: true
+        is_multi: true
+        comma_separated: true
+        description: Budget ids to move (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/moveBudgets
+      body_params:
+        newFolderId: ctx.id
+        budgetIds: 'flags["budget-id"]'
+      item_expr: '{"moved": it.data, "requested": len(flags["budget-id"]), "folder": ctx.id}'
+      text_header: "\nMoved budgets\n"
+
+  - command: execute ccm_budget:bulk_delete
+    verb: execute
+    noun: ccm_budget
+    noun_variant: bulk_delete
+    no_id: true
+    confirm_mode: prompt
+    short: "Delete several budgets in one asynchronous job: harness execute ccm_budget:bulk_delete --budget-id <id>"
+    handler_type: endpoint
+    flags:
+      - name: budget-id
+        required: true
+        is_multi: true
+        comma_separated: true
+        description: Budget ids to delete (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/bulk/delete
+      body_params:
+        budgetIds: 'flags["budget-id"]'
+      item_expr: '{"id": join(flags["budget-id"], ",")}'
+      text_header: "\nBulk delete accepted for\n"
+      fields_subset: [id]
+
+  - command: delete ccm_budget
+    verb: delete
+    noun: ccm_budget
+    confirm_mode: prompt
+    short: "Delete a cost budget: harness delete ccm_budget <id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/budgets/{{ctx.id}}
+      item_expr: it
+      text_header: "\nDeleted budget {{ctx.id}}\n"
+
+  - command: execute ccm_budget:clone
+    verb: execute
+    noun: ccm_budget
+    noun_variant: clone
+    requires_id: true
+    short: "Clone a cost budget: harness execute ccm_budget:clone <id> --name <clone name>"
+    handler_type: endpoint
+    flags:
+      - name: name
+        required: true
+        description: Name for the cloned budget
+    endpoint:
+      method: POST
+      path: /ccm/api/budgets/{{ctx.id}}
+      query_params:
+        cloneName: flags.name
+      item_expr: '{"id": it.data}'
+      text_header: "\nCloned budget {{ctx.id}}\n"
+      fields_subset: [id]

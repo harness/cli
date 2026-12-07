@@ -30,6 +30,15 @@ func NewStatusError(statusCode int, format string, args ...any) error {
 	return &StatusError{StatusCode: statusCode, Msg: fmt.Sprintf(format, args...)}
 }
 
+// PermanentStatus reports a 4xx status that a retry cannot fix. 408 and 429 are transient.
+func PermanentStatus(code int) bool {
+	return code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests
+}
+
+// ErrRetriesExhausted marks a failure the producer already retried. Callers must not
+// retry the whole operation again, which would multiply the load on the destination.
+var ErrRetriesExhausted = errors.New("retries exhausted")
+
 type File struct {
 	Name         string
 	Registry     string
@@ -116,6 +125,39 @@ type FileStat struct {
 type TransferStats struct {
 	mu        sync.Mutex
 	FileStats []FileStat
+	expecting bool
+	expected  []ExpectedArtifact
+}
+
+// RecordExpected makes Expect keep coordinates; without it Expect discards them.
+func (s *TransferStats) RecordExpected() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expecting = true
+}
+
+// Expect records a coordinate for post-migration validation.
+func (s *TransferStats) Expect(a ExpectedArtifact) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.expecting {
+		s.expected = append(s.expected, a)
+	}
+}
+
+// ExpectedArtifacts returns a copy of the coordinates recorded with Expect.
+func (s *TransferStats) ExpectedArtifacts() []ExpectedArtifact {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]ExpectedArtifact, len(s.expected))
+	copy(out, s.expected)
+	return out
 }
 
 // Add appends a single FileStat under the lock. Safe for concurrent use across

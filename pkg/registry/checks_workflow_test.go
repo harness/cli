@@ -695,12 +695,11 @@ func TestValidatePaging(t *testing.T) {
 		{
 			name:       "page_params_in body on page_header",
 			pg:         &spec.PagingSpec{PagingStrategy: spec.PagingStrategyPageHeader, PageParamsIn: spec.PageParamsInBody, PageSizeMax: 100, PageSizeDefault: 20, PageIndexParam: "p", PageSizeParam: "s"},
-			wantErrSub: "only supported by page_index",
+			wantErrSub: "only supported by page_index and offset_limit",
 		},
 		{
-			name:       "page_params_in body on offset_limit",
-			pg:         &spec.PagingSpec{PagingStrategy: spec.PagingStrategyOffsetLimit, PageParamsIn: spec.PageParamsInBody, PageSizeMax: 100},
-			wantErrSub: "only supported by page_index",
+			name: "offset_limit body mode passes",
+			pg:   &spec.PagingSpec{PagingStrategy: spec.PagingStrategyOffsetLimit, PageParamsIn: spec.PageParamsInBody, PageSizeMax: 100},
 		},
 		{
 			name:       "invalid page_params_in value",
@@ -710,7 +709,7 @@ func TestValidatePaging(t *testing.T) {
 		{
 			name:       "page_params_in body on flat_list",
 			pg:         &spec.PagingSpec{PagingStrategy: spec.PagingStrategyFlatList, PageParamsIn: spec.PageParamsInBody},
-			wantErrSub: "only supported by page_index",
+			wantErrSub: "only supported by page_index and offset_limit",
 		},
 		{
 			name:       "invalid page_params_in value on flat_list",
@@ -856,6 +855,37 @@ func TestValidateEndpointConstraints_OctetStream(t *testing.T) {
 			mutate(ep)
 			if err := validateEndpointConstraints(mk(ep)); err == nil || !strings.Contains(err.Error(), "octet-stream") {
 				t.Fatalf("expected octet-stream error, got: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateEndpointConstraints_UpdateBodyInit(t *testing.T) {
+	tests := []struct {
+		name    string
+		ep      *spec.EndpointSpec
+		wantErr string
+	}{
+		{"requires_file_body", &spec.EndpointSpec{Method: "PUT", UpdateBodyInit: map[string]string{"id": "ctx.id"}}, "requires file_body"},
+		{"requires_put_or_patch", &spec.EndpointSpec{Method: "POST", FileBody: spec.FileBodyOptional, UpdateBodyInit: map[string]string{"id": "ctx.id"}}, "PUT or PATCH"},
+		{"requires_json_body", &spec.EndpointSpec{Method: "PUT", FileBody: spec.FileBodyOptional, FileBodyWrapAsString: "yaml", UpdateBodyInit: map[string]string{"id": "ctx.id"}}, "JSON -f body"},
+		{"valid", &spec.EndpointSpec{Method: "PUT", FileBody: spec.FileBodyOptional, UpdateBodyInit: map[string]string{"id": "ctx.id"}}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cs := &spec.CommandSpec{
+				Command: "update thing", Verb: VerbUpdate, VerbHandler: VerbUpdate, Noun: "thing", Module: "test",
+				HandlerType: spec.HandlerEndpoint, Endpoint: tc.ep,
+			}
+			err := validateEndpointConstraints(cs)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want containing %q", err, tc.wantErr)
 			}
 		})
 	}

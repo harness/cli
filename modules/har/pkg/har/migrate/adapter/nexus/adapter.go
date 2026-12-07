@@ -226,15 +226,18 @@ func (a *adapter) GetVersions(
 		return versions, nil
 	}
 
-	for _, component := range l.components {
-		if component.Name == pkg || strings.Contains(component.Name, pkg) {
+	if artifactType == types.NPM {
+		key := pkg
+		if !strings.Contains(pkg, "/") {
+			key = "/" + pkg
+		}
+		for _, i := range l.byGroupName[key] {
+			component := l.components[i]
 			path := component.Version
-			if artifactType == types.NPM {
-				for _, asset := range component.Assets {
-					if strings.HasSuffix(asset.Path, ".tgz") {
-						path = asset.Path
-						break
-					}
+			for _, asset := range component.Assets {
+				if strings.HasSuffix(asset.Path, ".tgz") {
+					path = asset.Path
+					break
 				}
 			}
 			versions = append(versions, types.Version{
@@ -242,6 +245,19 @@ func (a *adapter) GetVersions(
 				Pkg:      pkg,
 				Name:     component.Version,
 				Path:     path,
+				Size:     componentSize(component),
+			})
+		}
+		return versions, nil
+	}
+
+	for _, component := range l.components {
+		if component.Name == pkg || strings.Contains(component.Name, pkg) {
+			versions = append(versions, types.Version{
+				Registry: registry,
+				Pkg:      pkg,
+				Name:     component.Version,
+				Path:     component.Version,
 				Size:     componentSize(component),
 			})
 		}

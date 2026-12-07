@@ -60,6 +60,7 @@ type Registry struct {
 	workflows            map[string]WorkflowFn
 	textFormatters       map[string]cmdctx.TextFormatterFn
 	bodyFns              map[string]cmdctx.CreateBodyFn
+	bodyTransformFns     map[string]cmdctx.BodyTransformFn
 	queryParamsFns       map[string]cmdctx.QueryParamsFn
 	followFns            map[string]cmdctx.FollowFn
 	fetchFns             map[string]cmdctx.FetchFn
@@ -82,6 +83,7 @@ func New() *Registry {
 		workflows:            map[string]WorkflowFn{},
 		textFormatters:       map[string]cmdctx.TextFormatterFn{},
 		bodyFns:              map[string]cmdctx.CreateBodyFn{},
+		bodyTransformFns:     map[string]cmdctx.BodyTransformFn{},
 		queryParamsFns:       map[string]cmdctx.QueryParamsFn{},
 		followFns:            map[string]cmdctx.FollowFn{},
 		fetchFns:             map[string]cmdctx.FetchFn{},
@@ -369,6 +371,11 @@ func (r *Registry) ResolveBodyFn(id string) cmdctx.CreateBodyFn {
 	return r.bodyFns[id]
 }
 
+// ResolveBodyTransformFn implements cmdctx.Resolver.
+func (r *Registry) ResolveBodyTransformFn(id string) cmdctx.BodyTransformFn {
+	return r.bodyTransformFns[id]
+}
+
 // ResolveQueryParamsFn implements cmdctx.Resolver.
 func (r *Registry) ResolveQueryParamsFn(id string) cmdctx.QueryParamsFn {
 	return r.queryParamsFns[id]
@@ -452,6 +459,14 @@ func (r *Registry) RegisterBodyFn(id string, fn cmdctx.CreateBodyFn) {
 		panic(fmt.Sprintf("registry: duplicate body fn %q", id))
 	}
 	r.bodyFns[id] = fn
+}
+
+// RegisterBodyTransformFn registers a fully-qualified body transform ID.
+func (r *Registry) RegisterBodyTransformFn(id string, fn cmdctx.BodyTransformFn) {
+	if _, ok := r.bodyTransformFns[id]; ok {
+		panic(fmt.Sprintf("registry: duplicate body transform fn %q", id))
+	}
+	r.bodyTransformFns[id] = fn
 }
 
 // RegisterEndpointValidatorFn registers a fully-qualified endpoint validator ID.

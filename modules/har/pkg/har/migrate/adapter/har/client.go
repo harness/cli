@@ -43,7 +43,13 @@ func (t *xAPIKeyTransport) RoundTrip(req *http2.Request) (*http2.Response, error
 	return t.base.RoundTrip(req)
 }
 
-func retryingHTTPClient() *http2.Client {
+const (
+	v1RequestTimeout = 20 * time.Second
+	// A files listing page of a large registry can outlast a v1 call.
+	v3RequestTimeout = 60 * time.Second
+)
+
+func retryingHTTPClient(timeout time.Duration) *http2.Client {
 	rc := retryablehttp.NewClient()
 	rc.RetryMax = 5
 	rc.RetryWaitMin = 200 * time.Millisecond
@@ -52,7 +58,7 @@ func retryingHTTPClient() *http2.Client {
 	rc.Logger = nil
 
 	std := rc.StandardClient() // returns *http.Client using a retrying RoundTripper
-	std.Timeout = 20 * time.Second
+	std.Timeout = timeout
 	return std
 }
 
@@ -81,13 +87,13 @@ func newClient(reg *types.RegistryConfig) *client {
 	}
 
 	arClient, _ := ar.NewClientWithResponses(reg.APIBaseURL+"/gateway/har/api/v1",
-		ar.WithHTTPClient(retryingHTTPClient()),
+		ar.WithHTTPClient(retryingHTTPClient(v1RequestTimeout)),
 		withXApiKey)
 
 	pkgClient, _ := ar_pkg.NewClientWithResponses(reg.Endpoint, withXApiKeyPkg)
 
 	v3Client, _ := ar_v3.NewClientWithResponses(reg.APIBaseURL+"/gateway/har/api/v3",
-		ar_v3.WithHTTPClient(retryingHTTPClient()),
+		ar_v3.WithHTTPClient(retryingHTTPClient(v3RequestTimeout)),
 		ar_v3.WithRequestEditorFn(func(_ context.Context, req *http2.Request) error {
 			req.Header.Set("x-api-key", token)
 			auth.SetAccountHeader(req, reg.AccountID)
@@ -880,22 +886,46 @@ func (c *client) artifactGetFilesForVersion(
 	return names, err
 }
 
+type indexedFile struct {
+	path   string
+	digest types.FileDigest
+}
+
 // artifactFilePathsForVersion returns each file's HAR path, which is what
-// ExistingIndex expects; it falls back to the name if the server omits the path.
+// ExistingIndex expects, with its checksums; it falls back to the name if the
+// server omits the path.
 func (c *client) artifactFilePathsForVersion(
 	ctx context.Context,
 	registryRef, pkg, version string,
-) ([]string, error) {
+) ([]indexedFile, error) {
 	files, err := c.listArtifactFiles(ctx, registryRef, pkg, version)
-	paths := make([]string, 0, len(files))
+	out := make([]indexedFile, 0, len(files))
 	for _, f := range files {
+		p := f.Name
 		if f.Path != nil && *f.Path != "" {
-			paths = append(paths, *f.Path)
-		} else {
-			paths = append(paths, f.Name)
+			p = *f.Path
+		}
+		out = append(out, indexedFile{path: p, digest: parseFileChecksums(f.Checksums)})
+	}
+	return out, err
+}
+
+// parseFileChecksums reads the "<ALGORITHM>: <hex>" entries of a v1 file listing.
+func parseFileChecksums(checksums []string) types.FileDigest {
+	var d types.FileDigest
+	for _, c := range checksums {
+		alg, value, ok := strings.Cut(c, ":")
+		if !ok {
+			continue
+		}
+		switch strings.ToUpper(strings.TrimSpace(alg)) {
+		case "SHA-1":
+			d.SHA1 = strings.TrimSpace(value)
+		case "SHA-256":
+			d.SHA256 = strings.TrimSpace(value)
 		}
 	}
-	return paths, err
+	return d
 }
 
 func (c *client) listArtifactFiles(
@@ -1376,7 +1406,7 @@ func (c *client) uploadConanFile(
 }
 
 func (c *client) buildExistingIndex(ctx context.Context, registryRef string, concurrency int) (*types.ExistingIndex, error) {
-	if idx, ok, err := c.buildMavenIndexV3(ctx, registryRef, concurrency); ok || err != nil {
+	if idx, ok, err := c.buildMavenIndexV3(ctx, registryRef); ok || err != nil {
 		return idx, err
 	}
 	// Step 1: collect all artifact (package) names for this registry.
@@ -1455,13 +1485,13 @@ func (c *client) buildExistingIndex(ctx context.Context, registryRef string, con
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			paths, err := c.artifactFilePathsForVersion(ctx, registryRef, pv.pkg, pv.version)
+			files, err := c.artifactFilePathsForVersion(ctx, registryRef, pv.pkg, pv.version)
 			if err != nil {
 				log.Warn().Err(err).Str("pkg", pv.pkg).Str("version", pv.version).Msg("buildExistingIndex: failed to list files for version, skipping")
 				return
 			}
-			for _, p := range paths {
-				idx.AddFile(pv.pkg, pv.version, p)
+			for _, f := range files {
+				idx.AddFileDigest(pv.pkg, pv.version, f.path, f.digest)
 			}
 		}()
 	}

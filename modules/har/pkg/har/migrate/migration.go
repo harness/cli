@@ -14,6 +14,8 @@ import (
 	"github.com/harness/cli/modules/har/pkg/har/migrate/migratable"
 	"github.com/harness/cli/modules/har/pkg/har/migrate/types"
 
+	"github.com/harness/cli/v3/pkg/console"
+
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -73,6 +75,9 @@ func (m *MigrationService) Run(ctx context.Context) error {
 	var jobs []engine.Job
 	var transferStats types.TransferStats
 	transferStats.FileStats = make([]types.FileStat, 0)
+	if m.config.Validate && !m.config.DryRun {
+		transferStats.RecordExpected()
+	}
 
 	for _, mapping := range m.config.Mappings {
 		job := migratable.NewRegistryJob(m.source, m.destination, mapping.SourceRegistry, mapping.SourcePackageHostname,
@@ -130,7 +135,115 @@ func (m *MigrationService) Run(ctx context.Context) error {
 		engineErr = errors.Join(engineErr, fmt.Errorf("%d of %d artifact(s) failed to migrate", failed, len(fileStats)))
 	}
 
+	if m.config.Validate {
+		if err := m.validate(ctx, logger, transferStats.ExpectedArtifacts()); err != nil {
+			engineErr = errors.Join(engineErr, err)
+		}
+	}
+
 	return engineErr
+}
+
+var validationOutputDir = "validation-output"
+
+// validationReport is the JSON document written by a migration run with validation on.
+type validationReport struct {
+	Summary validationCounts         `json:"summary"`
+	Results []types.ValidationResult `json:"results"`
+}
+
+type validationCounts struct {
+	Total            int `json:"total"`
+	Verified         int `json:"verified"`
+	Missing          int `json:"missing"`
+	ChecksumMismatch int `json:"checksumMismatch"`
+	Errors           int `json:"errors"`
+}
+
+func countValidation(results []types.ValidationResult) validationCounts {
+	c := validationCounts{Total: len(results)}
+	for _, r := range results {
+		switch r.Status {
+		case types.ValidationVerified:
+			c.Verified++
+		case types.ValidationMissing:
+			c.Missing++
+		case types.ValidationChecksumMismatch:
+			c.ChecksumMismatch++
+		default:
+			c.Errors++
+		}
+	}
+	return c
+}
+
+// validate checks every coordinate the migration reported at the destination, prints
+// a summary, writes the report and returns an error when any coordinate failed.
+func (m *MigrationService) validate(ctx context.Context, logger zerolog.Logger, expected []types.ExpectedArtifact) error {
+	if len(expected) == 0 {
+		return nil
+	}
+	progress := console.StartStage(fmt.Sprintf("Validating %d migrated artifact(s) at the destination", len(expected)))
+	results := migratable.Validate(ctx, m.destination, expected, m.config.Concurrency)
+	counts := countValidation(results)
+	failed := counts.Total - counts.Verified
+	if failed > 0 {
+		progress.Fail(fmt.Sprintf("Validation failed for %d of %d artifact(s)", failed, counts.Total))
+	} else {
+		progress.Success(fmt.Sprintf("Validated %d artifact(s) at the destination", counts.Total))
+	}
+
+	printValidation(results, counts)
+
+	var errs []error
+	reportPath, err := writeValidationReport(validationReport{Summary: counts, Results: results})
+	if err != nil {
+		logger.Error().Err(err).Msg("Failed to write validation report")
+		errs = append(errs, fmt.Errorf("write validation report: %w", err))
+	} else {
+		fmt.Printf("  %-17s %s\n", "Report          :", reportPath)
+		logger.Info().Str("path", reportPath).Int("records", len(results)).Msg("Wrote validation report")
+	}
+	if failed > 0 {
+		errs = append(errs, fmt.Errorf("%d of %d migrated artifact(s) failed post-migration validation", failed, counts.Total))
+	}
+	return errors.Join(errs...)
+}
+
+func printValidation(results []types.ValidationResult, c validationCounts) {
+	fmt.Println("\nPost-migration Validation Summary :")
+	fmt.Printf("  %-17s %d\n", "Verified        :", c.Verified)
+	fmt.Printf("  %-17s %d\n", "Missing         :", c.Missing)
+	fmt.Printf("  %-17s %d\n", "Checksum differs:", c.ChecksumMismatch)
+	fmt.Printf("  %-17s %d\n", "Not checked     :", c.Errors)
+	fmt.Printf("  %-17s %d\n", "Total           :", c.Total)
+	if c.Total == c.Verified {
+		return
+	}
+	tw := table.NewWriter()
+	tw.SetOutputMirror(os.Stdout)
+	tw.AppendHeader(table.Row{"Name", "Registry", "Uri", "Status", "Error"})
+	for _, r := range results {
+		if r.Failed() {
+			tw.AppendRow(table.Row{r.Name, r.Registry, r.Uri, string(r.Status), r.Error})
+		}
+	}
+	tw.Render()
+}
+
+func writeValidationReport(report validationReport) (string, error) {
+	if err := os.MkdirAll(validationOutputDir, 0755); err != nil {
+		return "", fmt.Errorf("create validation output directory: %w", err)
+	}
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal validation report: %w", err)
+	}
+	path := filepath.Join(validationOutputDir, fmt.Sprintf("validation_report_%s.json", time.Now().Format("20060102_150405")))
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		return "", fmt.Errorf("write validation report: %w", err)
+	}
+	return path, nil
 }
 
 func printFileStats(stats []types.FileStat) {

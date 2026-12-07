@@ -28,6 +28,7 @@ type ModuleRegistrar interface {
 	RegisterWorkflow(shortID string, fn WorkflowFn)
 	RegisterTextFormatter(shortID string, fn cmdctx.TextFormatterFn)
 	RegisterBodyFn(shortID string, fn cmdctx.CreateBodyFn)
+	RegisterBodyTransformFn(shortID string, fn cmdctx.BodyTransformFn)
 	RegisterQueryParamsFn(shortID string, fn cmdctx.QueryParamsFn)
 	RegisterFollowFn(shortID string, fn cmdctx.FollowFn)
 	RegisterFetchFn(shortID string, fn cmdctx.FetchFn)
@@ -88,6 +89,9 @@ func (m *moduleRegistrar) Register(cs *spec.CommandSpec) error {
 	if cs.Endpoint != nil && cs.Endpoint.BodyFn != "" {
 		cs.Endpoint.BodyFn = m.qualify(cs.Endpoint.BodyFn, cmd+" body_fn", true)
 	}
+	if cs.Endpoint != nil && cs.Endpoint.BodyTransform != "" {
+		cs.Endpoint.BodyTransform = m.qualify(cs.Endpoint.BodyTransform, cmd+" body_transform", true)
+	}
 	if cs.Endpoint != nil && cs.Endpoint.QueryParamsFn != "" {
 		cs.Endpoint.QueryParamsFn = m.qualify(cs.Endpoint.QueryParamsFn, cmd+" query_params_fn", true)
 	}
@@ -140,6 +144,12 @@ func (m *moduleRegistrar) RegisterTextFormatter(shortID string, fn cmdctx.TextFo
 func (m *moduleRegistrar) RegisterBodyFn(shortID string, fn cmdctx.CreateBodyFn) {
 	if q := m.qualify(shortID, fmt.Sprintf("body_fn %q", shortID), false); q != "" {
 		m.reg.RegisterBodyFn(q, fn)
+	}
+}
+
+func (m *moduleRegistrar) RegisterBodyTransformFn(shortID string, fn cmdctx.BodyTransformFn) {
+	if q := m.qualify(shortID, fmt.Sprintf("body_transform %q", shortID), false); q != "" {
+		m.reg.RegisterBodyTransformFn(q, fn)
 	}
 }
 

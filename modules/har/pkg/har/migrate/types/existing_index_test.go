@@ -71,6 +71,32 @@ func TestExistingIndex_HasFile_NPMSearchesAllPackages(t *testing.T) {
 	}
 }
 
+// Nexus lists npm tarballs without a leading slash, and scoped tarballs without
+// the scope in the file name.
+func TestExistingIndex_HasFile_NPMNexusLayout(t *testing.T) {
+	idx := NewExistingIndex()
+	idx.AddFile("ui-toolbelt", "0.1.0", "/ui-toolbelt/0.1.0/ui-toolbelt-0.1.0.tgz")
+	idx.AddFile("@scope/auth", "1.0.0", "/@scope/auth/1.0.0/@scope/auth-1.0.0.tgz")
+
+	tests := []struct {
+		srcPath string
+		want    bool
+	}{
+		{"ui-toolbelt/-/ui-toolbelt-0.1.0.tgz", true},
+		{"@scope/auth/-/auth-1.0.0.tgz", true},
+		{"/@scope/auth/-/@scope/auth-1.0.0.tgz", true},
+		{"ui-toolbelt/-/ui-toolbelt-0.2.0.tgz", false},
+		{"@scope/auth/-/auth-1.1.0.tgz", false},
+		{"@other/auth/-/auth-1.0.0.tgz", false},
+		{"auth/-/auth-1.0.0.tgz", false},
+	}
+	for _, tt := range tests {
+		if got := idx.HasFile("", "", tt.srcPath, NPM); got != tt.want {
+			t.Errorf("HasFile(%q) = %v, want %v", tt.srcPath, got, tt.want)
+		}
+	}
+}
+
 // TestExistingIndex_HasFile_NuGetStripsPrefix verifies that a NuGet lookup keyed
 // by the source-relative path matches a stored HAR path carrying the
 // "/<packageID>/<versionID>/" prefix, which harToSourcePath strips at lookup.
@@ -236,5 +262,16 @@ func TestExistingIndex_HasFile_SourceToHARLayouts(t *testing.T) {
 					tt.pkg, tt.version, tt.query, tt.artifactType, got, tt.want)
 			}
 		})
+	}
+}
+
+// JFrog derives PYTHON package names from tree folders ("requests/"); HAR stores "requests".
+func TestExistingIndex_LookupFile_IgnoresEdgeSlashesInCoordinates(t *testing.T) {
+	idx := NewExistingIndex()
+	idx.AddFileDigest("requests", "2.28.0", "/requests/2.28.0/requests-2.28.0.tar.gz", FileDigest{SHA1: "AB"})
+
+	d, ok := idx.LookupFile("requests/", "2.28.0", "/requests/2.28.0/requests-2.28.0.tar.gz", PYTHON)
+	if !ok || d.SHA1 != "ab" {
+		t.Fatalf("LookupFile = %+v, %v; want the file with its lowercased sha1", d, ok)
 	}
 }
