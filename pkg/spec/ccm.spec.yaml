@@ -238,7 +238,8 @@ nouns:
         label: User Groups
         expr: join(it.userGroupIds ?? [], ", ")
       - id: slack
-        expr: join(it.slackWebhooks ?? [], ", ")
+        label: Slack Webhooks
+        expr: len(it.slackWebhooks ?? [])
         width_max: 30
       - id: alerts_sent
         label: Alerts Sent
