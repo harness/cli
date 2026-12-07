@@ -25,14 +25,46 @@ func chdir(t *testing.T, dir string) {
 	t.Cleanup(func() { _ = os.Chdir(orig) })
 }
 
+func sampleContent(formatName string) []byte {
+	switch formatName {
+	case format.FormatGo:
+		return []byte("mode: set\nfoo.go:1.1,2.2 1 1\n")
+	case format.FormatLCOV:
+		return []byte("SF:a.go\nDA:1,1\nend_of_record\n")
+	case format.FormatJacoco:
+		return []byte(`<report name="p"><package name="x"><sourcefile name="A.java"><line nr="1" mi="0" ci="1" mb="0" cb="0"/></sourcefile></package></report>`)
+	case format.FormatClover:
+		return []byte(`<coverage generated="1"><project><file name="a.php" path="a.php"><line num="1" type="stmt" count="1"/></file></project></coverage>`)
+	case format.FormatCobertura:
+		return []byte(`<coverage><packages><package><classes><class filename="a.go"><lines><line number="1" hits="1"/></lines></class></classes></package></packages></coverage>`)
+	case format.FormatCoveralls:
+		return []byte(`{"source_files":[{"name":"a.go","coverage":[1]}]}`)
+	case format.FormatTIRunner:
+		return []byte(`{}`)
+	default:
+		return []byte("unknown")
+	}
+}
+
+func writeSample(t *testing.T, path, formatName string) {
+	t.Helper()
+	if err := os.WriteFile(path, sampleContent(formatName), 0o644); err != nil {
+		t.Fatalf("WriteFile(%q) error = %v", path, err)
+	}
+}
+
 func TestCoverageLookup_Phase1DirectFiles(t *testing.T) {
 	tempDir := t.TempDir()
 	chdir(t, tempDir)
 
-	for _, f := range []string{"coverage.out", "lcov.info", "Dockerfile.coverage", "random.txt", "clover.xml"} {
-		if err := os.WriteFile(filepath.Join(tempDir, f), []byte("dummy"), 0o644); err != nil {
-			t.Fatalf("WriteFile(%q) error = %v", f, err)
-		}
+	writeSample(t, filepath.Join(tempDir, "coverage.out"), format.FormatGo)
+	writeSample(t, filepath.Join(tempDir, "lcov.info"), format.FormatLCOV)
+	writeSample(t, filepath.Join(tempDir, "clover.xml"), format.FormatClover)
+	if err := os.WriteFile(filepath.Join(tempDir, "Dockerfile.coverage"), []byte("dummy"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "random.txt"), []byte("dummy"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
 	}
 
 	found, err := Lookup()
@@ -61,15 +93,13 @@ func TestCoverageLookup_Phase2CommonDirectory(t *testing.T) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatalf("Mkdir() error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "lcov.info"), []byte("dummy"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	writeSample(t, filepath.Join(dir, "lcov.info"), format.FormatLCOV)
 
 	found, err := Lookup()
 	if err != nil {
 		t.Fatalf("Lookup() error = %v", err)
 	}
-	if len(found) != 1 || !strings.Contains(found[0].Path, "lcov.info") {
+	if len(found) != 1 || !strings.Contains(found[0].Path, "lcov.info") || found[0].Format != format.FormatLCOV {
 		t.Errorf("expected exactly lcov.info to be found, got: %+v", found)
 	}
 }
@@ -78,21 +108,17 @@ func TestCoverageLookup_Phase2point5MultiModule(t *testing.T) {
 	tempDir := t.TempDir()
 	chdir(t, tempDir)
 
-	// Not in searchDirs at the top level, but "module/coverage" is a
-	// nested common dir inside a top-level subdirectory.
 	nested := filepath.Join(tempDir, "module", "coverage")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(nested, "jacoco.xml"), []byte("dummy"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	writeSample(t, filepath.Join(nested, "jacoco.xml"), format.FormatJacoco)
 
 	found, err := Lookup()
 	if err != nil {
 		t.Fatalf("Lookup() error = %v", err)
 	}
-	if len(found) != 1 || !strings.Contains(found[0].Path, "jacoco.xml") {
+	if len(found) != 1 || !strings.Contains(found[0].Path, "jacoco.xml") || found[0].Format != format.FormatJacoco {
 		t.Errorf("expected jacoco.xml to be found via multi-module search, got: %+v", found)
 	}
 }
@@ -105,9 +131,7 @@ func TestCoverageLookup_Phase3RecursiveFallback(t *testing.T) {
 	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(nestedDir, "jacoco.xml"), []byte("dummy"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	writeSample(t, filepath.Join(nestedDir, "jacoco.xml"), format.FormatJacoco)
 
 	found, err := Lookup()
 	if err != nil {
@@ -126,9 +150,7 @@ func TestCoverageLookup_RecursiveFallbackSkipsSkipDirs(t *testing.T) {
 	if err := os.MkdirAll(skipped, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(skipped, "jacoco.xml"), []byte("dummy"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	writeSample(t, filepath.Join(skipped, "jacoco.xml"), format.FormatJacoco)
 
 	_, err := Lookup()
 	if err == nil || err.Error() != "no coverage files found" {
@@ -163,9 +185,7 @@ func TestCoverageLookup_StrictValidation(t *testing.T) {
 	tempDir := t.TempDir()
 
 	existingFile := filepath.Join(tempDir, "coverage.out")
-	if err := os.WriteFile(existingFile, []byte("mode: set"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	writeSample(t, existingFile, format.FormatGo)
 	missingFile := filepath.Join(tempDir, "missing.out")
 
 	if _, err := Lookup(missingFile); err == nil || !strings.Contains(err.Error(), "coverage files not found") {
@@ -180,8 +200,8 @@ func TestCoverageLookup_StrictValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Lookup(existing) error = %v", err)
 	}
-	if len(found) != 1 || found[0].Path != existingFile {
-		t.Errorf("Lookup(existing) = %+v, want exactly %q", found, existingFile)
+	if len(found) != 1 || found[0].Path != existingFile || found[0].Format != format.FormatGo {
+		t.Errorf("Lookup(existing) = %+v, want exactly %q as go", found, existingFile)
 	}
 
 	unknownFile := filepath.Join(tempDir, "unknown.xyz")
@@ -193,21 +213,55 @@ func TestCoverageLookup_StrictValidation(t *testing.T) {
 	}
 }
 
-func TestCoverageLookup_CoberturaAndCoverallsPatterns(t *testing.T) {
+func TestCoverageLookup_ContentNotFilename(t *testing.T) {
 	tests := []struct {
+		name     string
 		filename string
 		format   string
 	}{
-		{"coverage.xml", format.FormatCobertura},
-		{"cobertura.xml", format.FormatCobertura},
-		{"scoverage.xml", format.FormatCobertura},
-		{"coveralls.json", format.FormatCoveralls},
+		{"renamed cobertura", "tomsawesomecoverage.xml", format.FormatCobertura},
+		{"jacoco contents named coverage.xml", "coverage.xml", format.FormatJacoco},
+		{"cobertura contents named jacoco.xml", "jacoco.xml", format.FormatCobertura},
+		{"clover contents named coverage.xml", "coverage.xml", format.FormatClover},
+		{"lcov renamed", "my-report.info", format.FormatLCOV},
+		{"go renamed", "profile.txt", format.FormatGo},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tt.filename)
+			writeSample(t, path, tt.format)
+
+			found, err := Lookup(path)
+			if err != nil {
+				t.Fatalf("Lookup() error = %v", err)
+			}
+			if len(found) != 1 || found[0].Format != tt.format {
+				t.Fatalf("found = %+v, want format %q from contents", found, tt.format)
+			}
+		})
+	}
+}
+
+func TestCoverageLookup_CoberturaAndCoverallsPatterns(t *testing.T) {
+	tests := []struct {
+		filename  string
+		format    string
+		scoverage bool
+	}{
+		{"coverage.xml", format.FormatCobertura, false},
+		{"cobertura.xml", format.FormatCobertura, false},
+		{"scoverage.xml", format.FormatCobertura, true},
+		{"coveralls.json", format.FormatCoveralls, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.filename, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, tt.filename)
-			if err := os.WriteFile(path, []byte("dummy"), 0o644); err != nil {
+			content := sampleContent(tt.format)
+			if tt.scoverage {
+				content = []byte(`<scoverage><packages></packages></scoverage>`)
+			}
+			if err := os.WriteFile(path, content, 0o644); err != nil {
 				t.Fatalf("WriteFile() error = %v", err)
 			}
 			found, err := Lookup(path)
@@ -225,12 +279,8 @@ func TestCoverageLookup_TIRunnerAlongsideCoverageFile(t *testing.T) {
 	dir := t.TempDir()
 	coverPath := filepath.Join(dir, "coverage.out")
 	tiPath := filepath.Join(dir, "_tiRunner.json")
-	if err := os.WriteFile(coverPath, []byte("mode: atomic\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	if err := os.WriteFile(tiPath, []byte("{}"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	writeSample(t, coverPath, format.FormatGo)
+	writeSample(t, tiPath, format.FormatTIRunner)
 
 	found, err := Lookup(coverPath, tiPath)
 	if err != nil {
@@ -255,9 +305,7 @@ func TestCoverageLookup_TIRunnerAutoDiscovered(t *testing.T) {
 	tempDir := t.TempDir()
 	chdir(t, tempDir)
 
-	if err := os.WriteFile(filepath.Join(tempDir, "_tiRunner.json"), []byte("{}"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	writeSample(t, filepath.Join(tempDir, "_tiRunner.json"), format.FormatTIRunner)
 
 	found, err := Lookup()
 	if err != nil {
@@ -300,5 +348,16 @@ func TestCoverageLookup_TIRunnerByName(t *testing.T) {
 				t.Errorf("found = %+v, want a single %q entry", found, format.FormatTIRunner)
 			}
 		})
+	}
+}
+
+func TestCoverageLookup_KnownNameWrongContentsRejected(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "coverage.xml")
+	if err := os.WriteFile(path, []byte("not-xml-coverage"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	if _, err := Lookup(path); err == nil || !strings.Contains(err.Error(), "no valid coverage files found") {
+		t.Fatalf("Lookup() error = %v, want unrecognized contents rejected", err)
 	}
 }

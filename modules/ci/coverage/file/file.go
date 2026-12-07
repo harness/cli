@@ -22,25 +22,36 @@ type File struct {
 	Format   string
 }
 
-var filePatterns = map[string]struct {
-	Language string
-	Format   string
-}{
-	"coverage.out":         {"Golang", format.FormatGo},
-	"cover.out":            {"Golang", format.FormatGo},
-	".cov":                 {"Golang", format.FormatGo},
-	".out":                 {"Golang", format.FormatGo},
-	"lcov.info":            {"JavaScript/TypeScript", format.FormatLCOV},
-	"coverage.info":        {"C/C++", format.FormatLCOV},
-	"jacoco.xml":           {"Java/Kotlin", format.FormatJacoco},
-	"jacocoTestReport.xml": {"Java/Kotlin", format.FormatJacoco},
-	"jacocoReport.xml":     {"Java/Kotlin", format.FormatJacoco},
-	"clover.xml":           {"PHP/Java/JavaScript", format.FormatClover},
-	"coverage.xml":         {"Python/C#/C++/JavaScript", format.FormatCobertura},
-	"cobertura.xml":        {"Java/Python/C++", format.FormatCobertura},
-	"scoverage.xml":        {"Scala", format.FormatCobertura},
-	"coveralls.json":       {"JavaScript/TypeScript/Ruby/Python", format.FormatCoveralls},
-	"_tiRunner.json":       {"TI Runner", format.FormatTIRunner},
+// discoveryPatterns lists well-known report basenames/suffixes used only to
+// find candidate paths during auto-discovery. Format selection always reads
+// file contents (see resolveCoverageFile); TI Runner is the filename-only
+// exception because it has no content detector yet.
+var discoveryPatterns = []string{
+	"coverage.out",
+	"cover.out",
+	".cov",
+	".out",
+	"lcov.info",
+	"coverage.info",
+	"jacoco.xml",
+	"jacocoTestReport.xml",
+	"jacocoReport.xml",
+	"clover.xml",
+	"coverage.xml",
+	"cobertura.xml",
+	"scoverage.xml",
+	"coveralls.json",
+	"_tiRunner.json",
+}
+
+var formatLanguage = map[string]string{
+	format.FormatGo:        "Golang",
+	format.FormatLCOV:      "LCOV",
+	format.FormatJacoco:    "Java/Kotlin",
+	format.FormatClover:    "PHP/Java/JavaScript",
+	format.FormatCobertura: "Cobertura",
+	format.FormatCoveralls: "Coveralls",
+	format.FormatTIRunner:  "TI Runner",
 }
 
 var searchDirs = []string{
@@ -95,25 +106,29 @@ var skipDirs = map[string]bool{
 }
 
 // Lookup discovers coverage report files. With explicit files it
-// validates each exists and matches a known pattern, erroring otherwise.
-// With none, it searches searchDirs non-recursively, then those same
-// dirs nested one level inside each top-level subdirectory (multi-module
-// layouts), falling back to a full recursive walk only if both find nothing.
+// validates each exists and recognizes the report from its contents
+// (or a TI Runner filename), erroring otherwise. With none, it searches
+// searchDirs non-recursively, then those same dirs nested one level
+// inside each top-level subdirectory (multi-module layouts), falling
+// back to a full recursive walk only if both find nothing. Auto-discovery
+// still uses well-known names to locate candidates; parser selection for
+// every accepted path is content-based.
 func Lookup(files ...string) ([]File, error) {
 	hlog.Debug("looking up coverage files", "explicit", files)
 
 	var found []File
 
-	checkFile := func(path string) {
-		for pattern, meta := range filePatterns {
-			if strings.HasSuffix(path, pattern) || filepath.Base(path) == pattern {
-				found = append(found, File{
-					Path:     path,
-					Language: meta.Language,
-					Format:   meta.Format,
-				})
-				return
-			}
+	checkCandidate := func(path string) {
+		if !isDiscoveryCandidate(path) {
+			return
+		}
+		coverageFile, ok, err := resolveCoverageFile(path)
+		if err != nil {
+			hlog.Debug("skipping coverage candidate", "path", path, "err", err)
+			return
+		}
+		if ok {
+			found = append(found, coverageFile)
 		}
 	}
 
@@ -124,7 +139,13 @@ func Lookup(files ...string) ([]File, error) {
 				missingFiles = append(missingFiles, file)
 				continue
 			}
-			checkFile(file)
+			coverageFile, ok, err := resolveCoverageFile(file)
+			if err != nil {
+				return nil, fmt.Errorf("reading coverage file %s: %w", file, err)
+			}
+			if ok {
+				found = append(found, coverageFile)
+			}
 		}
 
 		if len(missingFiles) > 0 {
@@ -156,7 +177,7 @@ func Lookup(files ...string) ([]File, error) {
 			if slices.Contains(ignoreFileNames, name) {
 				continue
 			}
-			checkFile(filepath.Join(dir, name))
+			checkCandidate(filepath.Join(dir, name))
 		}
 	}
 
@@ -184,7 +205,7 @@ func Lookup(files ...string) ([]File, error) {
 						if slices.Contains(ignoreFileNames, name) {
 							continue
 						}
-						checkFile(filepath.Join(moduleDir, entry.Name()))
+						checkCandidate(filepath.Join(moduleDir, entry.Name()))
 					}
 				}
 			}
@@ -218,7 +239,7 @@ func Lookup(files ...string) ([]File, error) {
 			return nil
 		}
 
-		checkFile(path)
+		checkCandidate(path)
 		return nil
 	})
 	if err != nil {
@@ -230,6 +251,54 @@ func Lookup(files ...string) ([]File, error) {
 	}
 
 	return found, nil
+}
+
+func resolveCoverageFile(path string) (File, bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return File{}, false, err
+	}
+
+	detected, err := format.Detect(data)
+	if err == nil {
+		return File{
+			Path:     path,
+			Language: languageFor(detected),
+			Format:   detected,
+		}, true, nil
+	}
+
+	if isTIRunnerName(path) {
+		return File{
+			Path:     path,
+			Language: formatLanguage[format.FormatTIRunner],
+			Format:   format.FormatTIRunner,
+		}, true, nil
+	}
+
+	return File{}, false, nil
+}
+
+func isDiscoveryCandidate(path string) bool {
+	base := filepath.Base(path)
+	for _, pattern := range discoveryPatterns {
+		if strings.HasSuffix(path, pattern) || base == pattern {
+			return true
+		}
+	}
+	return false
+}
+
+func isTIRunnerName(path string) bool {
+	base := filepath.Base(path)
+	return base == "_tiRunner.json" || strings.HasSuffix(base, "_tiRunner.json")
+}
+
+func languageFor(formatName string) string {
+	if language, ok := formatLanguage[formatName]; ok {
+		return language
+	}
+	return formatName
 }
 
 func logFoundFiles(where string, found []File) {
