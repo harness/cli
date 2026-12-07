@@ -178,6 +178,8 @@ nouns:
       - id: notify_slack
         label: Notify Slack
         expr: it.notifyOnSlack
+        mutable_path: notifyOnSlack
+        field_type: bool
 
   - noun: ccm_budget_move_result
     short_desc: Outcome of moving budgets to a folder.
