@@ -19,11 +19,12 @@ const (
 // PUT /budgets/{id} answers 500 when the derived scope keys that GET returns are sent back.
 var budgetScopeDerivedKeys = []string{"entityIds", "entityNames", "budgetScopeType"}
 
-// ModuleInit registers CCM body transforms. Commands are declared in ccm.spec.yaml.
+// ModuleInit registers CCM body transforms and validators. Commands are declared in ccm.spec.yaml.
 func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterBodyTransformFn(budgetUpdateBodyFnID, budgetUpdateBody)
 	reg.RegisterBodyFn(groupAmountBodyFnID, groupAmountBody)
 	reg.RegisterBodyFn(costCategoryParentIdsBodyFnID, costCategoryParentIdsBody)
+	reg.RegisterEndpointValidatorFn(anomalyWindowValidatorID, anomalyWindow)
 }
 
 func budgetUpdateBody(_ *cmdctx.Ctx, body any) (any, error) {

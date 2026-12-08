@@ -469,6 +469,77 @@ nouns:
       - id: value
         expr: it.value
 
+  - noun: ccm_anomaly
+    short_desc: A detected cloud cost spike on a resource or perspective.
+    noun_aliases: [ccm_anomalies]
+    fields:
+      - id: id
+        expr: it.id
+      - id: resource
+        expr: it.resourceName ?? it.perspectiveName
+        width_max: 40
+      - id: info
+        label: Resource info
+        expr: it.resourceInfo
+        width_max: 50
+      - id: cloud
+        expr: it.cloudProvider
+      - id: perspective
+        expr: it.perspectiveName
+      - id: perspective_id
+        label: Perspective ID
+        expr: it.perspectiveId
+      - id: time
+        expr: epochMs(it.time)
+      - id: end_time
+        label: End
+        expr: epochMs(it.endTime)
+      - id: actual
+        expr: it.actualAmount
+        align: right
+      - id: expected
+        expr: it.expectedAmount
+        align: right
+      - id: anomalous_spend
+        label: Anomalous spend
+        expr: it.anomalousSpend
+        align: right
+      - id: anomalous_pct
+        label: Anomalous %
+        expr: it.anomalousSpendPercentage
+        align: right
+      - id: status
+        expr: it.status
+      - id: feedback
+        expr: it.userFeedback
+      - id: criticality
+        expr: it.criticality
+      - id: score
+        expr: it.anomalyScore
+        align: right
+      - id: duration
+        label: Duration (days)
+        expr: it.duration
+        align: right
+      - id: ongoing
+        expr: it.isOngoingAnomaly
+      - id: details
+        expr: it.details
+        width_max: 60
+      - id: comment
+        expr: it.comment
+        width_max: 60
+
+  - noun: ccm_anomaly_summary
+    short_desc: Account-wide anomaly totals.
+    noun_aliases: [ccm_anomaly_summaries]
+    fields:
+      - id: count
+        expr: it.count
+      - id: cost_impact
+        label: Cost impact
+        expr: it.costImpact
+
 commands:
   - command: list perspective
     verb: list
@@ -1732,3 +1803,116 @@ commands:
         endTime: flags["end-time"]
       item_expr: it
       text_header: "\nDeleted records from unit metric {{ctx.id}}\n"
+
+  - command: list ccm_anomaly
+    verb: list
+    noun: ccm_anomaly
+    short: "List cost anomalies: harness list ccm_anomaly --status ACTIVE --start-time 2026-12-01"
+    long: |
+      Lists anomalies of the last 30 days, largest anomalous spend first.
+      --start-time and --end-time take a date (2026-12-01, UTC; an end date
+      includes the whole day) or an ISO 8601 time (2026-12-01T10:00:00Z). If you
+      give only one, the other side is open. An invalid time is an error.
+
+      The API returns no total, so --max/--skip page by hand: --max sets the
+      page size (default 10) and --skip the number of anomalies to skip.
+    handler_type: endpoint
+    flags:
+      - name: perspective
+        description: Only anomalies of this perspective id
+      - name: status
+        is_multi: true
+        comma_separated: true
+        description: "Anomaly status (repeatable or comma-separated): ACTIVE, IGNORED, ARCHIVED, RESOLVED"
+        completion_values: [ACTIVE, IGNORED, ARCHIVED, RESOLVED]
+      - name: view
+        default: RESOURCE
+        description: "RESOURCE (default), COST_BUCKET or UNIT_COST"
+        completion_values: [RESOURCE, COST_BUCKET, UNIT_COST]
+      - name: search
+        description: Match anomalies by name or resource
+      - name: start-time
+        description: Start of the window, a date or ISO 8601 time (default 30 days ago)
+      - name: end-time
+        description: End of the window, a date or ISO 8601 time (default now)
+      - name: order-by
+        default: ANOMALOUS_SPEND
+        description: "Sort field: ANOMALOUS_SPEND (default), ANOMALY_TIME, ACTUAL_AMOUNT, ANOMALOUS_SPEND_PERCENTAGE, ANOMALY_STATUS"
+        completion_values: [ANOMALOUS_SPEND, ANOMALY_TIME, ACTUAL_AMOUNT, ANOMALOUS_SPEND_PERCENTAGE, ANOMALY_STATUS]
+      - name: order
+        default: DESCENDING
+        description: "Sort direction: DESCENDING (default), ASCENDING"
+        completion_values: [DESCENDING, ASCENDING]
+      - name: min-amount
+        description: Only anomalies with at least this actual amount
+      - name: min-anomalous-spend
+        description: Only anomalies with at least this anomalous spend
+      - name: max
+        default: "10"
+        description: Number of anomalies to return
+      - name: skip
+        default: "0"
+        description: Number of anomalies to skip
+    endpoint:
+      method: POST
+      path: /ccm/api/anomaly/v2/list
+      validators_endpoint: [ccm_anomaly_window]
+      query_params:
+        perspectiveId: flags.perspective
+      body_params:
+        anomalyFilterPropertiesDTO.filterType: '"Anomaly"'
+        anomalyFilterPropertiesDTO.limit: int(flags.max)
+        anomalyFilterPropertiesDTO.offset: int(flags.skip)
+        anomalyFilterPropertiesDTO.anomalyView: flags.view
+        anomalyFilterPropertiesDTO.groupBy: '[]'
+        anomalyFilterPropertiesDTO.searchText: '[flags.search]'
+        anomalyFilterPropertiesDTO.timeFilters: >-
+          flags["start-time"] == "" && flags["end-time"] == ""
+          ? [{operator: "AFTER", timestamp: now().Unix() * 1000 - 2592000000}, {operator: "BEFORE", timestamp: now().Unix() * 1000}]
+          : concat(
+              flags["start-time"] != "" ? [{operator: "AFTER", timestamp: date(flags["start-time"]).Unix() * 1000}] : [],
+              flags["end-time"] != "" ? [{operator: "BEFORE", timestamp: date(flags["end-time"]).Unix() * 1000 + (len(flags["end-time"]) == 10 ? 86399999 : 0)}] : [])
+        anomalyFilterPropertiesDTO.status: 'len(flags.status) > 0 ? flags.status : nil'
+        anomalyFilterPropertiesDTO.minActualAmount: 'flags["min-amount"] != "" ? float(flags["min-amount"]) : nil'
+        anomalyFilterPropertiesDTO.minAnomalousSpend: 'flags["min-anomalous-spend"] != "" ? float(flags["min-anomalous-spend"]) : nil'
+        anomalyFilterPropertiesDTO.orderBy: '[{field: flags["order-by"], order: flags.order}]'
+      items_expr: it.data
+      get_id_expr: it.id
+      paging:
+        paging_strategy: flat_list
+      columns: [id, resource, cloud, time, actual, expected, anomalous_spend, status, feedback]
+
+  - command: get ccm_anomaly
+    verb: get
+    noun: ccm_anomaly
+    short: "Get a cost anomaly: harness get ccm_anomaly <id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/anomaly/v2/drill-down
+      query_params:
+        anomalyId: ctx.id
+      item_expr: it.data
+      fields_subset: [id, resource, info, cloud, perspective, perspective_id, time, end_time, actual, expected, anomalous_spend, anomalous_pct, status, feedback, criticality, score, duration, ongoing, details, comment]
+
+  - command: get ccm_anomaly:summary
+    verb: get
+    noun: ccm_anomaly
+    noun_variant: summary
+    fields_noun: ccm_anomaly_summary
+    no_id: true
+    short: "Totals of all anomalies: harness get ccm_anomaly:summary"
+    handler_type: endpoint
+    flags:
+      - name: min-amount
+        description: Only count anomalies with at least this actual amount
+      - name: min-anomalous-spend
+        description: Only count anomalies with at least this anomalous spend
+    endpoint:
+      method: POST
+      path: /ccm/api/anomaly/v2/summary
+      body_params:
+        anomalyFilterPropertiesDTO.filterType: '"Anomaly"'
+        anomalyFilterPropertiesDTO.minActualAmount: 'flags["min-amount"] != "" ? float(flags["min-amount"]) : nil'
+        anomalyFilterPropertiesDTO.minAnomalousSpend: 'flags["min-anomalous-spend"] != "" ? float(flags["min-anomalous-spend"]) : nil'
+      item_expr: it.data

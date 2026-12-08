@@ -70,3 +70,29 @@ func TestGroupAmountIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestAnomalyWindow(t *testing.T) {
+	tests := []struct {
+		name       string
+		start, end string
+		wantErr    bool
+	}{
+		{"no times", "", "", false},
+		{"dates", "2026-12-01", "2026-12-02", false},
+		{"same day", "2026-12-01", "2026-12-01", false},
+		{"rfc3339 with offset", "2026-12-01T10:00:00+05:30", "2026-12-02T00:00:00Z", false},
+		{"only start", "2026-12-01", "", false},
+		{"garbage start", "garbage", "", true},
+		{"zone-less datetime", "", "2026-12-01T10:00:00", true},
+		{"impossible date", "2026-02-31", "", true},
+		{"reversed", "2026-12-02", "2026-12-01", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := &cmdctx.Ctx{FlagValues: map[string]any{"start-time": tt.start, "end-time": tt.end}}
+			if err := anomalyWindow(ctx, cmdctx.EndpointRequest{}); (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
