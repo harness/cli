@@ -540,6 +540,20 @@ nouns:
         label: Cost impact
         expr: it.costImpact
 
+  - noun: ccm_anomaly_cost_point
+    short_desc: One day of cost around an anomaly.
+    noun_aliases: [ccm_anomaly_cost_points]
+    fields:
+      - id: time
+        expr: epochMs(it.time)
+      - id: cost
+        expr: it.cost
+        align: right
+      - id: anomalous_cost
+        label: Anomalous cost
+        expr: it.anomalousCost
+        align: right
+
 commands:
   - command: list perspective
     verb: list
@@ -1916,3 +1930,59 @@ commands:
         anomalyFilterPropertiesDTO.minActualAmount: 'flags["min-amount"] != "" ? float(flags["min-amount"]) : nil'
         anomalyFilterPropertiesDTO.minAnomalousSpend: 'flags["min-anomalous-spend"] != "" ? float(flags["min-anomalous-spend"]) : nil'
       item_expr: it.data
+
+  - command: list ccm_anomaly:resource
+    verb: list
+    noun: ccm_anomaly
+    noun_variant: resource
+    requires_parentid: true
+    parentid_label: anomaly_id
+    short: "List the resources behind an anomaly: harness list ccm_anomaly:resource <anomaly_id>"
+    long: |
+      Returns the top contributing resources. When the drill-down is
+      inconclusive the API returns the anomaly itself instead, and the resource
+      fields are then empty. Use --format json to see every field.
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/anomaly/v2/drill-down/list
+      query_params:
+        anomalyId: ctx.parentId
+      items_expr: it.data ?? []
+      get_id_expr: 'it.id ?? "-"'
+      paging:
+        paging_strategy: flat_list
+      columns: [id, resource, info, cloud, actual, expected, anomalous_spend]
+
+  - command: list ccm_anomaly:cost_series
+    verb: list
+    noun: ccm_anomaly
+    noun_variant: cost_series
+    fields_noun: ccm_anomaly_cost_point
+    requires_parentid: true
+    parentid_label: anomaly_id
+    short: "Daily cost around an anomaly: harness list ccm_anomaly:cost_series <anomaly_id> --start-time 2026-12-01 --end-time 2026-12-08"
+    long: |
+      --start-time and --end-time take a date (2026-12-01, UTC; an end date
+      includes the whole day) or an RFC 3339 time (2026-12-01T10:00:00Z).
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        required: true
+        description: Start of the window, a date or RFC 3339 time
+      - name: end-time
+        required: true
+        description: End of the window, a date or RFC 3339 time
+    endpoint:
+      method: GET
+      path: /ccm/api/anomaly/v2/drill-down/cost/time-series
+      validators_endpoint: [ccm_anomaly_window]
+      query_params:
+        anomalyId: ctx.parentId
+        startTime: 'date(flags["start-time"]).Unix() * 1000'
+        endTime: 'date(flags["end-time"]).Unix() * 1000 + (len(flags["end-time"]) == 10 ? 86399999 : 0)'
+      items_expr: it.data ?? []
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [time, cost, anomalous_cost]
