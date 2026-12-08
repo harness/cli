@@ -424,6 +424,42 @@ nouns:
       - id: updated
         expr: epochMs(it.lastUpdatedAt)
 
+  - noun: ccm_unit_metric_summary
+    short_desc: Unit metric metadata as returned by the list API (no records or total).
+    noun_aliases: [ccm_unit_metric_summaries]
+    fields:
+      - id: id
+        expr: it.metricIdentifier
+      - id: name
+        expr: it.metricName
+        width_max: 50
+      - id: description
+        expr: it.description
+        width_max: 60
+      - id: type
+        expr: it.type
+      - id: aggregation
+        expr: it.defaultAggregation
+      - id: handle_empty_value
+        label: Handle Empty Value
+        expr: it.handleEmptyValue
+      - id: labels
+        expr: 'join(map(keys(it.labels ?? {}), # + "=" + it.labels[#]), ", ")'
+        width_max: 50
+      - id: data_source
+        label: Data Source
+        expr: it.dataSource
+      - id: field_id
+        label: Field ID
+        expr: it.fieldId
+      - id: column_aggregation
+        label: Column Aggregation
+        expr: it.columnAggregation
+      - id: created
+        expr: epochMs(it.createdAt)
+      - id: updated
+        expr: epochMs(it.lastUpdatedAt)
+
   - noun: ccm_unit_metric_record
     short_desc: One time-series point of a unit metric.
     noun_aliases: [ccm_unit_metric_records]
@@ -1505,6 +1541,7 @@ commands:
   - command: list ccm_unit_metric
     verb: list
     noun: ccm_unit_metric
+    fields_noun: ccm_unit_metric_summary
     short: List unit metrics
     handler_type: endpoint
     flags:
@@ -1524,7 +1561,6 @@ commands:
         sortType: flags.sort
         sortOrder: flags.order
       items_expr: it.data.unitMetrics
-      get_id_expr: it.metricIdentifier
       paging:
         paging_strategy: page_index
         countable: true
