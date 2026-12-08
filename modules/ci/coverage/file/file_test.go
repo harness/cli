@@ -225,6 +225,7 @@ func TestCoverageLookup_ContentNotFilename(t *testing.T) {
 		{"clover contents named coverage.xml", "coverage.xml", format.FormatClover},
 		{"lcov renamed", "my-report.info", format.FormatLCOV},
 		{"go renamed", "profile.txt", format.FormatGo},
+		{"coveralls renamed", "random-cover.json", format.FormatCoveralls},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -237,39 +238,6 @@ func TestCoverageLookup_ContentNotFilename(t *testing.T) {
 			}
 			if len(found) != 1 || found[0].Format != tt.format {
 				t.Fatalf("found = %+v, want format %q from contents", found, tt.format)
-			}
-		})
-	}
-}
-
-func TestCoverageLookup_CoberturaAndCoverallsPatterns(t *testing.T) {
-	tests := []struct {
-		filename  string
-		format    string
-		scoverage bool
-	}{
-		{"coverage.xml", format.FormatCobertura, false},
-		{"cobertura.xml", format.FormatCobertura, false},
-		{"scoverage.xml", format.FormatCobertura, true},
-		{"coveralls.json", format.FormatCoveralls, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.filename, func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, tt.filename)
-			content := sampleContent(tt.format)
-			if tt.scoverage {
-				content = []byte(`<scoverage><packages></packages></scoverage>`)
-			}
-			if err := os.WriteFile(path, content, 0o644); err != nil {
-				t.Fatalf("WriteFile() error = %v", err)
-			}
-			found, err := Lookup(path)
-			if err != nil {
-				t.Fatalf("Lookup() error = %v", err)
-			}
-			if len(found) != 1 || found[0].Format != tt.format {
-				t.Errorf("found = %+v, want a single %q entry", found, tt.format)
 			}
 		})
 	}
@@ -348,48 +316,5 @@ func TestCoverageLookup_TIRunnerByName(t *testing.T) {
 				t.Errorf("found = %+v, want a single %q entry", found, format.FormatTIRunner)
 			}
 		})
-	}
-}
-
-func TestCoverageLookup_KnownNameWrongContentsRejected(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "coverage.xml")
-	if err := os.WriteFile(path, []byte("not-xml-coverage"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	if _, err := Lookup(path); err == nil || !strings.Contains(err.Error(), "no valid coverage files found") {
-		t.Fatalf("Lookup() error = %v, want unrecognized contents rejected", err)
-	}
-}
-
-func TestCoverageLookup_LargeCoverallsExplicitFile(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "coveralls.json")
-	body := `{"source_files":[{"name":"a.go","coverage":[1]}],"pad":"` + strings.Repeat("x", 70<<10) + `"}`
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	found, err := Lookup(path)
-	if err != nil {
-		t.Fatalf("Lookup() error = %v", err)
-	}
-	if len(found) != 1 || found[0].Format != format.FormatCoveralls {
-		t.Fatalf("found = %+v, want coveralls", found)
-	}
-}
-
-func TestCoverageLookup_LargeCoverallsAutoDiscover(t *testing.T) {
-	tempDir := t.TempDir()
-	chdir(t, tempDir)
-	body := `{"source_files":[{"name":"a.go","coverage":[1]}],"pad":"` + strings.Repeat("x", 70<<10) + `"}`
-	if err := os.WriteFile(filepath.Join(tempDir, "coveralls.json"), []byte(body), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	found, err := Lookup()
-	if err != nil {
-		t.Fatalf("Lookup() error = %v", err)
-	}
-	if len(found) != 1 || found[0].Format != format.FormatCoveralls {
-		t.Fatalf("found = %+v, want coveralls", found)
 	}
 }

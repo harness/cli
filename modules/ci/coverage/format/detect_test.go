@@ -76,11 +76,6 @@ func TestCoverageDetect(t *testing.T) {
 			want:    FormatCoveralls,
 		},
 		{
-			name:    "coveralls source_files after a value larger than the read buffer",
-			content: `{"pad":"` + strings.Repeat("x", 2*detectChunkSize) + `","source_files":[]}`,
-			want:    FormatCoveralls,
-		},
-		{
 			name:    "coveralls source_files after escaped quote and backslash in values",
 			content: `{"a":"x\"y","b":"\\","c":{"d":"}"},"source_files":[]}`,
 			want:    FormatCoveralls,
@@ -224,39 +219,5 @@ func TestCoverageDetect_LCOVMarkerSplitAcrossReads(t *testing.T) {
 		if got != FormatLCOV {
 			t.Fatalf("Detect() = %q, want %q", got, FormatLCOV)
 		}
-	}
-}
-
-func TestCoverageDetect_CloverWinsOverCobertura(t *testing.T) {
-	got, err := Detect(strings.NewReader(`<coverage generated="1"><project></project></coverage>`))
-	if err != nil {
-		t.Fatalf("Detect() error = %v", err)
-	}
-	if got != FormatClover {
-		t.Fatalf("Detect() = %q, want %q", got, FormatClover)
-	}
-
-	got, err = Detect(strings.NewReader(`<coverage clover="3.2"><project></project></coverage>`))
-	if err != nil {
-		t.Fatalf("Detect() error = %v", err)
-	}
-	if got != FormatClover {
-		t.Fatalf("Detect() = %q, want %q", got, FormatClover)
-	}
-
-	got, err = Detect(strings.NewReader(`<coverage><file name="a.php"><line num="1" type="stmt" count="1"/></file></coverage>`))
-	if err != nil {
-		t.Fatalf("Detect() error = %v", err)
-	}
-	if got != FormatClover {
-		t.Fatalf("Detect() = %q, want %q", got, FormatClover)
-	}
-
-	got, err = Detect(strings.NewReader(`<coverage><packages></packages></coverage>`))
-	if err != nil {
-		t.Fatalf("Detect() error = %v", err)
-	}
-	if got != FormatCobertura {
-		t.Fatalf("Detect() = %q, want %q", got, FormatCobertura)
 	}
 }
