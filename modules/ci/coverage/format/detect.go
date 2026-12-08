@@ -4,67 +4,126 @@
 package format
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 )
 
-// Detect identifies the coverage report format from file contents.
-// Matching follows the Codecov worker approach: inspect the report body
-// (XML root tag with extra checks, JSON keys, or text markers) and pick
+const detectChunkSize = 64 << 10
+
+var (
+	utf8BOM         = []byte("\uFEFF")
+	goModePrefix    = []byte("mode:")
+	lcovEndOfRecord = []byte("end_of_record")
+	lcovRecordEnd   = []byte("\nend_of_record")
+)
+
+// Detect identifies the coverage report format from its contents.
+// Matching follows the Codecov worker approach: inspect the whole report
+// body (XML root tag with extra checks, JSON keys, or text markers) and pick
 // the first supported format that matches. The filename is never used.
-func Detect(data []byte) (string, error) {
-	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
-	if len(bytes.TrimSpace(data)) == 0 {
-		return "", fmt.Errorf("empty coverage report")
+// The report is streamed, so memory stays constant regardless of its size.
+func Detect(r io.Reader) (string, error) {
+	br := bufio.NewReaderSize(r, detectChunkSize)
+	if bom, _ := br.Peek(len(utf8BOM)); bytes.Equal(bom, utf8BOM) {
+		_, _ = br.Discard(len(utf8BOM))
+	}
+	if err := skipLeadingSpace(br); err != nil {
+		if errors.Is(err, io.EOF) {
+			return "", fmt.Errorf("empty coverage report")
+		}
+		return "", fmt.Errorf("reading coverage report: %w", err)
 	}
 
-	trimmed := bytes.TrimLeft(data, " \t\r\n")
-	if len(trimmed) == 0 {
-		return "", fmt.Errorf("empty coverage report")
-	}
-
-	switch trimmed[0] {
-	case '{', '[':
-		if format, ok := detectJSON(trimmed); ok {
+	head, _ := br.Peek(len(goModePrefix))
+	switch {
+	case head[0] == '{' || head[0] == '[':
+		if format, ok := detectJSON(br); ok {
 			return format, nil
 		}
-	case '<':
-		if format, ok := detectXML(trimmed); ok {
+	case head[0] == '<':
+		if format, ok := detectXML(br); ok {
 			return format, nil
 		}
-	}
-
-	if detectLCOV(trimmed) {
-		return FormatLCOV, nil
-	}
-	if detectGo(trimmed) {
+	case bytes.HasPrefix(head, goModePrefix):
 		return FormatGo, nil
+	default:
+		found, err := containsLCOVRecord(br)
+		if err != nil {
+			return "", fmt.Errorf("reading coverage report: %w", err)
+		}
+		if found {
+			return FormatLCOV, nil
+		}
 	}
 	return "", fmt.Errorf("unrecognized coverage report format")
 }
 
-func detectJSON(data []byte) (string, bool) {
-	var payload any
-	if err := json.Unmarshal(data, &payload); err != nil {
+func skipLeadingSpace(br *bufio.Reader) error {
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			return err
+		}
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		}
+		return br.UnreadByte()
+	}
+}
+
+// detectJSON walks top-level keys token by token so a Coveralls report is
+// recognized without decoding the document into memory.
+func detectJSON(r io.Reader) (string, bool) {
+	dec := json.NewDecoder(r)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return "", false
 	}
-	obj, ok := payload.(map[string]any)
-	if !ok {
-		return "", false
-	}
-	if _, ok := obj["source_files"]; ok {
-		return FormatCoveralls, true
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return "", false
+		}
+		if key == "source_files" {
+			return FormatCoveralls, true
+		}
+		if err := skipJSONValue(dec); err != nil {
+			return "", false
+		}
 	}
 	return "", false
 }
 
+func skipJSONValue(dec *json.Decoder) error {
+	depth := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch tok {
+		case json.Delim('{'), json.Delim('['):
+			depth++
+		case json.Delim('}'), json.Delim(']'):
+			depth--
+		}
+		if depth == 0 {
+			return nil
+		}
+	}
+}
+
 // detectXML walks parsers in Codecov order for the formats we support:
-// Clover (coverage + clover/generated marker or <project> child), JaCoCo
-// (report), Cobertura (coverage|scoverage with packages/sources shape).
-func detectXML(data []byte) (string, bool) {
-	root, ok := xmlRoot(data)
+// Clover (coverage + clover/generated marker or <project>/<file> child),
+// JaCoCo (report), Cobertura (coverage|scoverage with packages/sources shape).
+func detectXML(r io.Reader) (string, bool) {
+	dec := xml.NewDecoder(r)
+	root, ok := nextXMLStart(dec)
 	if !ok {
 		return "", false
 	}
@@ -76,8 +135,8 @@ func detectXML(data []byte) (string, bool) {
 		if xmlAttr(root, "clover") != "" || xmlAttr(root, "generated") != "" {
 			return FormatClover, true
 		}
-		if child, ok := xmlFirstElementChild(data); ok {
-			switch child {
+		if child, ok := nextXMLStart(dec); ok {
+			switch child.Name.Local {
 			case "project", "file":
 				// Clover may nest files under <project> or place <file>
 				// directly under <coverage> (see cloverParser).
@@ -96,40 +155,20 @@ func detectXML(data []byte) (string, bool) {
 	}
 }
 
-func xmlRoot(data []byte) (xml.StartElement, bool) {
-	decoder := xml.NewDecoder(bytes.NewReader(data))
+// nextXMLStart returns the next start element, or false if the current
+// element closes first. Called right after the root start tag, that is the
+// root's first child.
+func nextXMLStart(dec *xml.Decoder) (xml.StartElement, bool) {
 	for {
-		tok, err := decoder.Token()
+		tok, err := dec.Token()
 		if err != nil {
 			return xml.StartElement{}, false
 		}
-		if start, ok := tok.(xml.StartElement); ok {
-			return start, true
-		}
-	}
-}
-
-// xmlFirstElementChild returns the local name of the first element nested
-// directly under the document root (skipping the root start tag itself).
-func xmlFirstElementChild(data []byte) (string, bool) {
-	decoder := xml.NewDecoder(bytes.NewReader(data))
-	depth := 0
-	for {
-		tok, err := decoder.Token()
-		if err != nil {
-			return "", false
-		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if depth == 1 {
-				return t.Name.Local, true
-			}
-			depth++
+			return t, true
 		case xml.EndElement:
-			depth--
-			if depth < 0 {
-				return "", false
-			}
+			return xml.StartElement{}, false
 		}
 	}
 }
@@ -143,16 +182,28 @@ func xmlAttr(start xml.StartElement, name string) string {
 	return ""
 }
 
-func detectLCOV(data []byte) bool {
-	return bytes.Contains(data, []byte("\nend_of_record")) ||
-		bytes.HasPrefix(data, []byte("end_of_record")) ||
-		bytes.Contains(data, []byte("\r\nend_of_record"))
-}
-
-// detectGo matches go test -coverprofile output the same way gotxtParser
-// does: the first non-empty line must start with "mode:".
-func detectGo(data []byte) bool {
-	line, _, _ := bytes.Cut(data, []byte("\n"))
-	line = bytes.TrimSuffix(line, []byte("\r"))
-	return bytes.HasPrefix(line, []byte("mode:"))
+// containsLCOVRecord scans the whole report for an end_of_record marker,
+// carrying the tail of each chunk so a marker split across reads matches.
+func containsLCOVRecord(br *bufio.Reader) (bool, error) {
+	if head, _ := br.Peek(len(lcovEndOfRecord)); bytes.Equal(head, lcovEndOfRecord) {
+		return true, nil
+	}
+	keep := len(lcovRecordEnd) - 1
+	buf := make([]byte, detectChunkSize+keep)
+	carried := 0
+	for {
+		n, err := br.Read(buf[carried:])
+		window := buf[:carried+n]
+		if bytes.Contains(window, lcovRecordEnd) {
+			return true, nil
+		}
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		carried = min(keep, len(window))
+		copy(buf, window[len(window)-carried:])
+	}
 }

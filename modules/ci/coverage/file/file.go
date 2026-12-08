@@ -44,6 +44,10 @@ var discoveryPatterns = []string{
 	"_tiRunner.json",
 }
 
+// Reports this large typically need more memory to parse than the 500Mi
+// default Kubernetes CI step limit.
+const largeReportWarnBytes = 100 << 20
+
 var formatLanguage = map[string]string{
 	format.FormatGo:        "Golang",
 	format.FormatLCOV:      "LCOV",
@@ -254,16 +258,26 @@ func Lookup(files ...string) ([]File, error) {
 }
 
 func resolveCoverageFile(path string) (File, bool, error) {
-	// Full read matches Codecov's worker model: format detection runs on the
-	// complete document (Coveralls JSON must parse; LCOV markers may appear
-	// anywhere). Parsers re-read the file afterward.
-	data, err := os.ReadFile(path)
+	// Stat before Open: opening a FIFO without a writer blocks forever.
+	info, err := os.Stat(path)
 	if err != nil {
 		return File{}, false, err
 	}
+	if !info.Mode().IsRegular() {
+		return File{}, false, fmt.Errorf("not a regular file")
+	}
 
-	detected, err := format.Detect(data)
+	f, err := os.Open(path)
+	if err != nil {
+		return File{}, false, err
+	}
+	detected, err := format.Detect(f)
+	_ = f.Close()
 	if err == nil {
+		if info.Size() >= largeReportWarnBytes {
+			hlog.Warn("large coverage report; if the step is OOM-killed, raise its memory limit",
+				"path", path, "size_mib", info.Size()>>20)
+		}
 		return File{
 			Path:     path,
 			Language: languageFor(detected),

@@ -3,7 +3,11 @@
 
 package format
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"testing/iotest"
+)
 
 func TestCoverageDetect(t *testing.T) {
 	tests := []struct {
@@ -67,6 +71,11 @@ func TestCoverageDetect(t *testing.T) {
 			want:    FormatCoveralls,
 		},
 		{
+			name:    "coveralls source_files after a value larger than the read buffer",
+			content: `{"pad":"` + strings.Repeat("x", 2*detectChunkSize) + `","source_files":[]}`,
+			want:    FormatCoveralls,
+		},
+		{
 			name:    "xml declaration before jacoco root",
 			content: `<?xml version="1.0"?><report name="p"></report>`,
 			want:    FormatJacoco,
@@ -84,7 +93,7 @@ func TestCoverageDetect(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Detect([]byte(tt.content))
+			got, err := Detect(strings.NewReader(tt.content))
 			if err != nil {
 				t.Fatalf("Detect() error = %v", err)
 			}
@@ -101,17 +110,33 @@ func TestCoverageDetect_Unrecognized(t *testing.T) {
 		"   ",
 		"not-a-report",
 		`{"files":[]}`,
+		`{"meta":{"source_files":[]}}`,
 		`<root></root>`,
 		"pkg/foo.go:1.1,2.2 1 1\n",
 	} {
-		if _, err := Detect([]byte(content)); err == nil {
+		if _, err := Detect(strings.NewReader(content)); err == nil {
 			t.Errorf("Detect(%q) = nil error, want unrecognized", content)
 		}
 	}
 }
 
+func TestCoverageDetect_LCOVMarkerSplitAcrossReads(t *testing.T) {
+	for _, content := range []string{
+		"SF:a.go\nDA:1,1\nend_of_record\n",
+		strings.Repeat("TN:\n", detectChunkSize/4) + "SF:a.go\nDA:1,1\nend_of_record\n",
+	} {
+		got, err := Detect(iotest.OneByteReader(strings.NewReader(content)))
+		if err != nil {
+			t.Fatalf("Detect() error = %v", err)
+		}
+		if got != FormatLCOV {
+			t.Fatalf("Detect() = %q, want %q", got, FormatLCOV)
+		}
+	}
+}
+
 func TestCoverageDetect_CloverWinsOverCobertura(t *testing.T) {
-	got, err := Detect([]byte(`<coverage generated="1"><project></project></coverage>`))
+	got, err := Detect(strings.NewReader(`<coverage generated="1"><project></project></coverage>`))
 	if err != nil {
 		t.Fatalf("Detect() error = %v", err)
 	}
@@ -119,7 +144,7 @@ func TestCoverageDetect_CloverWinsOverCobertura(t *testing.T) {
 		t.Fatalf("Detect() = %q, want %q", got, FormatClover)
 	}
 
-	got, err = Detect([]byte(`<coverage clover="3.2"><project></project></coverage>`))
+	got, err = Detect(strings.NewReader(`<coverage clover="3.2"><project></project></coverage>`))
 	if err != nil {
 		t.Fatalf("Detect() error = %v", err)
 	}
@@ -127,7 +152,7 @@ func TestCoverageDetect_CloverWinsOverCobertura(t *testing.T) {
 		t.Fatalf("Detect() = %q, want %q", got, FormatClover)
 	}
 
-	got, err = Detect([]byte(`<coverage><file name="a.php"><line num="1" type="stmt" count="1"/></file></coverage>`))
+	got, err = Detect(strings.NewReader(`<coverage><file name="a.php"><line num="1" type="stmt" count="1"/></file></coverage>`))
 	if err != nil {
 		t.Fatalf("Detect() error = %v", err)
 	}
@@ -135,7 +160,7 @@ func TestCoverageDetect_CloverWinsOverCobertura(t *testing.T) {
 		t.Fatalf("Detect() = %q, want %q", got, FormatClover)
 	}
 
-	got, err = Detect([]byte(`<coverage><packages></packages></coverage>`))
+	got, err = Detect(strings.NewReader(`<coverage><packages></packages></coverage>`))
 	if err != nil {
 		t.Fatalf("Detect() error = %v", err)
 	}
