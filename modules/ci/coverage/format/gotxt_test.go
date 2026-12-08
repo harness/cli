@@ -146,3 +146,16 @@ func TestCoverageGotxtParser_EmptyInputYieldsNothing(t *testing.T) {
 		t.Fatalf("records = %+v, err = %v, want none and no error", records, err)
 	}
 }
+
+func TestCoverageGotxtParser_OnlyAdjacentIdenticalBlocksMerge(t *testing.T) {
+	records, err := collectGotxt(t, "mode: set\na.go:3.1,5.2 1 0\na.go:3.1,9.2 1 1\na.go:3.1,5.2 1 1\n")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if len(records) != 7 || records[0].LineType != LinePartial || records[3].LineType != LineCovered {
+		t.Fatalf("records = %+v, want lines 3-5 partial and 6-9 covered", records)
+	}
+	if _, err := collectGotxt(t, "mode: set\na.go:3.1,5.2 1 1\na.go:3.1,9.2 1 1\na.go:3.1,5.2 2 1\n"); err != nil {
+		t.Fatalf("separated identical spans with different NumStmt: error = %v, want nil", err)
+	}
+}

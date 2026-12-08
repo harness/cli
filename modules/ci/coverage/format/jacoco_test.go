@@ -172,6 +172,19 @@ func TestCoverageJacocoExactCandidates(t *testing.T) {
 	}
 }
 
+func TestCoverageJacocoParser_ErrIsClearedWhenParserIsReused(t *testing.T) {
+	p := newJacocoParser()
+	bad, _ := p.Parse(strings.NewReader("<report>"))
+	for range bad {
+	}
+	if p.Err() == nil {
+		t.Fatal("Err() = nil after malformed XML")
+	}
+	if _, err := p.Parse(strings.NewReader(`<report name="p"/>`)); err != nil || p.Err() != nil {
+		t.Fatalf("Err() = %v after a fresh Parse, want nil", p.Err())
+	}
+}
+
 func collectCoverageJacoco(t *testing.T, input string) []LineRecord {
 	t.Helper()
 	p := newJacocoParser()

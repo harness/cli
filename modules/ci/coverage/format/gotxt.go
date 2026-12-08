@@ -34,14 +34,44 @@ type goBlock struct {
 	count     int
 }
 
-type goBlockKey struct {
-	startLine, startCol, endLine, endCol int
+type goBlocksByStart []goBlock
+
+func (b goBlocksByStart) Len() int      { return len(b) }
+func (b goBlocksByStart) Swap(i, j int) { b[i], b[j] = b[j], b[i] }
+func (b goBlocksByStart) Less(i, j int) bool {
+	return b[i].startLine < b[j].startLine || b[i].startLine == b[j].startLine && b[i].startCol < b[j].startCol
+}
+
+// mergeGoBlocks mirrors x/tools/cover: sort by start, then merge only adjacent
+// identical spans, so the result depends on the same ordering HCli sees.
+func mergeGoBlocks(blocks []goBlock, mode string) ([]goBlock, error) {
+	sort.Sort(goBlocksByStart(blocks))
+	j := 1
+	for i := 1; i < len(blocks); i++ {
+		b, last := blocks[i], &blocks[j-1]
+		if b.startLine == last.startLine && b.startCol == last.startCol && b.endLine == last.endLine && b.endCol == last.endCol {
+			if b.numStmt != last.numStmt {
+				return nil, fmt.Errorf("failed to parse go coverage file: inconsistent NumStmt: changed from %d to %d", last.numStmt, b.numStmt)
+			}
+			if mode == "set" {
+				last.count |= b.count
+			} else {
+				last.count += b.count
+			}
+			continue
+		}
+		blocks[j] = b
+		j++
+	}
+	if len(blocks) == 0 {
+		return blocks, nil
+	}
+	return blocks[:j], nil
 }
 
 func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	scanner := bufio.NewScanner(reader)
 	blocksByFile := make(map[string][]goBlock)
-	blockIndexByFile := make(map[string]map[goBlockKey]int)
 	var fileOrder []string
 	seenFile := make(map[string]bool)
 	mode := ""
@@ -73,31 +103,21 @@ func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 		if !seenFile[fileName] {
 			seenFile[fileName] = true
 			fileOrder = append(fileOrder, fileName)
-			blockIndexByFile[fileName] = make(map[goBlockKey]int)
 		}
 
-		key := goBlockKey{startLine, startCol, endLine, endCol}
-		if idx, ok := blockIndexByFile[fileName][key]; ok {
-			existing := &blocksByFile[fileName][idx]
-			if existing.numStmt != numStmt {
-				return nil, fmt.Errorf("failed to parse go coverage file: inconsistent NumStmt: changed from %d to %d", existing.numStmt, numStmt)
-			}
-			if mode == "set" {
-				if count > 0 {
-					existing.count = 1
-				}
-			} else {
-				existing.count += count
-			}
-			continue
-		}
-		blockIndexByFile[fileName][key] = len(blocksByFile[fileName])
 		blocksByFile[fileName] = append(blocksByFile[fileName], goBlock{startLine: startLine, startCol: startCol, endLine: endLine, endCol: endCol, numStmt: numStmt, count: count})
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
 	sort.Strings(fileOrder)
+	for _, fileName := range fileOrder {
+		merged, err := mergeGoBlocks(blocksByFile[fileName], mode)
+		if err != nil {
+			return nil, err
+		}
+		blocksByFile[fileName] = merged
+	}
 
 	return func(yield func(LineRecord) bool) {
 		for _, fileName := range fileOrder {
