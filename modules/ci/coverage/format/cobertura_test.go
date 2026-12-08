@@ -219,6 +219,48 @@ func TestCoverageCoberturaParser_WindowsAbsolutePathClassGetsNoCandidates(t *tes
 	}
 }
 
+func TestCoverageCoberturaParser_ScoverageSkipsIgnoredStatements(t *testing.T) {
+	input := `<scoverage>
+  <packages><package><classes>
+    <class filename="src/main/scala/App.scala">
+      <statements>
+        <statement line="1" invocation-count="2" ignored="false"/>
+        <statement line="2" invocation-count="0" ignored="true"/>
+        <statement line="0" invocation-count="1" ignored="false"/>
+      </statements>
+    </class>
+  </classes></package></packages>
+</scoverage>`
+	records := collectCoverageCobertura(t, input)
+	if len(records) != 1 || records[0].LineNumber != 1 || records[0].LineType != LineCovered {
+		t.Fatalf("records = %+v, want only line 1 covered", records)
+	}
+}
+
+func TestCoverageCoberturaParser_SourcesBecomeOrderedDedupedCandidates(t *testing.T) {
+	input := `<coverage>
+  <sources>
+    <source>/repo/a</source>
+    <source>  </source>
+    <source>/repo/b</source>
+    <source>/repo/a</source>
+  </sources>
+  <packages><package><classes>
+    <class filename="pkg/Foo.py">
+      <lines><line number="1" hits="1"/></lines>
+    </class>
+  </classes></package></packages>
+</coverage>`
+	records := collectCoverageCobertura(t, input)
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want 1", len(records))
+	}
+	want := []string{"/repo/a/pkg/Foo.py", "/repo/b/pkg/Foo.py"}
+	if got := records[0].PathCandidates; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("PathCandidates = %v, want %v", got, want)
+	}
+}
+
 func TestCoverageCoberturaParser_MalformedXML(t *testing.T) {
 	p := newCoberturaParser()
 	seq, err := p.Parse(strings.NewReader("<coverage><unterminated"))

@@ -23,83 +23,100 @@ func newGotxtParser() *gotxtParser {
 
 func (p *gotxtParser) Err() error { return nil }
 
-var goProfileLineRe = regexp.MustCompile(`^(.+):(\d+)\.(\d+),(\d+)\.(\d+) \d+ (\d+)$`)
+var goProfileLineRe = regexp.MustCompile(`^(.+):(\d+)\.(\d+),(\d+)\.(\d+) (\d+) (\d+)$`)
 
 type goBlock struct {
 	startLine int
 	startCol  int
 	endLine   int
 	endCol    int
+	numStmt   int
 	count     int
 }
 
-type goBlockKey struct {
-	startLine, startCol, endLine, endCol int
+type goBlocksByStart []goBlock
+
+func (b goBlocksByStart) Len() int      { return len(b) }
+func (b goBlocksByStart) Swap(i, j int) { b[i], b[j] = b[j], b[i] }
+func (b goBlocksByStart) Less(i, j int) bool {
+	return b[i].startLine < b[j].startLine || b[i].startLine == b[j].startLine && b[i].startCol < b[j].startCol
+}
+
+// mergeGoBlocks mirrors x/tools/cover: sort by start, then merge only adjacent
+// identical spans, so the result depends on the same ordering HCli sees.
+func mergeGoBlocks(blocks []goBlock, mode string) ([]goBlock, error) {
+	sort.Sort(goBlocksByStart(blocks))
+	j := 1
+	for i := 1; i < len(blocks); i++ {
+		b, last := blocks[i], &blocks[j-1]
+		if b.startLine == last.startLine && b.startCol == last.startCol && b.endLine == last.endLine && b.endCol == last.endCol {
+			if b.numStmt != last.numStmt {
+				return nil, fmt.Errorf("failed to parse go coverage file: inconsistent NumStmt: changed from %d to %d", last.numStmt, b.numStmt)
+			}
+			if mode == "set" {
+				last.count |= b.count
+			} else {
+				last.count += b.count
+			}
+			continue
+		}
+		blocks[j] = b
+		j++
+	}
+	if len(blocks) == 0 {
+		return blocks, nil
+	}
+	return blocks[:j], nil
 }
 
 func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	scanner := bufio.NewScanner(reader)
 	blocksByFile := make(map[string][]goBlock)
-	blockIndexByFile := make(map[string]map[goBlockKey]int)
 	var fileOrder []string
 	seenFile := make(map[string]bool)
 	mode := ""
 
-	first := true
 	for scanner.Scan() {
 		line := scanner.Text()
-		if first {
-			first = false
-			if !strings.HasPrefix(line, "mode:") {
-				return nil, fmt.Errorf("bad go coverage profile: first line must start with \"mode:\", got %q", line)
+		if mode == "" {
+			const modePrefix = "mode: "
+			if !strings.HasPrefix(line, modePrefix) || line == modePrefix {
+				return nil, fmt.Errorf("failed to parse go coverage file: bad mode line: %v", line)
 			}
-			mode = strings.TrimSpace(strings.TrimPrefix(line, "mode:"))
-			continue
-		}
-		if strings.TrimSpace(line) == "" {
+			mode = line[len(modePrefix):]
 			continue
 		}
 		m := goProfileLineRe.FindStringSubmatch(line)
 		if m == nil {
-			return nil, fmt.Errorf("bad go coverage profile line: %q", line)
+			return nil, fmt.Errorf("failed to parse go coverage file: line %q doesn't match expected format", line)
+		}
+		var nums [6]int
+		for i := range nums {
+			n, err := strconv.Atoi(m[i+2])
+			if err != nil {
+				return nil, fmt.Errorf("failed to parse go coverage file: line %q: %w", line, err)
+			}
+			nums[i] = n
 		}
 		fileName := m[1]
-		startLine, _ := strconv.Atoi(m[2])
-		startCol, _ := strconv.Atoi(m[3])
-		endLine, _ := strconv.Atoi(m[4])
-		endCol, _ := strconv.Atoi(m[5])
-		count, _ := strconv.Atoi(m[6])
+		startLine, startCol, endLine, endCol, numStmt, count := nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]
 		if !seenFile[fileName] {
 			seenFile[fileName] = true
 			fileOrder = append(fileOrder, fileName)
-			blockIndexByFile[fileName] = make(map[goBlockKey]int)
 		}
 
-		key := goBlockKey{startLine, startCol, endLine, endCol}
-		if idx, ok := blockIndexByFile[fileName][key]; ok {
-			existing := &blocksByFile[fileName][idx]
-			if mode == "set" {
-				if count > 0 {
-					existing.count = 1
-				}
-			} else {
-				existing.count += count
-			}
-			continue
-		}
-		for _, b := range blocksByFile[fileName] {
-			if b.startLine == startLine && b.startCol == startCol && (b.endLine != endLine || b.endCol != endCol) {
-				return nil, fmt.Errorf("bad go coverage profile: mismatched block boundaries for %s at %d.%d", fileName, startLine, startCol)
-			}
-		}
-		blockIndexByFile[fileName][key] = len(blocksByFile[fileName])
-		blocksByFile[fileName] = append(blocksByFile[fileName], goBlock{startLine: startLine, startCol: startCol, endLine: endLine, endCol: endCol, count: count})
+		blocksByFile[fileName] = append(blocksByFile[fileName], goBlock{startLine: startLine, startCol: startCol, endLine: endLine, endCol: endCol, numStmt: numStmt, count: count})
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	if first {
-		return nil, fmt.Errorf("bad go coverage profile: empty input")
+	sort.Strings(fileOrder)
+	for _, fileName := range fileOrder {
+		merged, err := mergeGoBlocks(blocksByFile[fileName], mode)
+		if err != nil {
+			return nil, err
+		}
+		blocksByFile[fileName] = merged
 	}
 
 	return func(yield func(LineRecord) bool) {
