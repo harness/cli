@@ -130,6 +130,48 @@ func TestCoverageJacocoParser_BackslashTraversalInGroupNameRejected(t *testing.T
 	}
 }
 
+func TestCoverageJacocoNormalizeProject(t *testing.T) {
+	tests := map[string]string{
+		":apps:module-a":  "apps/module-a",
+		"/apps/module-a/": "apps/module-a",
+		"spaced name":     "",
+		`a\..\b`:          "",
+		"a:..:b":          "a/../b",
+		"plain":           "plain",
+	}
+	for in, want := range tests {
+		if got := normalizeProject(in); got != want {
+			t.Errorf("normalizeProject(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCoverageJacocoNormalizePath(t *testing.T) {
+	tests := map[string]string{
+		`com\example\Foo.java`: "com/example/Foo.java",
+		"././com/Foo.java":     "com/Foo.java",
+		"//com/Foo.java":       "com/Foo.java",
+		"../Foo.java":          "",
+		"":                     "",
+		"./":                   "",
+	}
+	for in, want := range tests {
+		if got := normalizePath(in); got != want {
+			t.Errorf("normalizePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCoverageJacocoExactCandidates(t *testing.T) {
+	if got := exactCandidates("mod", ""); got != nil {
+		t.Errorf("exactCandidates with empty path = %v, want nil", got)
+	}
+	got := exactCandidates("mod", "com/Foo.java")
+	if len(got) != 2*len(sourceRootLayouts) || got[0] != "com/Foo.java" || got[len(sourceRootLayouts)] != "mod/com/Foo.java" {
+		t.Errorf("exactCandidates = %v, want bare suffixes followed by module-qualified ones", got)
+	}
+}
+
 func collectCoverageJacoco(t *testing.T, input string) []LineRecord {
 	t.Helper()
 	p := newJacocoParser()

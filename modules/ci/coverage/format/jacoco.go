@@ -60,7 +60,7 @@ func sourceRootSuffixes(filePath string) []string {
 }
 
 func containsParent(p string) bool {
-	for _, seg := range strings.Split(p, "/") {
+	for _, seg := range strings.Split(strings.ReplaceAll(p, `\`, "/"), "/") {
 		if seg == ".." {
 			return true
 		}
@@ -72,17 +72,12 @@ func containsParent(p string) bool {
 // into a path-safe qualifier, mapping Gradle's ":app:module" convention onto
 // "app/module".
 func normalizeProject(name string) string {
-	if strings.Contains(name, " ") {
+	if strings.Contains(name, " ") || containsParent(name) {
 		return ""
 	}
-	trimmed := strings.ReplaceAll(name, `\`, "/")
-	trimmed = strings.Trim(trimmed, "/")
-	trimmed = strings.TrimPrefix(trimmed, ":")
-	trimmed = strings.ReplaceAll(trimmed, ":", "/")
-	if containsParent(trimmed) {
-		return ""
-	}
-	return trimmed
+	name = strings.Trim(name, "/")
+	name = strings.TrimPrefix(name, ":")
+	return strings.ReplaceAll(name, ":", "/")
 }
 
 func normalizePath(p string) string {
@@ -90,8 +85,13 @@ func normalizePath(p string) string {
 	if containsParent(p) {
 		return ""
 	}
-	p = strings.TrimPrefix(p, "./")
-	p = strings.TrimPrefix(p, "/")
+	for strings.HasPrefix(p, "./") {
+		p = strings.TrimPrefix(p, "./")
+	}
+	p = strings.TrimLeft(p, "/")
+	if p == "" {
+		return ""
+	}
 	return path.Clean(p)
 }
 
@@ -113,23 +113,16 @@ func currentQualifier(project string, groupStack []string) string {
 // by qualifier when qualifier is a usable (non-empty, non-"..") path.
 func exactCandidates(qualifier, filePath string) []string {
 	suffixes := sourceRootSuffixes(filePath)
+	if len(suffixes) == 0 {
+		return nil
+	}
 	if qualifier == "" || containsParent(qualifier) {
 		return suffixes
 	}
 	candidates := make([]string, 0, len(suffixes)*2)
-	seen := make(map[string]bool, len(suffixes)*2)
-	for _, s := range suffixes {
-		if !seen[s] {
-			seen[s] = true
-			candidates = append(candidates, s)
-		}
-	}
-	for _, s := range suffixes {
-		qualified := path.Join(qualifier, s)
-		if !seen[qualified] {
-			seen[qualified] = true
-			candidates = append(candidates, qualified)
-		}
+	candidates = append(candidates, suffixes...)
+	for _, suffix := range suffixes {
+		candidates = append(candidates, path.Join(qualifier, suffix))
 	}
 	return candidates
 }
@@ -154,6 +147,8 @@ func jacocoAtoi(s string) int {
 func (p *jacocoParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	return func(yield func(LineRecord) bool) {
 		decoder := xml.NewDecoder(reader)
+		p.project = ""
+		p.err = nil
 		var pkgName string
 		var groupStack []string
 		var current pathResolution
