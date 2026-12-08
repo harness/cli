@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/env"
 )
 
 // tiReportJSON is the document shape TI produces, as agreed with the TI team.
@@ -41,7 +43,7 @@ const tiReportJSON = `{
 }`
 
 func TestCoverageParseTIReport(t *testing.T) {
-	result, err := parseTIReport("owner/repo", strings.NewReader(tiReportJSON))
+	result, err := parseTIReport("owner/repo", strings.NewReader(tiReportJSON), nil)
 	if err != nil {
 		t.Fatalf("parseTIReport: %v", err)
 	}
@@ -72,7 +74,7 @@ func TestCoverageParseTIReport(t *testing.T) {
 func TestCoverageParseTIReport_MissingCoverageKey(t *testing.T) {
 	_, err := parseTIReport("owner/repo", strings.NewReader(
 		`{"tests":[{"test":"t.py","coverage":{"files":{}}}]}`,
-	))
+	), nil)
 	if !errors.Is(err, errMissingCoverageKey) {
 		t.Fatalf("err = %v, want errMissingCoverageKey", err)
 	}
@@ -84,7 +86,7 @@ func TestCoverageParseTIReport_SkippedCoverageKeys(t *testing.T) {
       "skipped_coverage_keys": ["key-d", "key-e"]
     }`
 
-	result, err := parseTIReport("owner/repo", strings.NewReader(withSkipped))
+	result, err := parseTIReport("owner/repo", strings.NewReader(withSkipped), nil)
 	if err != nil {
 		t.Fatalf("parseTIReport: %v", err)
 	}
@@ -94,7 +96,7 @@ func TestCoverageParseTIReport_SkippedCoverageKeys(t *testing.T) {
 }
 
 func TestCoverageParseTIReport_SkippedCoverageKeysOnly(t *testing.T) {
-	result, err := parseTIReport("owner/repo", strings.NewReader(`{"tests":[],"skipped_coverage_keys":["key-d"]}`))
+	result, err := parseTIReport("owner/repo", strings.NewReader(`{"tests":[],"skipped_coverage_keys":["key-d"]}`), nil)
 	if err != nil {
 		t.Fatalf("parseTIReport: %v", err)
 	}
@@ -107,7 +109,7 @@ func TestCoverageParseTIReport_SkippedCoverageKeysOnly(t *testing.T) {
 }
 
 func TestCoverageParseTIReport_Invalid(t *testing.T) {
-	if _, err := parseTIReport("owner/repo", strings.NewReader("not json")); err == nil {
+	if _, err := parseTIReport("owner/repo", strings.NewReader("not json"), nil); err == nil {
 		t.Fatal("want error for invalid JSON")
 	}
 }
@@ -121,7 +123,7 @@ func TestCoverageAggregateTITests_MultipleFilesPerTest(t *testing.T) {
 		},
 	}}
 
-	records := aggregateTITests("owner/repo", tests)
+	records := aggregateTITests("owner/repo", tests, nil)
 	if len(records) != 2 {
 		t.Fatalf("records = %d, want 2", len(records))
 	}
@@ -141,7 +143,7 @@ func TestCoverageAggregateTITests_DuplicateUnitFileIsMerged(t *testing.T) {
 		}},
 	}
 
-	records := aggregateTITests("owner/repo", tests)
+	records := aggregateTITests("owner/repo", tests, nil)
 	if len(records) != 1 {
 		t.Fatalf("records = %d, want 1", len(records))
 	}
@@ -162,7 +164,7 @@ func TestCoverageAggregateTITests_CoveredLinesAreAlwaysExecutable(t *testing.T) 
 		},
 	}}
 
-	records := aggregateTITests("owner/repo", tests)
+	records := aggregateTITests("owner/repo", tests, nil)
 	if len(records) != 1 {
 		t.Fatalf("records = %d, want 1", len(records))
 	}
@@ -182,9 +184,59 @@ func TestCoverageAggregateTITests_Empty(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if records := aggregateTITests("owner/repo", tc.tests); len(records) != 0 {
+			if records := aggregateTITests("owner/repo", tc.tests, nil); len(records) != 0 {
 				t.Errorf("records = %v, want none", records)
 			}
 		})
+	}
+}
+
+func tiReportOf(files ...[2]string) string {
+	var tests []string
+	for i, f := range files {
+		tests = append(tests, `{"test":"t`+string(rune('a'+i))+`","coverage_key":"key-1","coverage":{"files":{"`+
+			f[0]+`":`+f[1]+`}}}`)
+	}
+	return `{"tests":[` + strings.Join(tests, ",") + `]}`
+}
+
+func TestCoverageParseTIReport_ResolvesPaths(t *testing.T) {
+	const cov = `{"line_numbers":[1,2],"covered_line_numbers":[2]}`
+	tree := env.NewTree([]string{"billing/src/calc.py", "src/other.py"})
+
+	tests := []struct {
+		name, reported, want string
+	}{
+		{"module-relative path gets its prefix", "src/calc.py", "billing/src/calc.py"},
+		{"repo-relative path is untouched", "src/other.py", "src/other.py"},
+		{"path git does not track is kept", "generated/x.py", "generated/x.py"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := parseTIReport("owner/repo", strings.NewReader(tiReportOf([2]string{tc.reported, cov})), tree)
+			if err != nil {
+				t.Fatalf("parseTIReport: %v", err)
+			}
+			if len(result.Records) != 1 || result.Records[0].FilePath != tc.want {
+				t.Fatalf("records = %+v, want one record at %q", result.Records, tc.want)
+			}
+		})
+	}
+}
+
+func TestCoverageParseTIReport_MergesPathsThatResolveTogether(t *testing.T) {
+	report := tiReportOf(
+		[2]string{"src/calc.py", `{"line_numbers":[1,2],"covered_line_numbers":[1]}`},
+		[2]string{"billing/src/calc.py", `{"line_numbers":[1,2],"covered_line_numbers":[2]}`},
+	)
+	result, err := parseTIReport("owner/repo", strings.NewReader(report), env.NewTree([]string{"billing/src/calc.py"}))
+	if err != nil {
+		t.Fatalf("parseTIReport: %v", err)
+	}
+	if len(result.Records) != 1 {
+		t.Fatalf("records = %+v, want the two spellings merged into one", result.Records)
+	}
+	if got, want := result.Records[0].HitLines, []uint32{1, 2}; !reflect.DeepEqual(got, want) {
+		t.Errorf("hit lines = %v, want %v", got, want)
 	}
 }

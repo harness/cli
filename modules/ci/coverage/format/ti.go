@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"io"
 	"sort"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/env"
+	"github.com/harness/cli/v3/pkg/hlog"
 )
 
 var errMissingCoverageKey = errors.New("test entry has no coverage_key")
@@ -58,14 +61,14 @@ func (t *tiTest) UnmarshalJSON(data []byte) error {
 }
 
 // parseTIReport folds a TI Runner report into one record per (coverage key,
-// source file).
-func parseTIReport(repoRef string, r io.Reader) (tiResult, error) {
+// source file). resolver may be nil, in which case report paths are kept.
+func parseTIReport(repoRef string, r io.Reader, resolver *env.Tree) (tiResult, error) {
 	var rep tiReport
 	if err := json.NewDecoder(r).Decode(&rep); err != nil {
 		return tiResult{}, fmt.Errorf("failed to decode TI coverage report: %w", err)
 	}
 	return tiResult{
-		Records:             aggregateTITests(repoRef, rep.Tests),
+		Records:             aggregateTITests(repoRef, rep.Tests, resolver),
 		SkippedCoverageKeys: rep.SkippedCoverageKeys,
 	}, nil
 }
@@ -98,13 +101,65 @@ func sortedTILines(set map[uint32]struct{}) []uint32 {
 	return out
 }
 
+// tiPathCanonicalizer maps report paths onto repository-relative paths before
+// aggregation, so two spellings of one file merge into a single record.
+type tiPathCanonicalizer struct {
+	resolver   *env.Tree
+	cache      map[string]string
+	resolved   int
+	unresolved int
+}
+
+func newTIPathCanonicalizer(resolver *env.Tree) *tiPathCanonicalizer {
+	return &tiPathCanonicalizer{resolver: resolver, cache: make(map[string]string)}
+}
+
+// canonical returns filePath unchanged when it cannot be placed: an approximate
+// path still carries its coverage, whereas dropping it would understate it.
+func (c *tiPathCanonicalizer) canonical(filePath string) string {
+	if !c.resolver.Available() {
+		return filePath
+	}
+	if cached, ok := c.cache[filePath]; ok {
+		return cached
+	}
+
+	result := c.resolver.ResolveExact(filePath)
+	if result == "" {
+		result = c.resolver.Resolve(filePath)
+	}
+	if result == "" {
+		result = filePath
+		c.unresolved++
+		hlog.Debug("ti path unresolved, keeping report path", "path", filePath)
+	} else {
+		c.resolved++
+	}
+
+	c.cache[filePath] = result
+	return result
+}
+
+func (c *tiPathCanonicalizer) logSummary() {
+	if !c.resolver.Available() || c.resolved+c.unresolved == 0 {
+		return
+	}
+	if c.unresolved > 0 {
+		hlog.Warn("ti path resolution has unresolved paths; run with debug logging to list them",
+			"resolved", c.resolved, "unresolved", c.unresolved)
+		return
+	}
+	hlog.Debug("ti path resolution", "resolved", c.resolved, "unresolved", 0)
+}
+
 // aggregateTITests fills only HitLines and ExecutableLines; TI does not send
 // partial coverage. A covered line is always executable.
-func aggregateTITests(repoRef string, tests []tiTest) []UnitCoverageRecord {
+func aggregateTITests(repoRef string, tests []tiTest, resolver *env.Tree) []UnitCoverageRecord {
 	merged := make(map[tiUnitFile]*tiUnitFileLines)
+	paths := newTIPathCanonicalizer(resolver)
 	for _, t := range tests {
 		for filePath, coverage := range t.Files {
-			id := tiUnitFile{key: t.Key, file: filePath}
+			id := tiUnitFile{key: t.Key, file: paths.canonical(filePath)}
 			lines, ok := merged[id]
 			if !ok {
 				lines = &tiUnitFileLines{
@@ -118,6 +173,8 @@ func aggregateTITests(repoRef string, tests []tiTest) []UnitCoverageRecord {
 			addTILines(lines.executable, coverage.CoveredLineNumbers)
 		}
 	}
+
+	paths.logSummary()
 
 	ids := make([]tiUnitFile, 0, len(merged))
 	for id := range merged {

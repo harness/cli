@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -202,7 +203,7 @@ func TestCoverageResolveUnitRepositoryPaths(t *testing.T) {
 		t.Fatalf("compileExcludePatterns: %v", err)
 	}
 
-	got, err := resolveUnitRepositoryPaths(records, RepositoryPathOptions{}, patterns, map[string]struct{}{})
+	got, _, err := resolveUnitRepositoryPaths(records, RepositoryPathOptions{}, patterns, map[string]struct{}{})
 	if err != nil {
 		t.Fatalf("resolveUnitRepositoryPaths: %v", err)
 	}
@@ -232,5 +233,25 @@ func readUnitCoverageRecords(r io.ReaderAt) ([]UnitCoverageRecord, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to read parquet-bitmap records: %w", err)
 		}
+	}
+}
+
+func TestCoverageWriteTIRunner_ReportsPathResolution(t *testing.T) {
+	report := tiReportOf([2]string{"src/calc.py", `{"line_numbers":[1],"covered_line_numbers":[1]}`})
+	var buf bytes.Buffer
+	res, err := Write("owner/repo", FormatTIRunner, strings.NewReader(report), &buf,
+		WithPathResolver(env.NewTree([]string{"billing/src/calc.py"})))
+	if err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	records, err := readUnitCoverageRecords(bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if len(records) != 1 || records[0].FilePath != "billing/src/calc.py" {
+		t.Fatalf("records = %+v", records)
+	}
+	if reflect.DeepEqual(res.Paths, PathResolution{}) {
+		t.Error("EncodeResult.Paths is empty; the upload log would show no path resolution")
 	}
 }

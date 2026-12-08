@@ -22,7 +22,7 @@ func writeParquetBitmap(
 	w io.Writer,
 	options *writeOptions,
 ) (EncodeResult, error) {
-	report, err := parseTIReport(repoRef, r)
+	report, err := parseTIReport(repoRef, r, options.pathResolver)
 	if err != nil {
 		return EncodeResult{}, err
 	}
@@ -40,14 +40,14 @@ func writeParquetBitmap(
 	}
 	// Bitmap rows stay full-file, but their paths must still join diff_by_file.
 	// In patch mode an unresolved path is therefore fatal.
-	records, err := resolveUnitRepositoryPaths(report.Records, RepositoryPathOptions{
+	records, pathResolution, err := resolveUnitRepositoryPaths(report.Records, RepositoryPathOptions{
 		Tree:     options.pathResolver,
 		HintDirs: options.hintDirs,
 		GitRoot:  gitRoot,
 		Patch:    options.patch,
 	}, excludePatterns, excludedFiles)
 	if err != nil {
-		return EncodeResult{}, err
+		return EncodeResult{Paths: pathResolution}, err
 	}
 
 	ranKeys := distinctUnitKeys(records)
@@ -57,13 +57,13 @@ func writeParquetBitmap(
 		// --patch still fails when the diff is missing, so a green upload
 		// cannot mean the patch diff was omitted.
 		if options.patch {
-			return EncodeResult{}, fmt.Errorf("failed to compute patch diff: %w", err)
+			return EncodeResult{Paths: pathResolution}, fmt.Errorf("failed to compute patch diff: %w", err)
 		}
 		hlog.Warn("failed to get diff lines, continuing without diff tracking", "err", err)
 		diff = nil
 	}
 	if options.patch && diff == nil {
-		return EncodeResult{}, fmt.Errorf("patch coverage requires a diff base")
+		return EncodeResult{Paths: pathResolution}, fmt.Errorf("patch coverage requires a diff base")
 	}
 
 	// Covers every changed file whether or not a test ran for it, which is
@@ -71,7 +71,7 @@ func writeParquetBitmap(
 	diffByFile := buildDiffByFile(diff, excludePatterns, excludedFiles)
 
 	if err := writeUnitCoverageRecords(w, records); err != nil {
-		return EncodeResult{}, err
+		return EncodeResult{Paths: pathResolution}, err
 	}
 
 	skippedKeys := reconcileSkippedKeys(ranKeys, report.SkippedCoverageKeys)
@@ -79,7 +79,9 @@ func writeParquetBitmap(
 	hlog.Debug("encoded parquet-bitmap coverage",
 		"records", len(records), "skipped_keys", len(skippedKeys), "diff_files", len(diffByFile))
 
-	return parquetBitmapEncode(skippedKeys, diffByFile), nil
+	encoded := parquetBitmapEncode(skippedKeys, diffByFile)
+	encoded.Paths = pathResolution
+	return encoded, nil
 }
 
 func buildDiffByFile(
@@ -175,12 +177,13 @@ func resolveUnitRepositoryPaths(
 	opts RepositoryPathOptions,
 	patterns []ExcludePattern,
 	excludedFiles map[string]struct{},
-) ([]UnitCoverageRecord, error) {
+) (kept []UnitCoverageRecord, resolution PathResolution, err error) {
 	if len(records) == 0 {
-		return records, nil
+		return records, PathResolution{}, nil
 	}
 	paths := NewRepositoryPathResolver(opts)
-	kept := make([]UnitCoverageRecord, 0, len(records))
+	defer func() { resolution = paths.PathResolution() }()
+	kept = make([]UnitCoverageRecord, 0, len(records))
 	var pathErrs []error
 	seenPathErrs := make(map[string]struct{})
 	for _, record := range records {
@@ -195,10 +198,10 @@ func resolveUnitRepositoryPaths(
 		record.FilePath = choice.Path
 		kept = append(kept, record)
 	}
-	if err := JoinPathErrors(pathErrs); err != nil {
-		return nil, err
+	if err = JoinPathErrors(pathErrs); err != nil {
+		return nil, PathResolution{}, err
 	}
-	return kept, nil
+	return kept, PathResolution{}, nil
 }
 
 // writeUnitCoverageRecords writes zero records as a schema-only file, which
