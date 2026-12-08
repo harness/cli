@@ -23,13 +23,14 @@ func newGotxtParser() *gotxtParser {
 
 func (p *gotxtParser) Err() error { return nil }
 
-var goProfileLineRe = regexp.MustCompile(`^(.+):(\d+)\.(\d+),(\d+)\.(\d+) \d+ (\d+)$`)
+var goProfileLineRe = regexp.MustCompile(`^(.+):(\d+)\.(\d+),(\d+)\.(\d+) (\d+) (\d+)$`)
 
 type goBlock struct {
 	startLine int
 	startCol  int
 	endLine   int
 	endCol    int
+	numStmt   int
 	count     int
 }
 
@@ -45,30 +46,30 @@ func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	seenFile := make(map[string]bool)
 	mode := ""
 
-	first := true
 	for scanner.Scan() {
 		line := scanner.Text()
-		if first {
-			first = false
-			if !strings.HasPrefix(line, "mode:") {
-				return nil, fmt.Errorf("bad go coverage profile: first line must start with \"mode:\", got %q", line)
+		if mode == "" {
+			const modePrefix = "mode: "
+			if !strings.HasPrefix(line, modePrefix) || line == modePrefix {
+				return nil, fmt.Errorf("failed to parse go coverage file: bad mode line: %v", line)
 			}
-			mode = strings.TrimSpace(strings.TrimPrefix(line, "mode:"))
-			continue
-		}
-		if strings.TrimSpace(line) == "" {
+			mode = line[len(modePrefix):]
 			continue
 		}
 		m := goProfileLineRe.FindStringSubmatch(line)
 		if m == nil {
-			return nil, fmt.Errorf("bad go coverage profile line: %q", line)
+			return nil, fmt.Errorf("failed to parse go coverage file: line %q doesn't match expected format", line)
+		}
+		var nums [6]int
+		for i := range nums {
+			n, err := strconv.Atoi(m[i+2])
+			if err != nil {
+				return nil, fmt.Errorf("failed to parse go coverage file: line %q: %w", line, err)
+			}
+			nums[i] = n
 		}
 		fileName := m[1]
-		startLine, _ := strconv.Atoi(m[2])
-		startCol, _ := strconv.Atoi(m[3])
-		endLine, _ := strconv.Atoi(m[4])
-		endCol, _ := strconv.Atoi(m[5])
-		count, _ := strconv.Atoi(m[6])
+		startLine, startCol, endLine, endCol, numStmt, count := nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]
 		if !seenFile[fileName] {
 			seenFile[fileName] = true
 			fileOrder = append(fileOrder, fileName)
@@ -78,6 +79,9 @@ func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 		key := goBlockKey{startLine, startCol, endLine, endCol}
 		if idx, ok := blockIndexByFile[fileName][key]; ok {
 			existing := &blocksByFile[fileName][idx]
+			if existing.numStmt != numStmt {
+				return nil, fmt.Errorf("failed to parse go coverage file: inconsistent NumStmt: changed from %d to %d", existing.numStmt, numStmt)
+			}
 			if mode == "set" {
 				if count > 0 {
 					existing.count = 1
@@ -87,20 +91,13 @@ func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 			}
 			continue
 		}
-		for _, b := range blocksByFile[fileName] {
-			if b.startLine == startLine && b.startCol == startCol && (b.endLine != endLine || b.endCol != endCol) {
-				return nil, fmt.Errorf("bad go coverage profile: mismatched block boundaries for %s at %d.%d", fileName, startLine, startCol)
-			}
-		}
 		blockIndexByFile[fileName][key] = len(blocksByFile[fileName])
-		blocksByFile[fileName] = append(blocksByFile[fileName], goBlock{startLine: startLine, startCol: startCol, endLine: endLine, endCol: endCol, count: count})
+		blocksByFile[fileName] = append(blocksByFile[fileName], goBlock{startLine: startLine, startCol: startCol, endLine: endLine, endCol: endCol, numStmt: numStmt, count: count})
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	if first {
-		return nil, fmt.Errorf("bad go coverage profile: empty input")
-	}
+	sort.Strings(fileOrder)
 
 	return func(yield func(LineRecord) bool) {
 		for _, fileName := range fileOrder {
