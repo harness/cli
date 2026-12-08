@@ -209,6 +209,21 @@ nouns:
         label: Traffic Types
         expr: join(map(it.trafficTypes, {#.name}), ", ")
 
+  - noun: sdk_api_key
+    short_desc: A server-side or client-side SDK API key in one FME environment.
+    noun_aliases: [sdk_api_keys, sdk-key]
+    fields:
+      - id: name
+        expr: it.name
+      - id: type
+        expr: it.type
+      - id: environment
+        expr: it.environmentId
+      - id: created
+        expr: it.createdAt ?? ""
+      - id: key
+        expr: it.key ?? ""
+
   - noun: rollout_status
     short_desc: Harness FME rollout status (read-only lookup).
     fields:
@@ -1604,6 +1619,98 @@ commands:
       yaml_pick_expr: it
 
   # ── traffic_type ──────────────────────────────────────────────────────────────
+
+  - command: list sdk_api_key
+    verb: list
+    noun: sdk_api_key
+    short: List server-side and client-side SDK API keys
+    handler_type: endpoint
+    flags:
+      - name: env
+        description: Filter to one environment identifier
+    endpoint:
+      path: /fme/api/v4/sdk-api-keys
+      items_expr: it.data
+      item_item_expr: it
+      get_id_expr: "-"
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        environment_id: flags.env
+      paging:
+        paging_strategy: offset_limit
+        page_index_param: offset
+        page_size_param: limit
+        page_size_default: 100
+        page_size_max: 100
+        total_expr: it.totalCount
+        countable: true
+      columns: [name, type, environment, created]
+
+  - command: create sdk_api_key
+    verb: create
+    noun: sdk_api_key
+    short: "Create an SDK API key: harness create sdk_api_key <name> --type server_side --env <env-id> (or -f sdk-key.json)"
+    handler_type: endpoint
+    flags:
+      - name: type
+        description: Key type (required unless supplied via -f)
+        completion_values: [server_side, client_side]
+      - name: env
+        description: Environment identifier (required)
+        required: true
+      - name: comment
+        description: Audit comment
+      - name: title
+        description: Audit title
+    flags_builtin:
+      set: true
+    endpoint:
+      method: POST
+      file_body: optional
+      path: /fme/api/v4/sdk-api-keys
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        environment_id: flags.env
+      create_strategy: set-fields
+      create_body_init:
+        name: ctx.id
+        type: flags.type
+        comment: 'flags.comment != "" ? flags.comment : nil'
+        title: 'flags.title != "" ? flags.title : nil'
+      create_body_wrap: ""
+      item_expr: it.entity
+      text_header: "\nCreated SDK API key {{it.name}}. Store the key value securely; it is only returned by create.\n"
+
+  - command: delete sdk_api_key
+    verb: delete
+    noun: sdk_api_key
+    id_allow_slash: true
+    confirm_mode: prompt
+    short: "Delete an SDK API key by exact name: harness delete sdk_api_key <name> --env <env-id> [--comment <text>] [--title <text>]"
+    handler_type: endpoint
+    flags:
+      - name: env
+        description: Environment identifier (required)
+        required: true
+      - name: comment
+        description: Audit comment
+      - name: title
+        description: Audit title
+    endpoint:
+      method: DELETE
+      path: '/fme/api/v4/sdk-api-keys/{{pathEscape(ctx.id)}}'
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        environment_id: flags.env
+      body_params:
+        comment: 'flags.comment != "" ? flags.comment : nil'
+        title: 'flags.title != "" ? flags.title : nil'
 
   - command: list traffic_type
     verb: list
