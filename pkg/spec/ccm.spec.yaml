@@ -1118,7 +1118,7 @@ commands:
       path: /ccm/api/business-mapping/linkedPerspectives
       body_fn: ccm_cost_category_parent_ids_body
       items_expr: 'map(toPairs((first(it.resource) ?? {}).perspectiveIdAndName ?? {}), { {"id": #[0], "name": #[1]} })'
-      get_id_expr: it.id
+      get_id_expr: "-"
       paging:
         paging_strategy: flat_list
       columns: [id, name]
@@ -1180,8 +1180,9 @@ commands:
     noun: ccm_cost_category
     short: "Update a cost category: harness update ccm_cost_category <id> --set name=<name>, or -f category.yaml for a full replace"
     long: |
-      --set and --del change name, unallocatedCost.strategy and
-      unallocatedCost.label. To change buckets or rules, edit a file from
+      --set changes name, unallocated (strategy) and unallocated_label. --del
+      cannot clear unallocated_label: the server requires it for every strategy.
+      To change buckets or rules, edit a file from
       harness get ccm_cost_category <id> --format yaml and pass it with -f;
       it replaces the whole category and must carry the same uuid as <id>.
     handler_type: endpoint
