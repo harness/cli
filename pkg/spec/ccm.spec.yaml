@@ -1113,3 +1113,28 @@ commands:
       path: /ccm/api/budgetGroups/{{ctx.id}}
       item_expr: it
       text_header: "\nDeleted budget group {{ctx.id}}\n"
+
+  - command: update ccm_budget_group
+    verb: update
+    noun: ccm_budget_group
+    short: "Update a cost budget group: harness update ccm_budget_group <id> --set name=<name>, or -f group.yaml for a full replace"
+    long: |
+      --set changes scalar fields. To change children or alert thresholds, send
+      the whole group with -f; a nested group child must be written as
+      {id, isBudgetGroup: true}. --set cannot update a group that has nested
+      group children (the server rejects the budgetGroup flag that get returns);
+      use -f for those. The server cannot clear alert text, so --del message
+      leaves the old text in place.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+      del: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/budgetGroups/{{ctx.id}}
+      file_body: optional
+      update_strategy: get-then-put
+      update_body_pick: it.data
+      item_expr: '{"id": ctx.id}'
+      text_header: "\nUpdated budget group {{ctx.id}}\n"
+      fields_subset: [id]
