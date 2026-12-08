@@ -56,11 +56,6 @@ func TestCoverageDetect(t *testing.T) {
 			want:    FormatClover,
 		},
 		{
-			name:    "clover testproject first child without attrs",
-			content: `<coverage><testproject></testproject><project><file name="a.php"><line num="1" type="stmt" count="1"/></file></project></coverage>`,
-			want:    FormatClover,
-		},
-		{
 			name:    "lcov end_of_record",
 			content: "SF:a.go\nDA:1,1\nend_of_record\n",
 			want:    FormatLCOV,
@@ -93,6 +88,11 @@ func TestCoverageDetect(t *testing.T) {
 		{
 			name:    "xml declaration before jacoco root",
 			content: `<?xml version="1.0"?><report name="p"></report>`,
+			want:    FormatJacoco,
+		},
+		{
+			name:    "comment and doctype before jacoco root",
+			content: `<?xml version="1.0"?><!-- generated --><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="p"></report>`,
 			want:    FormatJacoco,
 		},
 		{
@@ -216,6 +216,27 @@ func TestCoverageDetect_HugeJSONStringUsesConstantMemory(t *testing.T) {
 	}
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 1<<20 {
 		t.Fatalf("Detect() allocated %d bytes for a %d byte string, want under 1 MiB", allocated, padBytes)
+	}
+}
+
+func TestCoverageDetect_HugeXMLCommentBeforeRootIsBounded(t *testing.T) {
+	const padBytes = 64 << 20
+	report := io.MultiReader(
+		strings.NewReader("<!--"),
+		io.LimitReader(repeatByteReader('x'), padBytes),
+		strings.NewReader(`--><report name="p"></report>`),
+	)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := Detect(report)
+	runtime.ReadMemStats(&after)
+
+	if !errors.Is(err, ErrUnrecognizedFormat) {
+		t.Fatalf("Detect() error = %v, want ErrUnrecognizedFormat past the XML head limit", err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 8*xmlHeadLimit {
+		t.Fatalf("Detect() allocated %d bytes for a %d byte comment, want under %d", allocated, padBytes, 8*xmlHeadLimit)
 	}
 }
 

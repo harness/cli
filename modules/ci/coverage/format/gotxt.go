@@ -44,6 +44,14 @@ func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	var fileOrder []string
 	seenFile := make(map[string]bool)
 	mode := ""
+	// A read error ends Scan with the partial line as its last token, so
+	// check for one before blaming the line's contents.
+	badProfile := func(format string, args ...any) error {
+		if err := scanner.Err(); err != nil {
+			return fmt.Errorf("reading go coverage profile: %w", err)
+		}
+		return fmt.Errorf(format, args...)
+	}
 
 	first := true
 	for scanner.Scan() {
@@ -51,7 +59,7 @@ func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 		if first {
 			first = false
 			if !strings.HasPrefix(line, "mode:") {
-				return nil, fmt.Errorf("bad go coverage profile: first line must start with \"mode:\", got %q", line)
+				return nil, badProfile("bad go coverage profile: first line must start with \"mode:\", got %q", line)
 			}
 			mode = strings.TrimSpace(strings.TrimPrefix(line, "mode:"))
 			continue
@@ -61,7 +69,7 @@ func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 		}
 		m := goProfileLineRe.FindStringSubmatch(line)
 		if m == nil {
-			return nil, fmt.Errorf("bad go coverage profile line: %q", line)
+			return nil, badProfile("bad go coverage profile line: %q", line)
 		}
 		fileName := m[1]
 		startLine, _ := strconv.Atoi(m[2])
@@ -89,7 +97,7 @@ func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 		}
 		for _, b := range blocksByFile[fileName] {
 			if b.startLine == startLine && b.startCol == startCol && (b.endLine != endLine || b.endCol != endCol) {
-				return nil, fmt.Errorf("bad go coverage profile: mismatched block boundaries for %s at %d.%d", fileName, startLine, startCol)
+				return nil, badProfile("bad go coverage profile: mismatched block boundaries for %s at %d.%d", fileName, startLine, startCol)
 			}
 		}
 		blockIndexByFile[fileName][key] = len(blocksByFile[fileName])

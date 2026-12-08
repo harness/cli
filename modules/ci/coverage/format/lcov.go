@@ -40,6 +40,11 @@ func (p *lcovParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 				}
 				lineNum, count, err := parseLcovLineData(strings.TrimPrefix(line, "DA:"))
 				if err != nil {
+					// A read error ends Scan with the partial line as its last
+					// token, so report it rather than the truncated line.
+					if readErr := scanner.Err(); readErr != nil {
+						err = fmt.Errorf("error reading lcov file: %w", readErr)
+					}
 					p.err = err
 					return
 				}

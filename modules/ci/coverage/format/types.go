@@ -4,7 +4,6 @@
 package format
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"iter"
@@ -82,7 +81,5 @@ type bomSkippingParser struct {
 }
 
 func (p bomSkippingParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
-	br := bufio.NewReader(reader)
-	discardBOM(br)
-	return p.Parser.Parse(br)
+	return p.Parser.Parse(skipBOM(reader))
 }

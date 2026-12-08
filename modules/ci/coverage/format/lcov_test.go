@@ -114,11 +114,6 @@ func TestCoverageLcovParser_Parse_MalformedDALine(t *testing.T) {
 	}
 }
 
-// errReader fails on the first Read, simulating a mid-file I/O failure.
-type errReader struct{ err error }
-
-func (r errReader) Read([]byte) (int, error) { return 0, r.err }
-
 func TestCoverageLcovParser_Parse_ScannerErrorIsSurfaced(t *testing.T) {
 	wantErr := errors.New("boom")
 	p := newLcovParser()

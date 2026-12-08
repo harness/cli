@@ -14,6 +14,11 @@ import (
 
 const detectChunkSize = 64 << 10
 
+// xmlHeadLimit bounds how far into an XML report the root element and its
+// first child may start. xml.Decoder buffers each whole token, so without a
+// bound a huge comment or text node before them would be held in memory.
+const xmlHeadLimit = 1 << 20
+
 // ErrUnrecognizedFormat means the report was read fully enough to decide
 // but matched no supported format; other Detect errors are read failures.
 var ErrUnrecognizedFormat = errors.New("unrecognized coverage report format")
@@ -28,10 +33,10 @@ var (
 // Detect identifies the coverage report format from its contents, following
 // the Codecov worker's rules (XML root element, Coveralls JSON key, Go mode
 // header, LCOV end_of_record marker). The filename is never used. The report
-// is streamed, so memory stays constant regardless of its size.
+// is streamed, so memory stays bounded regardless of its size.
 func Detect(r io.Reader) (string, error) {
 	src := &readErrRecorder{r: r}
-	format, ok := detect(bufio.NewReaderSize(src, detectChunkSize))
+	format, ok := detect(bufio.NewReaderSize(skipBOM(src), detectChunkSize))
 	if src.err != nil {
 		return "", fmt.Errorf("reading coverage report: %w", src.err)
 	}
@@ -57,7 +62,6 @@ func (e *readErrRecorder) Read(p []byte) (int, error) {
 }
 
 func detect(br *bufio.Reader) (string, bool) {
-	discardBOM(br)
 	// gotxtParser requires mode: at the very start, so don't skip space first.
 	if head, _ := br.Peek(len(goModePrefix)); bytes.Equal(head, goModePrefix) {
 		return FormatGo, true
@@ -84,11 +88,28 @@ func detect(br *bufio.Reader) (string, bool) {
 	return "", false
 }
 
-func discardBOM(br *bufio.Reader) {
-	if bom, _ := br.Peek(len(utf8BOM)); bytes.Equal(bom, utf8BOM) {
-		_, _ = br.Discard(len(utf8BOM))
+// skipBOM drops a leading UTF-8 BOM. It reads the first bytes itself because
+// bufio.Reader.Peek clears a read error it returns, and io.ReadFull drops an
+// error that arrives with the last byte it needs.
+func skipBOM(r io.Reader) io.Reader {
+	head := make([]byte, len(utf8BOM))
+	n := 0
+	var err error
+	for n < len(head) && err == nil {
+		var m int
+		m, err = r.Read(head[n:])
+		n += m
 	}
+	head = bytes.TrimPrefix(head[:n], utf8BOM)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r = errReader{err}
+	}
+	return io.MultiReader(bytes.NewReader(head), r)
 }
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
 func skipLeadingSpace(br *bufio.Reader) error {
 	for {
@@ -108,7 +129,7 @@ func skipLeadingSpace(br *bufio.Reader) error {
 // Clover when it carries a clover/generated attribute or a Clover-only first
 // child, otherwise Cobertura; <scoverage> is Cobertura.
 func detectXML(r io.Reader) (string, bool) {
-	dec := xml.NewDecoder(r)
+	dec := xml.NewDecoder(io.LimitReader(r, xmlHeadLimit))
 	root, ok := nextXMLStart(dec)
 	if !ok {
 		return "", false
@@ -120,7 +141,7 @@ func detectXML(r io.Reader) (string, bool) {
 		}
 		if child, ok := nextXMLStart(dec); ok {
 			switch child.Name.Local {
-			case "project", "testproject", "file":
+			case "project", "file":
 				return FormatClover, true
 			}
 		}
