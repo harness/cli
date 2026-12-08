@@ -248,6 +248,46 @@ nouns:
         label: Crossed At
         expr: epochMs(it.crossedAt)
 
+  - noun: ccm_budget_group
+    short_desc: A parent target that rolls several budgets or nested groups into one amount, with alerts on the total.
+    noun_aliases: [ccm_budget_groups]
+    fields:
+      - id: id
+        expr: it.uuid ?? it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+        mutable_path: name
+      - id: period
+        expr: it.period
+      - id: amount
+        expr: it.budgetGroupAmount
+        mutable_path: budgetGroupAmount
+      - id: actual_cost
+        label: Actual Cost
+        expr: it.actualCost
+      - id: forecast_cost
+        label: Forecast Cost
+        expr: it.forecastCost
+      - id: cascade_type
+        label: Cascade Type
+        expr: it.cascadeType
+        mutable_path: cascadeType
+      - id: children
+        expr: len(it.childEntities ?? [])
+      - id: parent_id
+        label: Parent ID
+        expr: it.parentBudgetGroupId
+        mutable_path: parentBudgetGroupId
+      - id: start_time
+        label: Start Time
+        expr: it.startTime
+        field_type: int
+      - id: message
+        label: Alert Message
+        expr: it.customAlertMessage
+        mutable_path: customAlertMessage
+
 commands:
   - command: list perspective
     verb: list
@@ -1001,3 +1041,75 @@ commands:
       item_expr: '{"id": it.data}'
       text_header: "\nCloned budget {{ctx.id}}\n"
       fields_subset: [id]
+
+  - command: list ccm_budget_group
+    verb: list
+    noun: ccm_budget_group
+    short: List cost budget groups
+    handler_type: endpoint
+    flags:
+      - name: sort
+        description: "Sort field: BUDGET_GROUP_AMOUNT, BUDGET_GROUP_NAME, BUDGET_GROUP_ACTUAL_COST, BUDGET_GROUP_FORECASTED_COST"
+        completion_values: [BUDGET_GROUP_AMOUNT, BUDGET_GROUP_NAME, BUDGET_GROUP_ACTUAL_COST, BUDGET_GROUP_FORECASTED_COST]
+      - name: order
+        description: "Sort direction: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+    endpoint:
+      method: GET
+      path: /ccm/api/budgetGroups
+      query_params:
+        budgetGroupSortType: flags.sort
+        sortOrder: flags.order
+      items_expr: it.data
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, period, amount, actual_cost, forecast_cost, cascade_type, children, parent_id]
+
+  - command: get ccm_budget_group
+    verb: get
+    noun: ccm_budget_group
+    short: "Get a cost budget group: harness get ccm_budget_group <id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/budgetGroups/{{ctx.id}}
+      item_expr: it.data
+      yaml_pick_expr: it.data
+      fields_subset: [id, name, period, amount, actual_cost, forecast_cost, cascade_type, children, parent_id, start_time, message]
+
+  - command: create ccm_budget_group
+    verb: create
+    noun: ccm_budget_group
+    short: "Create a cost budget group from a file: harness create ccm_budget_group -f group.yaml"
+    long: |
+      The file holds the group definition: name, period (DAILY, WEEKLY,
+      MONTHLY, QUARTERLY, YEARLY), startTime (epoch ms), cascadeType (EQUAL,
+      PROPORTIONAL, NO_CASCADE), budgetGroupAmount, alertThresholds and
+      childEntities. Each child is {id} for a budget, or {id, isBudgetGroup: true}
+      for a nested group (get shows the same flag as budgetGroup). A child can
+      belong to one group only. With NO_CASCADE the group amount is the sum of its
+      children, whatever budgetGroupAmount says. accountId is filled in from
+      your login.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/budgetGroups
+      file_body: required
+      create_body_init:
+        accountId: auth.account
+      item_expr: '{"id": it.data}'
+      text_header: "\nCreated budget group\n"
+      fields_subset: [id]
+
+  - command: delete ccm_budget_group
+    verb: delete
+    noun: ccm_budget_group
+    confirm_mode: prompt
+    short: "Delete a cost budget group: harness delete ccm_budget_group <id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/budgetGroups/{{ctx.id}}
+      item_expr: it
+      text_header: "\nDeleted budget group {{ctx.id}}\n"
