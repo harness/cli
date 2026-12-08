@@ -26,6 +26,13 @@ help_text: |
   Perspectives can filter or group by a cost category; one that a perspective
   or another category uses cannot be deleted.
 
+  A unit metric (`list ccm_unit_metric`) is a custom efficiency measure such
+  as builds or deployments per day, kept as a time series so perspectives can
+  show cost per unit. A manual metric holds the records you upload; a derived
+  metric is computed from a billing column. Records are read with
+  `list ccm_unit_metric:record <id> --start <time> --end <time>`, and written
+  with `create` or `update` from a file.
+
   ### Nouns
 
   {{nouns}}
@@ -376,6 +383,55 @@ nouns:
         expr: it.id
       - id: name
         expr: it.name
+
+  - noun: ccm_unit_metric
+    short_desc: A custom cost-efficiency metric (cost per build, per deployment, ...) stored as a time series.
+    noun_aliases: [ccm_unit_metrics]
+    fields:
+      - id: id
+        expr: it.metricIdentifier
+      - id: name
+        expr: it.metricName
+        width_max: 50
+      - id: description
+        expr: it.description
+        width_max: 60
+      - id: type
+        expr: it.type
+      - id: aggregation
+        expr: it.defaultAggregation
+      - id: handle_empty_value
+        label: Handle Empty Value
+        expr: it.handleEmptyValue
+      - id: labels
+        expr: 'join(map(keys(it.labels ?? {}), # + "=" + it.labels[#]), ", ")'
+        width_max: 50
+      - id: data_source
+        label: Data Source
+        expr: it.dataSource
+      - id: field_id
+        label: Field ID
+        expr: it.fieldId
+      - id: column_aggregation
+        label: Column Aggregation
+        expr: it.columnAggregation
+      - id: total
+        expr: it.total
+      - id: records
+        expr: len(it.unitMetricRecords ?? [])
+      - id: created
+        expr: epochMs(it.createdAt)
+      - id: updated
+        expr: epochMs(it.lastUpdatedAt)
+
+  - noun: ccm_unit_metric_record
+    short_desc: One time-series point of a unit metric.
+    noun_aliases: [ccm_unit_metric_records]
+    fields:
+      - id: time
+        expr: it.usageTimeStamp
+      - id: value
+        expr: it.value
 
 commands:
   - command: list perspective
@@ -1445,3 +1501,182 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [start, value]
+
+  - command: list ccm_unit_metric
+    verb: list
+    noun: ccm_unit_metric
+    short: List unit metrics
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Only metrics whose name contains this text (case-insensitive). Use a single word; the API reads a space sent as + literally and matches nothing
+      - name: sort
+        description: "Sort field: METRIC_NAME, LAST_UPDATED_AT"
+        completion_values: [METRIC_NAME, LAST_UPDATED_AT]
+      - name: order
+        description: "Sort direction: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+    endpoint:
+      method: GET
+      path: /ccm/api/unit-metric/list
+      query_params:
+        searchKey: flags.search
+        sortType: flags.sort
+        sortOrder: flags.order
+      items_expr: it.data.unitMetrics
+      get_id_expr: it.metricIdentifier
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_index_param: pageNo
+        page_size_param: pageSize
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.data.totalCount
+      columns: [id, name, type, aggregation, labels, updated]
+
+  - command: get ccm_unit_metric
+    verb: get
+    noun: ccm_unit_metric
+    short: "Get a unit metric with its records in a time range: harness get ccm_unit_metric <id> --start <time> --end <time>"
+    long: |
+      --start and --end are ISO 8601 timestamps such as 2026-12-01T00:00:00Z.
+      --bucket groups the records into DAY, WEEK or MONTH buckets using the
+      metric's default aggregation; total is that aggregation over the raw
+      points in the range. Use list ccm_unit_metric:record for the points as rows.
+    handler_type: endpoint
+    flags:
+      - name: start
+        required: true
+        description: Start of the range, ISO 8601 (for example 2026-12-01T00:00:00Z)
+      - name: end
+        required: true
+        description: End of the range, ISO 8601
+      - name: bucket
+        description: "Group records by DAY (default), WEEK or MONTH"
+        completion_values: [DAY, WEEK, MONTH]
+    endpoint:
+      method: GET
+      path: /ccm/api/unit-metric
+      query_params:
+        metricIdentifier: ctx.id
+        startTime: flags.start
+        endTime: flags.end
+        timeTruncGroupBy: flags.bucket
+      item_expr: it.data
+      yaml_pick_expr: it.data
+      fields_subset: [id, name, description, type, aggregation, handle_empty_value, labels, data_source, field_id, column_aggregation, total, records, created, updated]
+
+  - command: list ccm_unit_metric:record
+    verb: list
+    noun: ccm_unit_metric
+    noun_variant: record
+    fields_noun: ccm_unit_metric_record
+    requires_parentid: true
+    parentid_label: metric_id
+    short: "List the records of a unit metric in a time range: harness list ccm_unit_metric:record <id> --start <time> --end <time>"
+    handler_type: endpoint
+    flags:
+      - name: start
+        required: true
+        description: Start of the range, ISO 8601 (for example 2026-12-01T00:00:00Z)
+      - name: end
+        required: true
+        description: End of the range, ISO 8601
+      - name: bucket
+        description: "Group records by DAY (default), WEEK or MONTH"
+        completion_values: [DAY, WEEK, MONTH]
+    endpoint:
+      method: GET
+      path: /ccm/api/unit-metric
+      query_params:
+        metricIdentifier: ctx.parentId
+        startTime: flags.start
+        endTime: flags.end
+        timeTruncGroupBy: flags.bucket
+      items_expr: it.data.unitMetricRecords ?? []
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [time, value]
+
+  - command: create ccm_unit_metric
+    verb: create
+    noun: ccm_unit_metric
+    short: "Create a unit metric from a file: harness create ccm_unit_metric -f metric.yaml"
+    long: |
+      The file holds the metric definition. metricIdentifier and metricName
+      are required; the identifier may contain letters, digits, _ and $ (no
+      hyphens), up to 128 characters. Optional keys: description, labels
+      (a map of strings), defaultAggregation (AVG, MIN, MAX or SUM; default
+      AVG), handleEmptyValue (LEAVE_BLANK, PREVIOUS_VALUE or ZERO) and
+      unitMetricRecords, a list of {value, usageTimeStamp} with timestamps like
+      2026-12-01T00:00:00Z (no fractional seconds).
+
+      A derived metric takes type: DERIVED, dataSource (BILLING, LLM_TRACES or
+      UDP_TEMPLATE), fieldId and columnAggregation instead of records.
+
+        metricIdentifier: builds_per_day
+        metricName: Builds per day
+        unitMetricRecords:
+          - value: 120
+            usageTimeStamp: "2026-12-01T00:00:00Z"
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/unit-metric
+      file_body: required
+      item_expr: it.data
+      text_header: "\nCreated unit metric\n"
+      fields_subset: [id, name, type, aggregation, labels, records, created]
+
+  - command: update ccm_unit_metric
+    verb: update
+    noun: ccm_unit_metric
+    short: "Update a unit metric from a file: harness update ccm_unit_metric <id> -f metric.yaml"
+    long: |
+      The file uses the same keys as create. metricName is required.
+      unitMetricRecords are added to the series, and a record whose
+      usageTimeStamp already exists replaces that point. Omit labels to keep
+      them; send labels: {} to remove them all. The file's metricIdentifier,
+      when present, must match <id>.
+    handler_type: endpoint
+    endpoint:
+      method: PUT
+      path: /ccm/api/unit-metric
+      file_body: required
+      update_body_init:
+        metricIdentifier: ctx.id
+      item_expr: it.data
+      text_header: "\nUpdated unit metric {{ctx.id}}\n"
+      fields_subset: [id, name, type, aggregation, labels, updated]
+
+  - command: delete ccm_unit_metric
+    verb: delete
+    noun: ccm_unit_metric
+    confirm_mode: prompt
+    short: "Delete unit metric records in a time range, or the whole metric: harness delete ccm_unit_metric <id> --start <time> --end <time> | --all"
+    long: |
+      Without --all, --start and --end (ISO 8601) are required and only the
+      records in that range are deleted. With --all the metric and all of its
+      records are deleted and --start/--end are ignored; the API refuses this
+      while a perspective still uses the metric.
+    handler_type: endpoint
+    flags:
+      - name: start
+        description: Start of the range to delete, ISO 8601 (required without --all)
+      - name: end
+        description: End of the range to delete, ISO 8601 (required without --all)
+      - name: all
+        is_bool: true
+        description: Delete the whole metric instead of a range of records
+    endpoint:
+      method: DELETE
+      path: /ccm/api/unit-metric
+      query_params:
+        identifier: ctx.id
+        startTime: flags.start
+        endTime: flags.end
+        deleteCompleteMetric: 'flags.all ? "true" : nil'
+      item_expr: it
+      text_header: "\nDeleted from unit metric {{ctx.id}}\n"
