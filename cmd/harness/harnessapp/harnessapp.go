@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/mod/semver"
 
+	"github.com/harness/cli/v3/modules/aievals"
 	"github.com/harness/cli/v3/modules/ccm"
 	"github.com/harness/cli/v3/modules/ci"
 	"github.com/harness/cli/v3/modules/code"
@@ -87,6 +88,7 @@ func Run(opts Options) {
 		console.PrintError(err.Error())
 		hbase.Exit(1)
 	}
+	aievals.ModuleInit(reg.Module("aievals"))
 	ccm.ModuleInit(reg.Module("ccm"))
 	ci.ModuleInit(reg.Module("ci"))
 	code.ModuleInit(reg.Module("code"))

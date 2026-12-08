@@ -12,6 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/harness/cli/v3/pkg/cmdctx"
+	"github.com/harness/cli/v3/pkg/registry"
 )
 
 //go:embed skill/SKILL.md
@@ -22,6 +25,27 @@ const skillFileName = "SKILL.md"
 // SkillSourcePath is the canonical skill file consumed by the CLI and UI
 // generator. Keeping the source coordinate here lets this slice stand alone.
 const SkillSourcePath = "modules/aievals/skill/SKILL.md"
+
+// ModuleInit registers only skill installation; ai-evals owns all runtime workflows.
+func ModuleInit(reg registry.ModuleRegistrar) {
+	reg.RegisterWorkflow("setup", setupWorkflow)
+}
+
+func setupWorkflow(ctx *cmdctx.Ctx) error {
+	if ctx.Id != "" {
+		return fmt.Errorf("the AI Evals skill does not accept an ID; use --repo or --skill-dir")
+	}
+	repo := cmdctx.GetString(ctx.FlagValues, "repo")
+	if repo == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		repo = wd
+	}
+	_, err := PlaceSkill(repo, cmdctx.GetString(ctx.FlagValues, "skill-dir"), os.Stdout)
+	return err
+}
 
 // SkillText is the versioned static skill embedded in this package.
 func SkillText() string {
