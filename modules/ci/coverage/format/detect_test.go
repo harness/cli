@@ -4,6 +4,8 @@
 package format
 
 import (
+	"bufio"
+	"encoding/json"
 	"errors"
 	"io"
 	"runtime"
@@ -84,6 +86,11 @@ func TestCoverageDetect(t *testing.T) {
 			want:    FormatCoveralls,
 		},
 		{
+			name:    "coveralls key spelled with a unicode escape",
+			content: `{"source\u005ffiles":[]}`,
+			want:    FormatCoveralls,
+		},
+		{
 			name:    "xml declaration before jacoco root",
 			content: `<?xml version="1.0"?><report name="p"></report>`,
 			want:    FormatJacoco,
@@ -121,6 +128,8 @@ func TestCoverageDetect_Unrecognized(t *testing.T) {
 		`{"meta":{"source_files":[]}}`,
 		`{"name":"source_files"}`,
 		`[{"source_files":[]}]`,
+		`{"meta": ,"source_files":[]}`,
+		`{"source_files":[{"name":"a.go","coverage":[1,`,
 		`<root></root>`,
 		"pkg/foo.go:1.1,2.2 1 1\n",
 	} {
@@ -138,6 +147,39 @@ func TestCoverageDetect_ReadErrorIsNotUnrecognized(t *testing.T) {
 			t.Errorf("Detect(%q + read error) error = %v, want wrapped read error", prefix, err)
 		}
 	}
+}
+
+// The Coveralls parser decodes with encoding/json, so detection must accept
+// exactly the objects it decodes that have a top-level source_files key.
+func FuzzCoverageDetectCoverallsJSONMatchesEncodingJSON(f *testing.F) {
+	for _, seed := range []string{
+		`{"source_files":[{"name":"a.go","coverage":[1,null,0]}]}`,
+		`{"source\u005ffiles":[]}`,
+		`{"meta": ,"source_files":[]}`,
+		`{"source_files":[{"na`,
+		`{"a":-0.5e+3,"b":[true,false,null,{}],"source_files":"x\"\\\/\b\f\n\r\t\u00e9"}`,
+		`{"a":01,"source_files":[]}`,
+		`{"a":1.,"source_files":[]}`,
+		`{"a":"` + "\x01" + `","source_files":[]}`,
+		`{"meta":{"source_files":[]}}`,
+		`{"source_files":[]} trailing`,
+		`{"source_files":[],}`,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		if !strings.HasPrefix(in, "{") {
+			t.Skip()
+		}
+		var obj map[string]json.RawMessage
+		hasKey := false
+		if err := json.NewDecoder(strings.NewReader(in)).Decode(&obj); err == nil {
+			_, hasKey = obj["source_files"]
+		}
+		if got := detectCoverallsJSON(bufio.NewReader(strings.NewReader(in))); got != hasKey {
+			t.Fatalf("detectCoverallsJSON(%q) = %v, encoding/json says %v", in, got, hasKey)
+		}
+	})
 }
 
 type repeatByteReader byte
