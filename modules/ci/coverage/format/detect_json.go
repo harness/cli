@@ -6,6 +6,7 @@ package format
 import (
 	"bufio"
 	"errors"
+	"io"
 	"unicode/utf8"
 )
 
@@ -14,18 +15,22 @@ const maxJSONDepth = 10000
 
 var errJSONSyntax = errors.New("invalid JSON")
 
-// detectCoverallsJSON reports whether the report's first JSON value is a
-// valid object with a top-level source_files key, which is what the
-// Coveralls parser decodes. It validates byte by byte because encoding/json
-// buffers whole tokens, so a huge string would make memory grow with the
-// report.
+// detectCoverallsJSON reports whether the whole report is a single valid
+// JSON object with a top-level source_files key. It validates byte by byte
+// because encoding/json buffers whole tokens, so a huge string would make
+// memory grow with the report.
 func detectCoverallsJSON(br *bufio.Reader) bool {
 	s := jsonScanner{br: br}
 	if b, err := s.next(); err != nil || b != '{' {
 		return false
 	}
-	found, err := s.object(true)
-	return err == nil && found
+	if found, err := s.object(true); err != nil || !found {
+		return false
+	}
+	// The Coveralls parser decodes only the first value, so trailing data
+	// such as a second concatenated report would be silently dropped.
+	_, err := s.next()
+	return errors.Is(err, io.EOF)
 }
 
 type jsonScanner struct {
@@ -58,11 +63,11 @@ func (s *jsonScanner) value(b byte) error {
 		_, err := s.string("")
 		return err
 	case b == 't':
-		return s.literal("rue")
+		return s.literal("true")
 	case b == 'f':
-		return s.literal("alse")
+		return s.literal("false")
 	case b == 'n':
-		return s.literal("ull")
+		return s.literal("null")
 	case b == '-' || isDigit(b):
 		return s.number(b)
 	}
@@ -226,13 +231,14 @@ func (s *jsonScanner) escape() (byte, error) {
 	return 0, errJSONSyntax
 }
 
-func (s *jsonScanner) literal(rest string) error {
-	for i := range len(rest) {
+// literal consumes the rest of word after its already-read first byte.
+func (s *jsonScanner) literal(word string) error {
+	for i := 1; i < len(word); i++ {
 		b, err := s.br.ReadByte()
 		if err != nil {
 			return err
 		}
-		if b != rest[i] {
+		if b != word[i] {
 			return errJSONSyntax
 		}
 	}
@@ -282,7 +288,7 @@ func (s *jsonScanner) number(b byte) error {
 		if !isDigit(b) {
 			return errJSONSyntax
 		}
-		if b, err = s.digits(); err != nil {
+		if _, err = s.digits(); err != nil {
 			return err
 		}
 	}

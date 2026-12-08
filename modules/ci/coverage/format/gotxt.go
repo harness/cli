@@ -50,10 +50,6 @@ func (p *gotxtParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 		line := scanner.Text()
 		if first {
 			first = false
-			// Detect strips a leading UTF-8 BOM for format sniffing, but Parse
-			// re-reads the original file; strip here so BOM-prefixed profiles
-			// still satisfy the mode: header check.
-			line = strings.TrimPrefix(line, "\uFEFF")
 			if !strings.HasPrefix(line, "mode:") {
 				return nil, fmt.Errorf("bad go coverage profile: first line must start with \"mode:\", got %q", line)
 			}

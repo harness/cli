@@ -21,15 +21,14 @@ var ErrUnrecognizedFormat = errors.New("unrecognized coverage report format")
 var (
 	utf8BOM         = []byte("\uFEFF")
 	goModePrefix    = []byte("mode:")
-	lcovEndOfRecord = []byte("end_of_record")
 	lcovRecordEnd   = []byte("\nend_of_record")
+	lcovEndOfRecord = lcovRecordEnd[1:]
 )
 
-// Detect identifies the coverage report format from its contents.
-// Matching follows the Codecov worker approach: inspect the whole report
-// body (XML root tag with extra checks, JSON keys, or text markers) and pick
-// the first supported format that matches. The filename is never used.
-// The report is streamed, so memory stays constant regardless of its size.
+// Detect identifies the coverage report format from its contents, following
+// the Codecov worker's rules (XML root element, Coveralls JSON key, Go mode
+// header, LCOV end_of_record marker). The filename is never used. The report
+// is streamed, so memory stays constant regardless of its size.
 func Detect(r io.Reader) (string, error) {
 	src := &readErrRecorder{r: r}
 	format, ok := detect(bufio.NewReaderSize(src, detectChunkSize))
@@ -58,29 +57,37 @@ func (e *readErrRecorder) Read(p []byte) (int, error) {
 }
 
 func detect(br *bufio.Reader) (string, bool) {
-	if bom, _ := br.Peek(len(utf8BOM)); bytes.Equal(bom, utf8BOM) {
-		_, _ = br.Discard(len(utf8BOM))
+	discardBOM(br)
+	// gotxtParser requires mode: at the very start, so don't skip space first.
+	if head, _ := br.Peek(len(goModePrefix)); bytes.Equal(head, goModePrefix) {
+		return FormatGo, true
 	}
 	if err := skipLeadingSpace(br); err != nil {
 		return "", false
 	}
 
-	head, _ := br.Peek(len(goModePrefix))
-	switch {
-	case head[0] == '{':
+	first, _ := br.Peek(1)
+	switch first[0] {
+	case '{':
 		if detectCoverallsJSON(br) {
 			return FormatCoveralls, true
 		}
-	case head[0] == '<':
+	case '<':
 		return detectXML(br)
-	case bytes.HasPrefix(head, goModePrefix):
-		return FormatGo, true
-	case head[0] != '[':
+	case '[':
+		// No supported format is a JSON array; skip the full LCOV scan.
+	default:
 		if containsLCOVRecord(br) {
 			return FormatLCOV, true
 		}
 	}
 	return "", false
+}
+
+func discardBOM(br *bufio.Reader) {
+	if bom, _ := br.Peek(len(utf8BOM)); bytes.Equal(bom, utf8BOM) {
+		_, _ = br.Discard(len(utf8BOM))
+	}
 }
 
 func skipLeadingSpace(br *bufio.Reader) error {
@@ -97,9 +104,9 @@ func skipLeadingSpace(br *bufio.Reader) error {
 	}
 }
 
-// detectXML walks parsers in Codecov order for the formats we support:
-// Clover (coverage + clover/generated marker or <project>/<file> child),
-// JaCoCo (report), Cobertura (coverage|scoverage with packages/sources shape).
+// detectXML classifies by root element: <report> is JaCoCo; <coverage> is
+// Clover when it carries a clover/generated attribute or a Clover-only first
+// child, otherwise Cobertura; <scoverage> is Cobertura.
 func detectXML(r io.Reader) (string, bool) {
 	dec := xml.NewDecoder(r)
 	root, ok := nextXMLStart(dec)
@@ -108,20 +115,13 @@ func detectXML(r io.Reader) (string, bool) {
 	}
 	switch root.Name.Local {
 	case "coverage":
-		// Codecov-style: clover= selects Clover; PHPUnit/OpenClover also set
-		// generated=. A bare <project> child is Clover's document shape;
-		// <packages>/<sources> is Cobertura's.
 		if xmlAttr(root, "clover") != "" || xmlAttr(root, "generated") != "" {
 			return FormatClover, true
 		}
 		if child, ok := nextXMLStart(dec); ok {
 			switch child.Name.Local {
-			case "project", "file":
-				// Clover may nest files under <project> or place <file>
-				// directly under <coverage> (see cloverParser).
+			case "project", "testproject", "file":
 				return FormatClover, true
-			case "packages", "sources":
-				return FormatCobertura, true
 			}
 		}
 		return FormatCobertura, true

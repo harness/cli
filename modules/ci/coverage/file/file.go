@@ -6,6 +6,7 @@ package file
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,10 +23,8 @@ type File struct {
 	Format   string
 }
 
-// discoveryPatterns lists well-known report basenames/suffixes used only to
-// find candidate paths during auto-discovery. Format selection always reads
-// file contents (see resolveCoverageFile); TI Runner and empty LCOV files are
-// the filename-only exceptions because their contents can't identify them.
+// discoveryPatterns are path suffixes that make a file an auto-discovery
+// candidate. They never pick the format; resolveCoverageFile does that.
 var discoveryPatterns = []string{
 	"coverage.out",
 	"cover.out",
@@ -50,11 +49,11 @@ const largeReportWarnBytes = 100 << 20
 
 var formatLanguage = map[string]string{
 	format.FormatGo:        "Golang",
-	format.FormatLCOV:      "LCOV",
+	format.FormatLCOV:      "JavaScript/TypeScript/C/C++",
 	format.FormatJacoco:    "Java/Kotlin",
 	format.FormatClover:    "PHP/Java/JavaScript",
-	format.FormatCobertura: "Cobertura",
-	format.FormatCoveralls: "Coveralls",
+	format.FormatCobertura: "Java/Python/C#/C++/JavaScript/Scala",
+	format.FormatCoveralls: "JavaScript/TypeScript/Ruby/Python",
 	format.FormatTIRunner:  "TI Runner",
 }
 
@@ -109,14 +108,12 @@ var skipDirs = map[string]bool{
 	".nuxt":  true,
 }
 
-// Lookup discovers coverage report files. With explicit files it
-// validates each exists and recognizes the report from its contents
-// (or a TI Runner filename), erroring otherwise. With none, it searches
-// searchDirs non-recursively, then those same dirs nested one level
-// inside each top-level subdirectory (multi-module layouts), falling
-// back to a full recursive walk only if both find nothing. Auto-discovery
-// still uses well-known names to locate candidates; parser selection for
-// every accepted path is content-based.
+// Lookup discovers coverage report files and picks each one's format from
+// its contents. With explicit files it requires each to exist and skips
+// those with an unrecognized format, erroring if none remain. With none, it
+// searches searchDirs non-recursively, then those same dirs nested one level
+// inside each top-level subdirectory (multi-module layouts), falling back to
+// a full recursive walk only if both find nothing.
 func Lookup(files ...string) ([]File, error) {
 	hlog.Debug("looking up coverage files", "explicit", files)
 
@@ -126,28 +123,26 @@ func Lookup(files ...string) ([]File, error) {
 		if !isDiscoveryCandidate(path) {
 			return
 		}
-		coverageFile, ok, err := resolveCoverageFile(path)
+		coverageFile, err := resolveCoverageFile(path)
 		if err != nil {
 			hlog.Warn("skipping coverage candidate", "path", path, "err", err)
 			return
 		}
-		if ok {
-			found = append(found, coverageFile)
-		}
+		found = append(found, coverageFile)
 	}
 
 	if len(files) > 0 {
 		var missingFiles []string
 		for _, file := range files {
-			if _, err := os.Stat(file); os.IsNotExist(err) {
+			coverageFile, err := resolveCoverageFile(file)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
 				missingFiles = append(missingFiles, file)
-				continue
-			}
-			coverageFile, ok, err := resolveCoverageFile(file)
-			if err != nil {
+			case errors.Is(err, format.ErrUnrecognizedFormat):
+				hlog.Warn("skipping coverage file", "path", file, "err", err)
+			case err != nil:
 				return nil, fmt.Errorf("reading coverage file %s: %w", file, err)
-			}
-			if ok {
+			default:
 				found = append(found, coverageFile)
 			}
 		}
@@ -257,61 +252,50 @@ func Lookup(files ...string) ([]File, error) {
 	return found, nil
 }
 
-func resolveCoverageFile(path string) (File, bool, error) {
+// resolveCoverageFile returns format.ErrUnrecognizedFormat when the file was
+// read but matched no supported format.
+func resolveCoverageFile(path string) (File, error) {
 	// Stat before Open: opening a FIFO without a writer blocks forever.
 	info, err := os.Stat(path)
 	if err != nil {
-		return File{}, false, err
+		return File{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return File{}, false, fmt.Errorf("not a regular file")
+		return File{}, errors.New("not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return File{}, err
 	}
 	// nyc and similar tools write an empty lcov.info when nothing was
 	// instrumented; with no contents to detect, fall back to the name.
 	if info.Size() == 0 && isLCOVName(path) {
-		return File{
-			Path:     path,
-			Language: languageFor(format.FormatLCOV),
-			Format:   format.FormatLCOV,
-		}, true, nil
-	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		return File{}, false, err
+		_ = f.Close()
+		return newFile(path, format.FormatLCOV), nil
 	}
 	detected, err := format.Detect(f)
 	_ = f.Close()
-	if err != nil && !errors.Is(err, format.ErrUnrecognizedFormat) {
-		return File{}, false, err
-	}
-	if err == nil {
+	switch {
+	case err == nil:
 		if info.Size() >= largeReportWarnBytes {
 			hlog.Warn("large coverage report; if the step is OOM-killed, raise its memory limit",
 				"path", path, "size_mib", info.Size()>>20)
 		}
-		return File{
-			Path:     path,
-			Language: languageFor(detected),
-			Format:   detected,
-		}, true, nil
+		return newFile(path, detected), nil
+	case errors.Is(err, format.ErrUnrecognizedFormat) && isTIRunnerName(path):
+		return newFile(path, format.FormatTIRunner), nil
+	default:
+		return File{}, err
 	}
+}
 
-	if isTIRunnerName(path) {
-		return File{
-			Path:     path,
-			Language: formatLanguage[format.FormatTIRunner],
-			Format:   format.FormatTIRunner,
-		}, true, nil
-	}
-
-	return File{}, false, nil
+func newFile(path, formatName string) File {
+	return File{Path: path, Language: formatLanguage[formatName], Format: formatName}
 }
 
 func isDiscoveryCandidate(path string) bool {
-	base := filepath.Base(path)
 	for _, pattern := range discoveryPatterns {
-		if strings.HasSuffix(path, pattern) || base == pattern {
+		if strings.HasSuffix(path, pattern) {
 			return true
 		}
 	}
@@ -319,20 +303,11 @@ func isDiscoveryCandidate(path string) bool {
 }
 
 func isLCOVName(path string) bool {
-	base := filepath.Base(path)
-	return strings.HasSuffix(base, "lcov.info") || strings.HasSuffix(base, "coverage.info")
+	return strings.HasSuffix(path, "lcov.info") || strings.HasSuffix(path, "coverage.info")
 }
 
 func isTIRunnerName(path string) bool {
-	base := filepath.Base(path)
-	return base == "_tiRunner.json" || strings.HasSuffix(base, "_tiRunner.json")
-}
-
-func languageFor(formatName string) string {
-	if language, ok := formatLanguage[formatName]; ok {
-		return language
-	}
-	return formatName
+	return strings.HasSuffix(path, "_tiRunner.json")
 }
 
 func logFoundFiles(where string, found []File) {

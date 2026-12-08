@@ -4,6 +4,7 @@
 package format
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"iter"
@@ -54,20 +55,34 @@ const (
 // NewParser returns the Parser for format, one of the
 // format* constants.
 func NewParser(format string) (Parser, error) {
+	var p Parser
 	switch format {
 	case FormatGo:
-		return newGotxtParser(), nil
+		p = newGotxtParser()
 	case FormatLCOV:
-		return newLcovParser(), nil
+		p = newLcovParser()
 	case FormatJacoco:
-		return newJacocoParser(), nil
+		p = newJacocoParser()
 	case FormatClover:
-		return newCloverParser(), nil
+		p = newCloverParser()
 	case FormatCobertura:
-		return newCoberturaParser(), nil
+		p = newCoberturaParser()
 	case FormatCoveralls:
-		return newCoverallsParser(), nil
+		p = newCoverallsParser()
 	default:
 		return nil, fmt.Errorf("unsupported coverage format: %s", format)
 	}
+	return bomSkippingParser{p}, nil
+}
+
+// bomSkippingParser drops a leading UTF-8 BOM, which Detect also ignores,
+// so a report Detect accepts doesn't fail or lose its first line in Parse.
+type bomSkippingParser struct {
+	Parser
+}
+
+func (p bomSkippingParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
+	br := bufio.NewReader(reader)
+	discardBOM(br)
+	return p.Parser.Parse(br)
 }

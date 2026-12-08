@@ -123,6 +123,28 @@ func TestCoverageLookup_Phase2point5MultiModule(t *testing.T) {
 	}
 }
 
+func TestCoverageLookup_UnrecognizedCandidateDoesNotStopSearch(t *testing.T) {
+	tempDir := t.TempDir()
+	chdir(t, tempDir)
+
+	if err := os.WriteFile(filepath.Join(tempDir, "coverage.out"), []byte("not a report"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	nested := filepath.Join(tempDir, "module", "coverage")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+	writeSample(t, filepath.Join(nested, "jacoco.xml"), format.FormatJacoco)
+
+	found, err := Lookup()
+	if err != nil {
+		t.Fatalf("Lookup() error = %v", err)
+	}
+	if len(found) != 1 || found[0].Format != format.FormatJacoco {
+		t.Errorf("found = %+v, want only the nested jacoco.xml", found)
+	}
+}
+
 func TestCoverageLookup_Phase3RecursiveFallback(t *testing.T) {
 	tempDir := t.TempDir()
 	chdir(t, tempDir)

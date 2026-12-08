@@ -56,6 +56,11 @@ func TestCoverageDetect(t *testing.T) {
 			want:    FormatClover,
 		},
 		{
+			name:    "clover testproject first child without attrs",
+			content: `<coverage><testproject></testproject><project><file name="a.php"><line num="1" type="stmt" count="1"/></file></project></coverage>`,
+			want:    FormatClover,
+		},
+		{
 			name:    "lcov end_of_record",
 			content: "SF:a.go\nDA:1,1\nend_of_record\n",
 			want:    FormatLCOV,
@@ -125,8 +130,11 @@ func TestCoverageDetect_Unrecognized(t *testing.T) {
 		`[{"source_files":[]}]`,
 		`{"meta": ,"source_files":[]}`,
 		`{"source_files":[{"name":"a.go","coverage":[1,`,
+		`{"source_files":[]}{"source_files":[]}`,
 		`<root></root>`,
 		"pkg/foo.go:1.1,2.2 1 1\n",
+		"\nmode: set\nfoo.go:1.1,2.2 1 1\n",
+		"  mode: set\nfoo.go:1.1,2.2 1 1\n",
 	} {
 		if _, err := Detect(strings.NewReader(content)); !errors.Is(err, ErrUnrecognizedFormat) {
 			t.Errorf("Detect(%q) error = %v, want ErrUnrecognizedFormat", content, err)
@@ -144,8 +152,8 @@ func TestCoverageDetect_ReadErrorIsNotUnrecognized(t *testing.T) {
 	}
 }
 
-// The Coveralls parser decodes with encoding/json, so detection must accept
-// exactly the objects it decodes that have a top-level source_files key.
+// Like Codecov's orjson.loads check, detection must accept exactly the
+// documents json.Unmarshal decodes as one object with a source_files key.
 func FuzzCoverageDetectCoverallsJSONMatchesEncodingJSON(f *testing.F) {
 	for _, seed := range []string{
 		`{"source_files":[{"name":"a.go","coverage":[1,null,0]}]}`,
@@ -158,6 +166,8 @@ func FuzzCoverageDetectCoverallsJSONMatchesEncodingJSON(f *testing.F) {
 		`{"a":"` + "\x01" + `","source_files":[]}`,
 		`{"meta":{"source_files":[]}}`,
 		`{"source_files":[]} trailing`,
+		`{"source_files":[]}{"source_files":[]}`,
+		"{\"source_files\":[]}\n\t ",
 		`{"source_files":[],}`,
 	} {
 		f.Add(seed)
@@ -168,7 +178,7 @@ func FuzzCoverageDetectCoverallsJSONMatchesEncodingJSON(f *testing.F) {
 		}
 		var obj map[string]json.RawMessage
 		hasKey := false
-		if err := json.NewDecoder(strings.NewReader(in)).Decode(&obj); err == nil {
+		if err := json.Unmarshal([]byte(in), &obj); err == nil {
 			_, hasKey = obj["source_files"]
 		}
 		if got := detectCoverallsJSON(bufio.NewReader(strings.NewReader(in))); got != hasKey {
@@ -186,6 +196,8 @@ func (r repeatByteReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// TotalAlloc is process-wide, so this test is only reliable while no test
+// in this package calls t.Parallel.
 func TestCoverageDetect_HugeJSONStringUsesConstantMemory(t *testing.T) {
 	const padBytes = 64 << 20
 	report := io.MultiReader(
