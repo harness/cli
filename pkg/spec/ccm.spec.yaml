@@ -1691,21 +1691,38 @@ commands:
     verb: delete
     noun: ccm_unit_metric
     confirm_mode: prompt
-    short: "Delete unit metric records in a time range, or the whole metric: harness delete ccm_unit_metric <id> --start <time> --end <time> | --all"
+    short: "Delete a unit metric and all of its records: harness delete ccm_unit_metric <id>"
     long: |
-      Without --all, --start and --end (ISO 8601) are required and only the
-      records in that range are deleted. With --all the metric and all of its
-      records are deleted and --start/--end are ignored; the API refuses this
-      while a perspective still uses the metric.
+      Deletes the metric and all of its records. The API refuses this while a
+      perspective still uses the metric. To delete only the records in a time
+      range, use delete ccm_unit_metric:record.
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/unit-metric
+      query_params:
+        identifier: ctx.id
+        deleteCompleteMetric: '"true"'
+      item_expr: it
+      text_header: "\nDeleted unit metric {{ctx.id}}\n"
+
+  - command: delete ccm_unit_metric:record
+    verb: delete
+    noun: ccm_unit_metric
+    noun_variant: record
+    confirm_mode: prompt
+    short: "Delete the records of a unit metric in a time range: harness delete ccm_unit_metric:record <id> --start <time> --end <time>"
+    long: |
+      Deletes only the records between --start and --end (ISO 8601, such as
+      2026-12-01T00:00:00Z); the metric itself is kept.
     handler_type: endpoint
     flags:
       - name: start
-        description: Start of the range to delete, ISO 8601 (required without --all)
+        required: true
+        description: Start of the range to delete, ISO 8601
       - name: end
-        description: End of the range to delete, ISO 8601 (required without --all)
-      - name: all
-        is_bool: true
-        description: Delete the whole metric instead of a range of records
+        required: true
+        description: End of the range to delete, ISO 8601
     endpoint:
       method: DELETE
       path: /ccm/api/unit-metric
@@ -1713,6 +1730,5 @@ commands:
         identifier: ctx.id
         startTime: flags.start
         endTime: flags.end
-        deleteCompleteMetric: 'flags.all ? "true" : nil'
       item_expr: it
-      text_header: "\nDeleted from unit metric {{ctx.id}}\n"
+      text_header: "\nDeleted records from unit metric {{ctx.id}}\n"
