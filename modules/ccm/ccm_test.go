@@ -6,6 +6,8 @@ package ccm
 import (
 	"reflect"
 	"testing"
+
+	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
 func TestBudgetUpdateBody(t *testing.T) {
@@ -42,4 +44,29 @@ func TestBudgetUpdateBody(t *testing.T) {
 			t.Fatal("want error")
 		}
 	})
+}
+
+func TestGroupAmountIDs(t *testing.T) {
+	flags := func(budgets, groups []string) *cmdctx.Ctx {
+		return &cmdctx.Ctx{FlagValues: map[string]any{"budget-id": budgets, "group-id": groups}}
+	}
+	tests := []struct {
+		name    string
+		ctx     *cmdctx.Ctx
+		want    []string
+		wantErr bool
+	}{
+		{"budgets only", flags([]string{"a", "b"}, nil), []string{"a", "b"}, false},
+		{"groups only", flags(nil, []string{"g"}), []string{"g"}, false},
+		{"both is rejected", flags([]string{"a"}, []string{"g"}), nil, true},
+		{"neither is rejected", flags(nil, nil), nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := groupAmountIDs(tt.ctx)
+			if (err != nil) != tt.wantErr || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %v, %v", got, err)
+			}
+		})
+	}
 }

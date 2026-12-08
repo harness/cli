@@ -42,6 +42,12 @@ help_text: |
     harness execute evaluation:run <eval_id>
     harness list eval_run <eval_id>
 
+  ### Onboarding
+
+  Enable this hidden module with `harness install module aievals`, then use
+  `configure eval_onboarding:skill` to install the skill. The skill invokes
+  the pinned `ai-evals` runner directly for metrics, staging, runs, and upload.
+
   ### Nouns
 
   {{nouns}}
@@ -540,6 +546,27 @@ nouns:
         expr: it.warnings
 
 commands:
+  # ── eval_onboarding ───────────────────────────────────────────────────────────
+
+  - command: configure eval_onboarding:skill
+    verb: configure
+    noun: eval_onboarding
+    noun_variant: skill
+    no_id: true
+    no_auth: true
+    short: Write or print the AI Evals skill
+    long: |
+      Writes the AI Evals skill to an explicit or detected coding-agent
+      directory, or to stdout when neither is available. Does not scan the
+      repository and does not write .harness/evals files.
+    handler_type: workflow
+    workflow_id: setup
+    flags:
+      - name: repo
+        description: Repository root used to detect a coding-agent skills directory (default current directory)
+      - name: skill-dir
+        description: Explicit file or directory for the AI Evals skill
+
   # ── eval_dataset ──────────────────────────────────────────────────────────────
 
   - command: list eval_dataset
