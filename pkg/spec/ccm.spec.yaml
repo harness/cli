@@ -288,6 +288,43 @@ nouns:
         expr: it.customAlertMessage
         mutable_path: customAlertMessage
 
+  - noun: ccm_budget_group_summary
+    short_desc: A budget or budget group row from the combined summary.
+    noun_aliases: [ccm_budget_group_summaries]
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: kind
+        expr: 'it.budgetGroup ? "group" : "budget"'
+      - id: period
+        expr: it.period
+      - id: amount
+        expr: it.budgetAmount
+      - id: actual_cost
+        label: Actual Cost
+        expr: it.actualCost
+      - id: forecast_cost
+        label: Forecast Cost
+        expr: it.forecastCost
+      - id: cascade_type
+        label: Cascade Type
+        expr: it.cascadeType
+      - id: parent_id
+        label: Parent ID
+        expr: it.parentId
+
+  - noun: ccm_budget_group_amount
+    short_desc: Total budgeted amount of the given budgets or groups for one period.
+    noun_aliases: [ccm_budget_group_amounts]
+    fields:
+      - id: start
+        expr: epochMs(it.time)
+      - id: value
+        expr: it.value
+
 commands:
   - command: list perspective
     verb: list
@@ -1138,3 +1175,57 @@ commands:
       item_expr: '{"id": ctx.id}'
       text_header: "\nUpdated budget group {{ctx.id}}\n"
       fields_subset: [id]
+
+  - command: list ccm_budget_group:summary
+    verb: list
+    noun: ccm_budget_group
+    noun_variant: summary
+    fields_noun: ccm_budget_group_summary
+    short: "List budgets and budget groups together: harness list ccm_budget_group:summary [--show-all] [--group-id <id>]"
+    handler_type: endpoint
+    flags:
+      - name: show-all
+        is_bool: true
+        description: Include budgets and groups nested inside other groups
+      - name: group-id
+        description: Only the children of this budget group (an unknown id returns the top-level list)
+    endpoint:
+      method: GET
+      path: /ccm/api/budgetGroups/summary
+      query_params:
+        showAllEntities: 'flags["show-all"] ? "true" : "false"'
+        budgetGroupId: flags["group-id"]
+      items_expr: it.data
+      get_id_expr: it.id
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, kind, period, amount, actual_cost, forecast_cost, cascade_type, parent_id]
+
+  - command: list ccm_budget_group:aggregated_amount
+    verb: list
+    noun: ccm_budget_group
+    noun_variant: aggregated_amount
+    fields_noun: ccm_budget_group_amount
+    no_id: true
+    short: "Sum the budgeted amount of budgets or groups: harness list ccm_budget_group:aggregated_amount --budget-id <id> | --group-id <id>"
+    handler_type: endpoint
+    flags:
+      - name: budget-id
+        is_multi: true
+        comma_separated: true
+        description: Budget ids to sum (repeatable or comma-separated); not with --group-id
+      - name: group-id
+        is_multi: true
+        comma_separated: true
+        description: Budget group ids to sum (repeatable or comma-separated); not with --budget-id
+    endpoint:
+      method: POST
+      path: /ccm/api/budgetGroups/aggregatedAmount
+      body_fn: ccm_budget_group_amount_body
+      query_params:
+        areChildEntitiesBudgets: 'len(flags["budget-id"] ?? []) > 0 ? "true" : "false"'
+      items_expr: it.data
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [start, value]
