@@ -213,6 +213,35 @@ func TestCoverageLookup_StrictValidation(t *testing.T) {
 	}
 }
 
+func TestCoverageLookup_EmptyFileFallsBackToLCOVNameOnly(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		isLCOV bool
+	}{
+		{"lcov.info", true},
+		{"coverage.info", true},
+		{"coverage.out", false},
+		{"report.info", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tt.name)
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				t.Fatalf("WriteFile() error = %v", err)
+			}
+			found, err := Lookup(path)
+			if !tt.isLCOV {
+				if err == nil || !strings.Contains(err.Error(), "no valid coverage files found") {
+					t.Fatalf("Lookup() = %+v, %v, want empty %s rejected", found, err, tt.name)
+				}
+				return
+			}
+			if err != nil || len(found) != 1 || found[0].Format != format.FormatLCOV {
+				t.Fatalf("Lookup() = %+v, %v, want empty %s as lcov", found, err, tt.name)
+			}
+		})
+	}
+}
+
 func TestCoverageLookup_ContentNotFilename(t *testing.T) {
 	tests := []struct {
 		name     string

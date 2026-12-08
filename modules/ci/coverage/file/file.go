@@ -24,8 +24,8 @@ type File struct {
 
 // discoveryPatterns lists well-known report basenames/suffixes used only to
 // find candidate paths during auto-discovery. Format selection always reads
-// file contents (see resolveCoverageFile); TI Runner is the filename-only
-// exception because it has no content detector yet.
+// file contents (see resolveCoverageFile); TI Runner and empty LCOV files are
+// the filename-only exceptions because their contents can't identify them.
 var discoveryPatterns = []string{
 	"coverage.out",
 	"cover.out",
@@ -128,7 +128,7 @@ func Lookup(files ...string) ([]File, error) {
 		}
 		coverageFile, ok, err := resolveCoverageFile(path)
 		if err != nil {
-			hlog.Debug("skipping coverage candidate", "path", path, "err", err)
+			hlog.Warn("skipping coverage candidate", "path", path, "err", err)
 			return
 		}
 		if ok {
@@ -266,6 +266,15 @@ func resolveCoverageFile(path string) (File, bool, error) {
 	if !info.Mode().IsRegular() {
 		return File{}, false, fmt.Errorf("not a regular file")
 	}
+	// nyc and similar tools write an empty lcov.info when nothing was
+	// instrumented; with no contents to detect, fall back to the name.
+	if info.Size() == 0 && isLCOVName(path) {
+		return File{
+			Path:     path,
+			Language: languageFor(format.FormatLCOV),
+			Format:   format.FormatLCOV,
+		}, true, nil
+	}
 
 	f, err := os.Open(path)
 	if err != nil {
@@ -307,6 +316,11 @@ func isDiscoveryCandidate(path string) bool {
 		}
 	}
 	return false
+}
+
+func isLCOVName(path string) bool {
+	base := filepath.Base(path)
+	return strings.HasSuffix(base, "lcov.info") || strings.HasSuffix(base, "coverage.info")
 }
 
 func isTIRunnerName(path string) bool {
