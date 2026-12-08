@@ -33,6 +33,13 @@ help_text: |
   `list ccm_unit_metric:record <id> --start-time <time> --end-time <time>`, and written
   with `create` or `update` from a file.
 
+  An anomaly (`list ccm_anomaly`) is a detected cost spike on a resource, with
+  its actual and expected spend. `get ccm_anomaly <id>` shows one, `list
+  ccm_anomaly:resource <id>` the resources behind it and `list
+  ccm_anomaly:cost_series <id>` its daily cost. Mark one as a true or false
+  anomaly with `update ccm_anomaly:feedback`. Times are dates (2026-12-01,
+  UTC) or RFC 3339.
+
   ### Nouns
 
   {{nouns}}
@@ -1986,3 +1993,25 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [time, cost, anomalous_cost]
+
+  - command: update ccm_anomaly:feedback
+    verb: update
+    noun: ccm_anomaly
+    noun_variant: feedback
+    short: "Mark an anomaly as true or false: harness update ccm_anomaly:feedback <id> --feedback FALSE_ANOMALY"
+    handler_type: endpoint
+    flags:
+      - name: feedback
+        required: true
+        description: "TRUE_ANOMALY, TRUE_EXPECTED_ANOMALY, FALSE_ANOMALY or NOT_RESPONDED"
+        completion_values: [TRUE_ANOMALY, TRUE_EXPECTED_ANOMALY, FALSE_ANOMALY, NOT_RESPONDED]
+    endpoint:
+      method: PUT
+      path: /ccm/api/anomaly/v2/update/feedback
+      validators_endpoint: [ccm_anomaly_exists]
+      query_params:
+        anomalyId: ctx.id
+        feedback: flags.feedback
+      item_expr: '{"id": ctx.id}'
+      text_header: "\nSet feedback {{flags.feedback}} on anomaly {{ctx.id}}\n"
+      fields_subset: [id]

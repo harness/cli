@@ -25,6 +25,7 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterBodyFn(groupAmountBodyFnID, groupAmountBody)
 	reg.RegisterBodyFn(costCategoryParentIdsBodyFnID, costCategoryParentIdsBody)
 	reg.RegisterEndpointValidatorFn(anomalyWindowValidatorID, anomalyWindow)
+	reg.RegisterEndpointValidatorFn(anomalyExistsValidatorID, anomalyExists)
 }
 
 func budgetUpdateBody(_ *cmdctx.Ctx, body any) (any, error) {

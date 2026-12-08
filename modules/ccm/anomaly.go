@@ -7,10 +7,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
-const anomalyWindowValidatorID = "ccm_anomaly_window"
+const (
+	anomalyWindowValidatorID = "ccm_anomaly_window"
+	anomalyExistsValidatorID = "ccm_anomaly_exists"
+)
 
 // anomalyWindow rejects what the list body expression would silently drop: an
 // unparseable time leaves the request on the default 30-day window.
@@ -41,4 +45,17 @@ func parseAnomalyTime(v string) (time.Time, error) {
 		return t, nil
 	}
 	return time.Parse(time.RFC3339, v)
+}
+
+// anomalyExists stops a feedback write on an unknown id: the API answers 200 with
+// data=false, which the CLI would otherwise report as success.
+func anomalyExists(ctx *cmdctx.Ctx, _ cmdctx.EndpointRequest) error {
+	raw, _, err := client.New(ctx).Get("/ccm/api/anomaly/v2/drill-down", map[string]string{"anomalyId": ctx.Id})
+	if err != nil {
+		return err
+	}
+	if m, ok := raw.(map[string]any); !ok || m["data"] == nil {
+		return fmt.Errorf("anomaly %q not found", ctx.Id)
+	}
+	return nil
 }
