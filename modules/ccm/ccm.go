@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	budgetUpdateBodyFnID = "ccm_budget_update_body"
-	groupAmountBodyFnID  = "ccm_budget_group_amount_body"
+	budgetUpdateBodyFnID          = "ccm_budget_update_body"
+	groupAmountBodyFnID           = "ccm_budget_group_amount_body"
+	costCategoryParentIdsBodyFnID = "ccm_cost_category_parent_ids_body"
 )
 
 // PUT /budgets/{id} answers 500 when the derived scope keys that GET returns are sent back.
@@ -22,6 +23,7 @@ var budgetScopeDerivedKeys = []string{"entityIds", "entityNames", "budgetScopeTy
 func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterBodyTransformFn(budgetUpdateBodyFnID, budgetUpdateBody)
 	reg.RegisterBodyFn(groupAmountBodyFnID, groupAmountBody)
+	reg.RegisterBodyFn(costCategoryParentIdsBodyFnID, costCategoryParentIdsBody)
 }
 
 func budgetUpdateBody(_ *cmdctx.Ctx, body any) (any, error) {
@@ -59,4 +61,8 @@ func groupAmountIDs(ctx *cmdctx.Ctx) ([]string, error) {
 		return groups, nil
 	}
 	return nil, fmt.Errorf("one of --budget-id or --group-id is required")
+}
+
+func costCategoryParentIdsBody(ctx *cmdctx.Ctx) (any, error) {
+	return []string{ctx.ParentId}, nil
 }
