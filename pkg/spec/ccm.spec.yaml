@@ -30,7 +30,7 @@ help_text: |
   as builds or deployments per day, kept as a time series so perspectives can
   show cost per unit. A manual metric holds the records you upload; a derived
   metric is computed from a billing column. Records are read with
-  `list ccm_unit_metric:record <id> --start <time> --end <time>`, and written
+  `list ccm_unit_metric:record <id> --start-time <time> --end-time <time>`, and written
   with `create` or `update` from a file.
 
   ### Nouns
@@ -1574,18 +1574,18 @@ commands:
   - command: get ccm_unit_metric
     verb: get
     noun: ccm_unit_metric
-    short: "Get a unit metric with its records in a time range: harness get ccm_unit_metric <id> --start <time> --end <time>"
+    short: "Get a unit metric with its records in a time range: harness get ccm_unit_metric <id> --start-time <time> --end-time <time>"
     long: |
-      --start and --end are ISO 8601 timestamps such as 2026-12-01T00:00:00Z.
+      --start-time and --end-time are ISO 8601 timestamps such as 2026-12-01T00:00:00Z.
       --bucket groups the records into DAY, WEEK or MONTH buckets using the
       metric's default aggregation; total is that aggregation over the raw
       points in the range. Use list ccm_unit_metric:record for the points as rows.
     handler_type: endpoint
     flags:
-      - name: start
+      - name: start-time
         required: true
         description: Start of the range, ISO 8601 (for example 2026-12-01T00:00:00Z)
-      - name: end
+      - name: end-time
         required: true
         description: End of the range, ISO 8601
       - name: bucket
@@ -1596,8 +1596,8 @@ commands:
       path: /ccm/api/unit-metric
       query_params:
         metricIdentifier: ctx.id
-        startTime: flags.start
-        endTime: flags.end
+        startTime: flags["start-time"]
+        endTime: flags["end-time"]
         timeTruncGroupBy: flags.bucket
       item_expr: it.data
       yaml_pick_expr: it.data
@@ -1610,13 +1610,13 @@ commands:
     fields_noun: ccm_unit_metric_record
     requires_parentid: true
     parentid_label: metric_id
-    short: "List the records of a unit metric in a time range: harness list ccm_unit_metric:record <id> --start <time> --end <time>"
+    short: "List the records of a unit metric in a time range: harness list ccm_unit_metric:record <id> --start-time <time> --end-time <time>"
     handler_type: endpoint
     flags:
-      - name: start
+      - name: start-time
         required: true
         description: Start of the range, ISO 8601 (for example 2026-12-01T00:00:00Z)
-      - name: end
+      - name: end-time
         required: true
         description: End of the range, ISO 8601
       - name: bucket
@@ -1627,8 +1627,8 @@ commands:
       path: /ccm/api/unit-metric
       query_params:
         metricIdentifier: ctx.parentId
-        startTime: flags.start
-        endTime: flags.end
+        startTime: flags["start-time"]
+        endTime: flags["end-time"]
         timeTruncGroupBy: flags.bucket
       items_expr: it.data.unitMetricRecords ?? []
       get_id_expr: "-"
@@ -1711,16 +1711,16 @@ commands:
     noun: ccm_unit_metric
     noun_variant: record
     confirm_mode: prompt
-    short: "Delete the records of a unit metric in a time range: harness delete ccm_unit_metric:record <id> --start <time> --end <time>"
+    short: "Delete the records of a unit metric in a time range: harness delete ccm_unit_metric:record <id> --start-time <time> --end-time <time>"
     long: |
-      Deletes only the records between --start and --end (ISO 8601, such as
+      Deletes only the records between --start-time and --end-time (ISO 8601, such as
       2026-12-01T00:00:00Z); the metric itself is kept.
     handler_type: endpoint
     flags:
-      - name: start
+      - name: start-time
         required: true
         description: Start of the range to delete, ISO 8601
-      - name: end
+      - name: end-time
         required: true
         description: End of the range to delete, ISO 8601
     endpoint:
@@ -1728,7 +1728,7 @@ commands:
       path: /ccm/api/unit-metric
       query_params:
         identifier: ctx.id
-        startTime: flags.start
-        endTime: flags.end
+        startTime: flags["start-time"]
+        endTime: flags["end-time"]
       item_expr: it
       text_header: "\nDeleted records from unit metric {{ctx.id}}\n"
