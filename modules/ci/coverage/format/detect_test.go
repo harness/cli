@@ -4,6 +4,9 @@
 package format
 
 import (
+	"errors"
+	"io"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -76,6 +79,11 @@ func TestCoverageDetect(t *testing.T) {
 			want:    FormatCoveralls,
 		},
 		{
+			name:    "coveralls source_files after escaped quote and backslash in values",
+			content: `{"a":"x\"y","b":"\\","c":{"d":"}"},"source_files":[]}`,
+			want:    FormatCoveralls,
+		},
+		{
 			name:    "xml declaration before jacoco root",
 			content: `<?xml version="1.0"?><report name="p"></report>`,
 			want:    FormatJacoco,
@@ -111,12 +119,54 @@ func TestCoverageDetect_Unrecognized(t *testing.T) {
 		"not-a-report",
 		`{"files":[]}`,
 		`{"meta":{"source_files":[]}}`,
+		`{"name":"source_files"}`,
+		`[{"source_files":[]}]`,
 		`<root></root>`,
 		"pkg/foo.go:1.1,2.2 1 1\n",
 	} {
-		if _, err := Detect(strings.NewReader(content)); err == nil {
-			t.Errorf("Detect(%q) = nil error, want unrecognized", content)
+		if _, err := Detect(strings.NewReader(content)); !errors.Is(err, ErrUnrecognizedFormat) {
+			t.Errorf("Detect(%q) error = %v, want ErrUnrecognizedFormat", content, err)
 		}
+	}
+}
+
+func TestCoverageDetect_ReadErrorIsNotUnrecognized(t *testing.T) {
+	errDisk := errors.New("input/output error")
+	for _, prefix := range []string{"", `{"a":"x`, "<cover", "SF:a.go\nDA:1,1\n"} {
+		_, err := Detect(io.MultiReader(strings.NewReader(prefix), iotest.ErrReader(errDisk)))
+		if !errors.Is(err, errDisk) || errors.Is(err, ErrUnrecognizedFormat) {
+			t.Errorf("Detect(%q + read error) error = %v, want wrapped read error", prefix, err)
+		}
+	}
+}
+
+type repeatByteReader byte
+
+func (r repeatByteReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(r)
+	}
+	return len(p), nil
+}
+
+func TestCoverageDetect_HugeJSONStringUsesConstantMemory(t *testing.T) {
+	const padBytes = 64 << 20
+	report := io.MultiReader(
+		strings.NewReader(`{"pad":"`),
+		io.LimitReader(repeatByteReader('x'), padBytes),
+		strings.NewReader(`","source_files":[]}`),
+	)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, err := Detect(report)
+	runtime.ReadMemStats(&after)
+
+	if err != nil || got != FormatCoveralls {
+		t.Fatalf("Detect() = %q, %v, want %q", got, err, FormatCoveralls)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 1<<20 {
+		t.Fatalf("Detect() allocated %d bytes for a %d byte string, want under 1 MiB", allocated, padBytes)
 	}
 }
 

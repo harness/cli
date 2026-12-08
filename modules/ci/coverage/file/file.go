@@ -273,6 +273,9 @@ func resolveCoverageFile(path string) (File, bool, error) {
 	}
 	detected, err := format.Detect(f)
 	_ = f.Close()
+	if err != nil && !errors.Is(err, format.ErrUnrecognizedFormat) {
+		return File{}, false, err
+	}
 	if err == nil {
 		if info.Size() >= largeReportWarnBytes {
 			hlog.Warn("large coverage report; if the step is OOM-killed, raise its memory limit",
