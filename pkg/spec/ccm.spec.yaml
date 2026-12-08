@@ -19,6 +19,13 @@ help_text: |
   A perspective report (`list perspective_report`) is a scheduled email of a
   perspective's costs to a list of recipients.
 
+  A cost category (`list ccm_cost_category`) groups costs into named buckets by
+  rule, for example one bucket per team. A bucket holds rules: rules are OR-ed
+  and the conditions inside a rule are AND-ed. Shared costs are split across
+  buckets by a strategy, and unallocated cost is what no bucket matches.
+  Perspectives can filter or group by a cost category; one that a perspective
+  or another category uses cannot be deleted.
+
   ### Nouns
 
   {{nouns}}
@@ -247,6 +254,51 @@ nouns:
       - id: crossed_at
         label: Crossed At
         expr: epochMs(it.crossedAt)
+
+  - noun: ccm_cost_category
+    short_desc: A named grouping of costs into buckets by rule, used to filter and group perspectives.
+    noun_aliases: [ccm_cost_categories]
+    fields:
+      - id: id
+        expr: it.uuid
+      - id: name
+        expr: it.name
+        width_max: 50
+        mutable_path: name
+      - id: buckets
+        expr: len(it.costTargets ?? [])
+      - id: bucket_names
+        label: Bucket Names
+        expr: join(map(it.costTargets ?? [], {.name}), ", ")
+        width_max: 50
+      - id: shared_costs
+        label: Shared Costs
+        expr: len(it.sharedCosts ?? [])
+      - id: unallocated
+        expr: it.unallocatedCost.strategy
+        mutable_path: unallocatedCost.strategy
+      - id: unallocated_label
+        label: Unallocated Label
+        expr: it.unallocatedCost.label
+        mutable_path: unallocatedCost.label
+      - id: data_sources
+        label: Data Sources
+        expr: join(it.dataSources ?? [], ", ")
+      - id: last_updated
+        label: Last Updated
+        expr: epochMs(it.lastUpdatedAt)
+      - id: last_updated_by
+        label: Last Updated By
+        expr: it.lastUpdatedBy.name
+
+  - noun: ccm_cost_category_usage
+    short_desc: A perspective or cost category that references a cost category.
+    noun_aliases: [ccm_cost_category_usages]
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
 
 commands:
   - command: list perspective
@@ -1001,3 +1053,92 @@ commands:
       item_expr: '{"id": it.data}'
       text_header: "\nCloned budget {{ctx.id}}\n"
       fields_subset: [id]
+
+  - command: list ccm_cost_category
+    verb: list
+    noun: ccm_cost_category
+    short: List cost categories
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Only cost categories whose name contains this text
+      - name: sort
+        description: "Sort field: NAME, LAST_EDIT"
+        completion_values: [NAME, LAST_EDIT]
+      - name: order
+        description: "Sort direction: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+    endpoint:
+      method: GET
+      path: /ccm/api/business-mapping
+      query_params:
+        searchKey: flags.search
+        sortType: flags.sort
+        sortOrder: flags.order
+      items_expr: it.resource.businessMappings
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: offset_limit
+        page_index_param: offset
+        page_size_param: limit
+        page_size_max: 100
+        total_expr: it.resource.totalCount
+        countable: true
+      columns: [id, name, buckets, shared_costs, unallocated, data_sources, last_updated]
+
+  - command: get ccm_cost_category
+    verb: get
+    noun: ccm_cost_category
+    short: "Get a cost category: harness get ccm_cost_category <id>"
+    long: |
+      Use --format yaml to see the buckets and their rules, and to start a file for
+      update -f. An unknown id prints nothing.
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/business-mapping/{{ctx.id}}
+      item_expr: it.resource
+      yaml_pick_expr: it.resource
+      fields_subset: [id, name, bucket_names, shared_costs, unallocated, unallocated_label, data_sources, last_updated, last_updated_by]
+
+  - command: list ccm_cost_category:linked_perspective
+    verb: list
+    noun: ccm_cost_category
+    noun_variant: linked_perspective
+    fields_noun: ccm_cost_category_usage
+    requires_parentid: true
+    parentid_label: cost_category_id
+    short: "List the perspectives that use a cost category: harness list ccm_cost_category:linked_perspective <id>"
+    long: |
+      A perspective uses a cost category when it appears in a rule or in the
+      group-by. These block deleting the category.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/business-mapping/linkedPerspectives
+      body_fn: ccm_cost_category_parent_ids_body
+      items_expr: 'map(toPairs((first(it.resource) ?? {}).perspectiveIdAndName ?? {}), { {"id": #[0], "name": #[1]} })'
+      get_id_expr: it.id
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name]
+
+  - command: list ccm_cost_category:linked
+    verb: list
+    noun: ccm_cost_category
+    noun_variant: linked
+    fields_noun: ccm_cost_category_usage
+    requires_parentid: true
+    parentid_label: cost_category_id
+    short: "List the cost categories whose rules use a cost category: harness list ccm_cost_category:linked <id>"
+    long: |
+      These nested categories block deleting the category.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/business-mapping/linkedBusinessMapping/{{ctx.parentId}}
+      items_expr: 'map(toPairs(it.resource.businessMappingIdAndName ?? {}), { {"id": #[0], "name": #[1]} })'
+      get_id_expr: it.id
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name]

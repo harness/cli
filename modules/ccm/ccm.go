@@ -10,7 +10,10 @@ import (
 	"github.com/harness/cli/v3/pkg/registry"
 )
 
-const budgetUpdateBodyFnID = "ccm_budget_update_body"
+const (
+	budgetUpdateBodyFnID          = "ccm_budget_update_body"
+	costCategoryParentIdsBodyFnID = "ccm_cost_category_parent_ids_body"
+)
 
 // PUT /budgets/{id} answers 500 when the derived scope keys that GET returns are sent back.
 var budgetScopeDerivedKeys = []string{"entityIds", "entityNames", "budgetScopeType"}
@@ -18,6 +21,7 @@ var budgetScopeDerivedKeys = []string{"entityIds", "entityNames", "budgetScopeTy
 // ModuleInit registers CCM body transforms. Commands are declared in ccm.spec.yaml.
 func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterBodyTransformFn(budgetUpdateBodyFnID, budgetUpdateBody)
+	reg.RegisterBodyFn(costCategoryParentIdsBodyFnID, costCategoryParentIdsBody)
 }
 
 func budgetUpdateBody(_ *cmdctx.Ctx, body any) (any, error) {
@@ -31,4 +35,8 @@ func budgetUpdateBody(_ *cmdctx.Ctx, body any) (any, error) {
 		}
 	}
 	return m, nil
+}
+
+func costCategoryParentIdsBody(ctx *cmdctx.Ctx) (any, error) {
+	return []string{ctx.ParentId}, nil
 }
