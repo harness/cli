@@ -1142,3 +1142,77 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [id, name]
+
+  - command: create ccm_cost_category
+    verb: create
+    noun: ccm_cost_category
+    short: "Create a cost category from a file: harness create ccm_cost_category -f category.yaml"
+    long: |
+      The file holds name (at most 32 characters, not starting with a digit,
+      no quotes or backslash), costTargets (the buckets, each with a name and
+      rules), and optionally sharedCosts and unallocatedCost. accountId is
+      filled in. A rule is {viewConditions: [{type: VIEW_ID_CONDITION,
+      viewField: {fieldId, fieldName, identifier, identifierName},
+      viewOperator, values}]}; rules are OR-ed, conditions AND-ed.
+
+      viewOperator is IN, NOT_IN, LIKE, NULL, NOT_NULL or EQUALS. Use IN to
+      match any of several values: the server accepts EQUALS with one value
+      only, and recommendations and anomalies read just the first value of
+      an EQUALS. unallocatedCost.label is required whatever the strategy
+      (DISPLAY_NAME, HIDE, SHARE). Shared cost strategies are EQUAL,
+      PROPORTIONAL and FIXED (FIXED takes splits).
+
+      To copy the shape of an existing category, run
+      harness get ccm_cost_category <id> --format yaml.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /ccm/api/business-mapping
+      file_body: required
+      create_body_init:
+        accountId: auth.account
+      item_expr: it.resource
+      text_header: "\nCreated cost category\n"
+      fields_subset: [id, name, bucket_names, shared_costs, unallocated, unallocated_label, data_sources]
+
+  - command: update ccm_cost_category
+    verb: update
+    noun: ccm_cost_category
+    short: "Update a cost category: harness update ccm_cost_category <id> --set name=<name>, or -f category.yaml for a full replace"
+    long: |
+      --set and --del change name, unallocatedCost.strategy and
+      unallocatedCost.label. To change buckets or rules, edit a file from
+      harness get ccm_cost_category <id> --format yaml and pass it with -f;
+      it replaces the whole category and must carry the same uuid as <id>.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+      del: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/business-mapping
+      file_body: optional
+      update_body_init:
+        uuid: ctx.id
+        accountId: auth.account
+      get_path: /ccm/api/business-mapping/{{ctx.id}}
+      update_strategy: get-then-put
+      update_body_pick: it.resource
+      item_expr: '{"uuid": ctx.id}'
+      text_header: "\nUpdated cost category {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: delete ccm_cost_category
+    verb: delete
+    noun: ccm_cost_category
+    confirm_mode: prompt
+    short: "Delete a cost category: harness delete ccm_cost_category <id>"
+    long: |
+      A category used by a perspective or by another category is not deleted,
+      but the server still answers success and the command exits 0. Run
+      `get ccm_cost_category <id>` afterwards to confirm it is gone.
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/business-mapping/{{ctx.id}}
+      text_header: "\nDelete requested for cost category {{ctx.id}}; in-use categories are not deleted, run get to confirm\n"
