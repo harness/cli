@@ -140,6 +140,23 @@ nouns:
       - id: cost
         expr: it.value
 
+  - noun: perspective_breakdown
+    short_desc: Cost of one entity (a service, region, cluster, label value) in a perspective over a window.
+    noun_aliases: [perspective_breakdowns]
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: cost
+        expr: it.cost
+        align: right
+      - id: trend
+        label: Trend %
+        expr: it.costTrend
+        align: right
+
   - noun: ccm_budget
     short_desc: A spend target for a perspective, with alert thresholds that fire as cost approaches it.
     noun_aliases: [ccm_budgets]
@@ -918,6 +935,56 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [time, cost]
+
+  - command: list perspective:breakdown
+    verb: list
+    noun: perspective
+    noun_variant: breakdown
+    fields_noun: perspective_breakdown
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "Cost of a perspective grouped by a field: harness list perspective:breakdown <id> --group-by AWS_SERVICE --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Costs are summed per --group-by value over the window, highest first by
+      default. Without --group-by the perspective's own default grouping is used.
+      Times are UTC dates (2026-11-01) or ISO 8601 datetimes; omitting both gives
+      the last 7 days.
+
+      --group-by accepts the API's field names; the common ones are listed in the
+      completion. Grouping by a label or tag key is not supported by this API.
+    handler_type: endpoint
+    flags:
+      - name: group-by
+        is_multi: true
+        comma_separated: true
+        description: "Field to group by (repeatable or comma-separated), for example AWS_SERVICE, CLUSTER_NAMESPACE, COMMON_REGION"
+        completion_values: [AWS_ACCOUNT, AWS_SERVICE, AWS_INSTANCE_TYPE, AWS_USAGE_TYPE, AWS_BILLING_ENTITY, AWS_LINE_ITEM_TYPE, GCP_PRODUCT, GCP_PROJECT, GCP_SKU_DESCRIPTION, AZURE_SUBSCRIPTION_NAME, AZURE_SERVICE_NAME, AZURE_METER_CATEGORY, AZURE_RESOURCE_GROUP_NAME, CLUSTER_NAME, CLUSTER_NAMESPACE, CLUSTER_WORKLOAD, CLUSTER_NODE, CLUSTER_ENVIRONMENT, COMMON_PRODUCT, COMMON_REGION, CLOUD_PROVIDER, COST_CATEGORY_NAME]
+      - name: start-time
+        description: "Window start, a UTC date (2026-11-01) or ISO 8601 datetime. Default: 7 days ago"
+      - name: end-time
+        description: "Window end, a UTC date or ISO 8601 datetime. Default: today"
+      - name: order
+        description: "Sort direction by cost: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+    endpoint:
+      method: POST
+      path: /ccm/api/costdetails/tabularformat
+      query_params:
+        perspectiveId: ctx.parentId
+        startTime: 'flags["start-time"] != "" ? flags["start-time"] : nil'
+        endTime: 'flags["end-time"] != "" ? flags["end-time"] : nil'
+      body_params:
+        groupBy: 'len(flags["group-by"]) > 0 ? flags["group-by"] : nil'
+        sortOrder: 'flags.order != "" ? flags.order : nil'
+      items_expr: it.data.data
+      get_id_expr: it.id
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: offset
+        page_size_param: limit
+        page_size_max: 1000
+      columns: [name, cost, trend]
 
   - command: list perspective_report
     verb: list
