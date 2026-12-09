@@ -2012,6 +2012,6 @@ commands:
       query_params:
         anomalyId: ctx.id
         feedback: flags.feedback
-      item_expr: '{"id": ctx.id}'
-      text_header: "\nSet feedback {{flags.feedback}} on anomaly {{ctx.id}}\n"
+      item_expr: '{"id": ctx.id, "saved": it.data == true}'
+      text_header: "\n{{it.saved ? \"Set\" : \"NOT set\"}} feedback {{flags.feedback}} on anomaly {{ctx.id}}\n"
       fields_subset: [id]
