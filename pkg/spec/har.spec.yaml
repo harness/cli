@@ -142,6 +142,22 @@ nouns:
       - id: created
         expr: it.createdAt
 
+  - noun: file
+    short_desc: A file in a registry as returned by the v3 files list; pages by cursor.
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+      - id: path
+        expr: it.path
+      - id: size
+        expr: it.size
+      - id: sha256
+        expr: it.sha256
+      - id: created
+        expr: it.createdAt
+
   - noun: artifact_version_list
     short_desc: Summary view of artifact versions as returned by the list endpoint.
     fields:
@@ -881,6 +897,51 @@ commands:
         page_size_default: 20
         page_size_max: 100
         total_expr: it.data.itemCount
+
+  - command: list file
+    verb: list
+    noun: file
+    short: List files in a registry, a package or a version (cursor paged)
+    long: |
+      Lists files through the v3 files API, ordered by path. The CLI follows the API's cursor from page
+      to page, so --all walks a whole registry without skipping or repeating files even while uploads
+      happen. --offset N starts from the first page and skips N files, so a large offset is slow; --count
+      is not available because cursor paging returns no total.
+
+      The API needs --registry-id (a registry UUID) or a package/version id to scope the listing. A custom
+      --sort disables the cursor, so only the first page is returned.
+    flags_builtin:
+    handler_type: endpoint
+    flags:
+      - name: registry-id
+        description: Registry UUID to list files from
+      - name: package-id
+        description: Package UUID to list files of
+      - name: version-id
+        description: Version UUID to list files of
+      - name: search
+        description: Filter files by name or path
+      - name: sort
+        description: "Sort as field:order, e.g. name:asc (fields: name, size, createdAt); the default path order supports cursors"
+    endpoint:
+      path: /har/api/v3/files
+      items_expr: it.items
+      get_id_expr: it.id
+      query_params:
+        account_identifier: auth.account
+        registry_id: flags["registry-id"]
+        package_id: flags["package-id"]
+        version_id: flags["version-id"]
+        search_term: flags.search
+        sort: flags.sort
+      columns: [name, size, created]
+      paging:
+        paging_strategy: cursor
+        page_size_param: size
+        page_size_max: 100
+        cursor_param: cursor
+        next_cursor_expr: it.nextCursor
+        has_more_expr: it.hasMore
 
   - command: list artifact_version
     verb: list
