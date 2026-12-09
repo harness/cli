@@ -5,6 +5,7 @@ package format
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"iter"
 )
@@ -26,8 +27,10 @@ type coverallsJSONSourceFile struct {
 }
 
 type coverallsJSONReport struct {
-	SourceFiles []coverallsJSONSourceFile `json:"source_files"`
+	SourceFiles *[]coverallsJSONSourceFile `json:"source_files"`
 }
+
+var errNoCoverallsSourceFiles = errors.New("not a Coveralls report: missing source_files")
 
 func (p *coverallsParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	var report coverallsJSONReport
@@ -35,9 +38,13 @@ func (p *coverallsParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) 
 		p.err = err
 		return func(func(LineRecord) bool) {}, nil
 	}
+	if report.SourceFiles == nil {
+		p.err = errNoCoverallsSourceFiles
+		return func(func(LineRecord) bool) {}, nil
+	}
 
 	return func(yield func(LineRecord) bool) {
-		for _, sf := range report.SourceFiles {
+		for _, sf := range *report.SourceFiles {
 			if !p.processFile(sf, yield) {
 				return
 			}

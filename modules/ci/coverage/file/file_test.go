@@ -355,8 +355,8 @@ func TestCoverageLookup_TIRunnerByName(t *testing.T) {
 			}
 			found, err := Lookup(path)
 			if !tt.match {
-				if err == nil {
-					t.Fatalf("expected %q to be rejected, got: %+v", tt.name, found)
+				if err == nil && found[0].Format == format.FormatTIRunner {
+					t.Fatalf("expected %q not to be treated as TI Runner, got: %+v", tt.name, found)
 				}
 				return
 			}

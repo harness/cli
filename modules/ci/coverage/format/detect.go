@@ -14,13 +14,13 @@ import (
 
 const detectChunkSize = 64 << 10
 
-// xmlHeadLimit bounds how far into an XML report the root element and its
-// first child may start. xml.Decoder buffers each whole token, so without a
-// bound a huge comment or text node before them would be held in memory.
+// xmlHeadLimit bounds how far into an XML report the root element may start.
+// xml.Decoder buffers each whole token, so without a bound a huge comment
+// before the root would be held in memory.
 const xmlHeadLimit = 1 << 20
 
-// ErrUnrecognizedFormat means the report was read fully enough to decide
-// but matched no supported format; other Detect errors are read failures.
+// ErrUnrecognizedFormat means the report was read but matched no supported
+// format; other Detect errors are read failures.
 var ErrUnrecognizedFormat = errors.New("unrecognized coverage report format")
 
 var (
@@ -30,10 +30,13 @@ var (
 	lcovEndOfRecord = lcovRecordEnd[1:]
 )
 
-// Detect identifies the coverage report format from its contents, following
-// the Codecov worker's rules (XML root element, Coveralls JSON key, Go mode
-// header, LCOV end_of_record marker). The filename is never used. The report
-// is streamed, so memory stays bounded regardless of its size.
+// Detect picks the parser for a report from its contents, following the
+// Codecov worker's matching rules with two differences: a Go profile needs
+// a leading mode: line (Codecov also accepts ".go:" in the first line), and
+// any JSON object goes to the Coveralls parser, which rejects one without
+// source_files. Detect only chooses a parser and does not validate the
+// report; a malformed report fails when it is parsed. The filename is never
+// used, and memory stays bounded regardless of the report's size.
 func Detect(r io.Reader) (string, error) {
 	src := &readErrRecorder{r: r}
 	format, ok := detect(bufio.NewReaderSize(skipBOM(src), detectChunkSize))
@@ -46,129 +49,57 @@ func Detect(r io.Reader) (string, error) {
 	return format, nil
 }
 
-// readErrRecorder keeps the first non-EOF read error, because the XML
-// decoder and the scanners below report read failures as non-matches.
-type readErrRecorder struct {
-	r   io.Reader
-	err error
-}
-
-func (e *readErrRecorder) Read(p []byte) (int, error) {
-	n, err := e.r.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) && e.err == nil {
-		e.err = err
-	}
-	return n, err
-}
-
 func detect(br *bufio.Reader) (string, bool) {
 	// gotxtParser requires mode: at the very start, so don't skip space first.
 	if head, _ := br.Peek(len(goModePrefix)); bytes.Equal(head, goModePrefix) {
 		return FormatGo, true
 	}
-	if err := skipLeadingSpace(br); err != nil {
+	afterNewline, err := skipLeadingSpace(br)
+	if err != nil {
 		return "", false
 	}
 
 	first, _ := br.Peek(1)
 	switch first[0] {
-	case '{':
-		if detectCoverallsJSON(br) {
-			return FormatCoveralls, true
-		}
 	case '<':
 		return detectXML(br)
+	case '{':
+		// Coveralls is the only supported JSON format; its parser rejects an
+		// object without source_files.
+		return FormatCoveralls, true
 	case '[':
-		// No supported format is a JSON array; skip the full LCOV scan.
+		return "", false
 	default:
-		if containsLCOVRecord(br) {
-			return FormatLCOV, true
-		}
-	}
-	return "", false
-}
-
-// skipBOM drops a leading UTF-8 BOM. It reads the first bytes itself because
-// bufio.Reader.Peek clears a read error it returns, and io.ReadFull drops an
-// error that arrives with the last byte it needs.
-func skipBOM(r io.Reader) io.Reader {
-	head := make([]byte, len(utf8BOM))
-	n := 0
-	var err error
-	for n < len(head) && err == nil {
-		var m int
-		m, err = r.Read(head[n:])
-		n += m
-	}
-	head = bytes.TrimPrefix(head[:n], utf8BOM)
-	if err != nil && !errors.Is(err, io.EOF) {
-		r = errReader{err}
-	}
-	return io.MultiReader(bytes.NewReader(head), r)
-}
-
-type errReader struct{ err error }
-
-func (e errReader) Read([]byte) (int, error) { return 0, e.err }
-
-func skipLeadingSpace(br *bufio.Reader) error {
-	for {
-		b, err := br.ReadByte()
-		if err != nil {
-			return err
-		}
-		switch b {
-		case ' ', '\t', '\r', '\n':
-			continue
-		}
-		return br.UnreadByte()
+		return FormatLCOV, containsLCOVRecord(br, afterNewline)
 	}
 }
 
-// detectXML classifies by root element: <report> is JaCoCo; <coverage> is
-// Clover when it carries a clover/generated attribute or a Clover-only first
-// child, otherwise Cobertura; <scoverage> is Cobertura.
+// detectXML applies Codecov's root-element rules, in its order: Clover is
+// <coverage generated=...>, JaCoCo is <report>, Cobertura is any other
+// <coverage> or <scoverage>.
 func detectXML(r io.Reader) (string, bool) {
 	dec := xml.NewDecoder(io.LimitReader(r, xmlHeadLimit))
-	root, ok := nextXMLStart(dec)
-	if !ok {
-		return "", false
-	}
-	switch root.Name.Local {
-	case "coverage":
-		if xmlAttr(root, "clover") != "" || xmlAttr(root, "generated") != "" {
-			return FormatClover, true
-		}
-		if child, ok := nextXMLStart(dec); ok {
-			switch child.Name.Local {
-			case "project", "file":
-				return FormatClover, true
-			}
-		}
-		return FormatCobertura, true
-	case "report":
-		return FormatJacoco, true
-	case "scoverage":
-		return FormatCobertura, true
-	default:
-		return "", false
-	}
-}
-
-// nextXMLStart returns the next start element, or false if the current
-// element closes first. Called right after the root start tag, that is the
-// root's first child.
-func nextXMLStart(dec *xml.Decoder) (xml.StartElement, bool) {
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return xml.StartElement{}, false
+			return "", false
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			return t, true
-		case xml.EndElement:
-			return xml.StartElement{}, false
+		root, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		switch root.Name.Local {
+		case "coverage":
+			if xmlAttr(root, "generated") != "" {
+				return FormatClover, true
+			}
+			return FormatCobertura, true
+		case "report":
+			return FormatJacoco, true
+		case "scoverage":
+			return FormatCobertura, true
+		default:
+			return "", false
 		}
 	}
 }
@@ -182,10 +113,11 @@ func xmlAttr(start xml.StartElement, name string) string {
 	return ""
 }
 
-// containsLCOVRecord scans the whole report for an end_of_record marker,
+// containsLCOVRecord scans the rest of the report for "\nend_of_record",
 // carrying the tail of each chunk so a marker split across reads matches.
-func containsLCOVRecord(br *bufio.Reader) bool {
-	if head, _ := br.Peek(len(lcovEndOfRecord)); bytes.Equal(head, lcovEndOfRecord) {
+// afterNewline reports whether the skipped leading space ended in '\n'.
+func containsLCOVRecord(br *bufio.Reader, afterNewline bool) bool {
+	if head, _ := br.Peek(len(lcovEndOfRecord)); afterNewline && bytes.Equal(head, lcovEndOfRecord) {
 		return true
 	}
 	keep := len(lcovRecordEnd) - 1
@@ -203,4 +135,63 @@ func containsLCOVRecord(br *bufio.Reader) bool {
 		carried = min(keep, len(window))
 		copy(buf, window[len(window)-carried:])
 	}
+}
+
+// skipLeadingSpace reports whether the last byte it skipped was '\n'.
+func skipLeadingSpace(br *bufio.Reader) (bool, error) {
+	afterNewline := false
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			return false, err
+		}
+		switch b {
+		case ' ', '\t', '\r':
+			afterNewline = false
+			continue
+		case '\n':
+			afterNewline = true
+			continue
+		}
+		return afterNewline, br.UnreadByte()
+	}
+}
+
+// skipBOM drops a leading UTF-8 BOM. Detect and NewParser both use it so
+// they always see the same bytes. It reads the first bytes itself because
+// bufio.Reader.Peek clears a read error it returns, and io.ReadFull drops an
+// error that arrives with the last byte it needs.
+func skipBOM(r io.Reader) io.Reader {
+	head := make([]byte, len(utf8BOM))
+	n := 0
+	var err error
+	for n < len(head) && err == nil {
+		var m int
+		m, err = r.Read(head[n:])
+		n += m
+	}
+	head = bytes.TrimPrefix(head[:n], utf8BOM)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r = stickyErrReader{err}
+	}
+	return io.MultiReader(bytes.NewReader(head), r)
+}
+
+type stickyErrReader struct{ err error }
+
+func (e stickyErrReader) Read([]byte) (int, error) { return 0, e.err }
+
+// readErrRecorder keeps the first non-EOF read error, because the XML
+// decoder and the LCOV scan report read failures as non-matches.
+type readErrRecorder struct {
+	r   io.Reader
+	err error
+}
+
+func (e *readErrRecorder) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && e.err == nil {
+		e.err = err
+	}
+	return n, err
 }

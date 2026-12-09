@@ -267,26 +267,27 @@ func resolveCoverageFile(path string) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	// nyc and similar tools write an empty lcov.info when nothing was
-	// instrumented; with no contents to detect, fall back to the name.
-	if info.Size() == 0 && isLCOVName(path) {
-		_ = f.Close()
+	defer func() { _ = f.Close() }()
+
+	// These two are picked by name because their contents can't identify
+	// them: TI Runner reports are JSON like Coveralls, and nyc writes an
+	// empty lcov.info when nothing was instrumented.
+	switch {
+	case isTIRunnerName(path):
+		return newFile(path, format.FormatTIRunner), nil
+	case info.Size() == 0 && isLCOVName(path):
 		return newFile(path, format.FormatLCOV), nil
 	}
+
 	detected, err := format.Detect(f)
-	_ = f.Close()
-	switch {
-	case err == nil:
-		if info.Size() >= largeReportWarnBytes {
-			hlog.Warn("large coverage report; if the step is OOM-killed, raise its memory limit",
-				"path", path, "size_mib", info.Size()>>20)
-		}
-		return newFile(path, detected), nil
-	case errors.Is(err, format.ErrUnrecognizedFormat) && isTIRunnerName(path):
-		return newFile(path, format.FormatTIRunner), nil
-	default:
+	if err != nil {
 		return File{}, err
 	}
+	if info.Size() >= largeReportWarnBytes {
+		hlog.Warn("large coverage report; if the step is OOM-killed, raise its memory limit",
+			"path", path, "size_mib", info.Size()>>20)
+	}
+	return newFile(path, detected), nil
 }
 
 func newFile(path, formatName string) File {

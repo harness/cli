@@ -4,6 +4,7 @@
 package format
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -59,6 +60,21 @@ func TestCoverageCoverallsParser_EmptySourceFiles(t *testing.T) {
 	records := collectCoverageCoveralls(t, `{"source_files":[]}`)
 	if len(records) != 0 {
 		t.Fatalf("records = %+v, want none", records)
+	}
+}
+
+func TestCoverageCoverallsParser_MissingSourceFilesIsNotCoveralls(t *testing.T) {
+	for _, input := range []string{`{}`, `{"files":[]}`, `{"source_files":null}`} {
+		p := newCoverallsParser()
+		seq, err := p.Parse(strings.NewReader(input))
+		if err != nil {
+			t.Fatalf("Parse(%s) error = %v, want nil top-level error", input, err)
+		}
+		for range seq {
+		}
+		if !errors.Is(p.Err(), errNoCoverallsSourceFiles) {
+			t.Errorf("Parse(%s) Err() = %v, want errNoCoverallsSourceFiles", input, p.Err())
+		}
 	}
 }
 

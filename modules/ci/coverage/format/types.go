@@ -71,15 +71,25 @@ func NewParser(format string) (Parser, error) {
 	default:
 		return nil, fmt.Errorf("unsupported coverage format: %s", format)
 	}
-	return bomSkippingParser{p}, nil
+	return &inputParser{Parser: p}, nil
 }
 
-// bomSkippingParser drops a leading UTF-8 BOM, which Detect also ignores,
-// so a report Detect accepts doesn't fail or lose its first line in Parse.
-type bomSkippingParser struct {
+// inputParser reads input the way Detect does: it drops a leading UTF-8 BOM,
+// and it reports a read error even when the decoder already had a complete
+// document and never saw the error.
+type inputParser struct {
 	Parser
+	src *readErrRecorder
 }
 
-func (p bomSkippingParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
-	return p.Parser.Parse(skipBOM(reader))
+func (p *inputParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
+	p.src = &readErrRecorder{r: reader}
+	return p.Parser.Parse(skipBOM(p.src))
+}
+
+func (p *inputParser) Err() error {
+	if p.src != nil && p.src.err != nil {
+		return fmt.Errorf("reading coverage report: %w", p.src.err)
+	}
+	return p.Parser.Err()
 }

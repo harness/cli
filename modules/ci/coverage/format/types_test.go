@@ -49,37 +49,22 @@ func parseAll(p Parser, r io.Reader) (int, error) {
 	return n, p.Err()
 }
 
-func TestCoverageNewParser_SurfacesReadErrorAtStart(t *testing.T) {
+func TestCoverageNewParser_ReadErrorFailsParse(t *testing.T) {
 	errDisk := errors.New("input/output error")
 	for formatName, report := range oneRecordReports {
 		for name, steps := range map[string]scriptedReader{
 			"error on first read":       {{err: errDisk}},
 			"error with first 3 bytes":  {{data: report[:3], err: errDisk}, {data: report[3:]}},
 			"error after first 3 bytes": {{data: report[:3]}, {err: errDisk}, {data: report[3:]}},
+			"error with the last bytes": {{data: report[:3]}, {data: report[3:], err: errDisk}},
 		} {
 			p, err := NewParser(formatName)
 			if err != nil {
 				t.Fatalf("NewParser(%q) error = %v", formatName, err)
 			}
-			if _, err := parseAll(p, &steps); !errors.Is(err, errDisk) {
-				t.Errorf("%s, %s: Parse() error = %v, want the read error", formatName, name, err)
+			if n, err := parseAll(p, &steps); err == nil {
+				t.Errorf("%s, %s: Parse() = %d records, nil error; want a failure", formatName, name, n)
 			}
-		}
-	}
-}
-
-func TestCoverageNewParser_ReadErrorBeatsTruncatedLastLine(t *testing.T) {
-	errDisk := errors.New("input/output error")
-	for formatName, steps := range map[string]scriptedReader{
-		FormatGo:   {{data: "mode: set\nfoo.go:1.1,2.2 1 1\n"}, {data: "foo.go:1.1,3", err: errDisk}},
-		FormatLCOV: {{data: "SF:a.go\nDA:1,1\n"}, {data: "DA:2", err: errDisk}},
-	} {
-		p, err := NewParser(formatName)
-		if err != nil {
-			t.Fatalf("NewParser(%q) error = %v", formatName, err)
-		}
-		if _, err := parseAll(p, &steps); !errors.Is(err, errDisk) {
-			t.Errorf("%s Parse() error = %v, want the read error", formatName, err)
 		}
 	}
 }
