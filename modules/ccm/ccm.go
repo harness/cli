@@ -30,6 +30,8 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterBodyFn(graphqlBodyFnID, graphqlBody)
 	reg.RegisterEndpointValidatorFn(graphqlGuardID, graphqlQueryOnly)
 	reg.RegisterWorkflow(graphqlWorkflowID, graphqlWorkflow)
+	reg.RegisterBodyFn(gridBodyFnID, gridBody)
+	reg.RegisterFetchFn(gridFetchFnID, gridFetch)
 }
 
 func budgetUpdateBody(_ *cmdctx.Ctx, body any) (any, error) {

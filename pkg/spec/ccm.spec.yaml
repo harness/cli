@@ -1166,6 +1166,50 @@ commands:
       validators_endpoint: [ccm_graphql_query_only]
       item_expr: it
 
+  - command: list perspective:grid
+    verb: list
+    noun: perspective
+    noun_variant: grid
+    fields_noun: perspective_breakdown
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "Cost of a perspective grouped by a field or label key: harness list perspective:grid <id> --group-by team"
+    long: |
+      Like list perspective:breakdown, but over GraphQL: --group-by takes a predefined
+      field (region, product, awsServicecode, cloudProvider, ...) or any label key
+      (team, env, ...), and the total number of groups is reported. Rows are ordered by
+      cost, highest first. Without --group-by rows are grouped by product.
+
+      The window is --time-filter (a preset, default LAST_30_DAYS) or an explicit
+      --start-time and --end-time pair (UTC date, RFC 3339 or epoch milliseconds; a
+      date-only end includes that whole day). The explicit pair wins over --time-filter.
+    handler_type: endpoint
+    flags:
+      - name: group-by
+        description: "Predefined field or label key. Default: product"
+        completion_values: [region, awsUsageaccountid, awsServicecode, awsBillingEntity, awsInstancetype, awsLineItemType, awspayeraccountid, awsUsageType, cloudProvider, product, genAIModel, genAIProvider]
+      - name: time-filter
+        description: "Relative window. Default LAST_30_DAYS"
+        completion_values: [LAST_7, THIS_MONTH, LAST_30_DAYS, THIS_QUARTER, THIS_YEAR, LAST_MONTH, LAST_QUARTER, LAST_YEAR, LAST_3_MONTHS, LAST_6_MONTHS, LAST_12_MONTHS]
+      - name: start-time
+        description: "Window start; needs --end-time"
+      - name: end-time
+        description: "Window end; needs --start-time"
+    endpoint:
+      method: POST
+      path: /ccm/api/graphql
+      body_fn: ccm_grid_body
+      fetch_fn: ccm_grid_fetch
+      items_expr: it.data.perspectiveGrid.data
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: variables.offset
+        page_size_param: variables.limit
+        page_size_max: 1000
+        countable: true
+      columns: [name, cost, trend]
+
   - command: list perspective_report
     verb: list
     noun: perspective_report
