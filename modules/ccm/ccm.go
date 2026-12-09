@@ -25,6 +25,7 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterBodyFn(groupAmountBodyFnID, groupAmountBody)
 	reg.RegisterBodyFn(costCategoryParentIdsBodyFnID, costCategoryParentIdsBody)
 	reg.RegisterEndpointValidatorFn(anomalyWindowValidatorID, anomalyWindow)
+	reg.RegisterEndpointValidatorFn(anomalyNumbersValidatorID, anomalyNumbers)
 	reg.RegisterEndpointValidatorFn(anomalyExistsValidatorID, anomalyExists)
 }
 

@@ -1877,7 +1877,7 @@ commands:
     endpoint:
       method: POST
       path: /ccm/api/anomaly/v2/list
-      validators_endpoint: [ccm_anomaly_window]
+      validators_endpoint: [ccm_anomaly_window, ccm_anomaly_numbers]
       query_params:
         perspectiveId: flags.perspective
       body_params:

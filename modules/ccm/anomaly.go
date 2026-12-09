@@ -5,6 +5,8 @@ package ccm
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"time"
 
 	"github.com/harness/cli/v3/pkg/client"
@@ -12,8 +14,9 @@ import (
 )
 
 const (
-	anomalyWindowValidatorID = "ccm_anomaly_window"
-	anomalyExistsValidatorID = "ccm_anomaly_exists"
+	anomalyWindowValidatorID  = "ccm_anomaly_window"
+	anomalyExistsValidatorID  = "ccm_anomaly_exists"
+	anomalyNumbersValidatorID = "ccm_anomaly_numbers"
 )
 
 // anomalyWindow rejects what the list body expression would silently drop: an
@@ -45,6 +48,37 @@ func parseAnomalyTime(v string) (time.Time, error) {
 		return t, nil
 	}
 	return time.Parse(time.RFC3339, v)
+}
+
+// anomalyNumbers rejects what the body expressions int()/float() would silently
+// drop: a malformed number leaves the request unfiltered or on the default page.
+func anomalyNumbers(ctx *cmdctx.Ctx, _ cmdctx.EndpointRequest) error {
+	for _, f := range []struct {
+		flag  string
+		whole bool
+	}{{"max", true}, {"skip", true}, {"min-amount", false}, {"min-anomalous-spend", false}} {
+		v := cmdctx.GetString(ctx.FlagValues, f.flag)
+		if v == "" {
+			continue
+		}
+		var n float64
+		var err error
+		if f.whole {
+			var i int
+			i, err = strconv.Atoi(v)
+			n = float64(i)
+		} else {
+			n, err = strconv.ParseFloat(v, 64)
+		}
+		if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+			kind := "number"
+			if f.whole {
+				kind = "whole number"
+			}
+			return fmt.Errorf("--%s %q: want a non-negative %s", f.flag, v, kind)
+		}
+	}
+	return nil
 }
 
 // anomalyExists stops a feedback write on an unknown id: the API answers 200 with

@@ -96,3 +96,29 @@ func TestAnomalyWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestAnomalyNumbers(t *testing.T) {
+	tests := []struct {
+		name    string
+		flags   map[string]any
+		wantErr bool
+	}{
+		{"none set", map[string]any{}, false},
+		{"defaults", map[string]any{"max": "10", "skip": "0"}, false},
+		{"decimal amount", map[string]any{"min-amount": "10.5", "min-anomalous-spend": "0"}, false},
+		{"trailing junk", map[string]any{"min-amount": "10oops"}, true},
+		{"max not a number", map[string]any{"max": "abc"}, true},
+		{"max fractional", map[string]any{"max": "2.5"}, true},
+		{"negative skip", map[string]any{"skip": "-1"}, true},
+		{"negative spend", map[string]any{"min-anomalous-spend": "-5"}, true},
+		{"nan amount", map[string]any{"min-amount": "NaN"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := &cmdctx.Ctx{FlagValues: tt.flags}
+			if err := anomalyNumbers(ctx, cmdctx.EndpointRequest{}); (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
