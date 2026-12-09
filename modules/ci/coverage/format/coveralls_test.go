@@ -78,6 +78,36 @@ func TestCoverageCoverallsParser_MissingSourceFilesIsNotCoveralls(t *testing.T) 
 	}
 }
 
+func TestCoverageCoverallsParser_RequiresASingleJSONObject(t *testing.T) {
+	const report = `{"source_files":[{"name":"a.go","coverage":[1]}]}`
+	for _, tt := range []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{"trailing whitespace", report + "\n\t ", false},
+		{"trailing garbage", report + " junk", true},
+		{"second object", report + report, true},
+	} {
+		p := newCoverallsParser()
+		seq, err := p.Parse(strings.NewReader(tt.input))
+		if err != nil {
+			t.Fatalf("%s: Parse() error = %v, want nil top-level error", tt.name, err)
+		}
+		n := 0
+		for range seq {
+			n++
+		}
+		if tt.wantErr {
+			if !errors.Is(p.Err(), errCoverallsTrailingData) || n != 0 {
+				t.Errorf("%s: got %d records, Err() = %v; want errCoverallsTrailingData", tt.name, n, p.Err())
+			}
+		} else if p.Err() != nil || n != 1 {
+			t.Errorf("%s: got %d records, Err() = %v; want 1 record", tt.name, n, p.Err())
+		}
+	}
+}
+
 func TestCoverageCoverallsParser_EmptyCoverageArray(t *testing.T) {
 	records := collectCoverageCoveralls(t, `{"source_files":[{"name":"foo.go","coverage":[]}]}`)
 	if len(records) != 0 {

@@ -74,9 +74,9 @@ func NewParser(format string) (Parser, error) {
 	return &inputParser{Parser: p}, nil
 }
 
-// inputParser reads input the way Detect does: it drops a leading UTF-8 BOM,
-// and it reports a read error even when the decoder already had a complete
-// document and never saw the error.
+// inputParser drops a leading UTF-8 BOM the way Detect does, and, like
+// Codecov reading the whole report before parsing it, reads the input to
+// the end so a read error after a complete XML or JSON document still fails.
 type inputParser struct {
 	Parser
 	src *readErrRecorder
@@ -84,7 +84,20 @@ type inputParser struct {
 
 func (p *inputParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	p.src = &readErrRecorder{r: reader}
-	return p.Parser.Parse(skipBOM(p.src))
+	seq, err := p.Parser.Parse(skipBOM(p.src))
+	if err != nil {
+		return nil, err
+	}
+	return func(yield func(LineRecord) bool) {
+		stopped := false
+		seq(func(record LineRecord) bool {
+			stopped = !yield(record)
+			return !stopped
+		})
+		if !stopped {
+			_, _ = io.Copy(io.Discard, p.src)
+		}
+	}, nil
 }
 
 func (p *inputParser) Err() error {

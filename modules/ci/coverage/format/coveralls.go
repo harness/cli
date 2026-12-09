@@ -6,6 +6,7 @@ package format
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"iter"
 )
@@ -30,12 +31,25 @@ type coverallsJSONReport struct {
 	SourceFiles *[]coverallsJSONSourceFile `json:"source_files"`
 }
 
-var errNoCoverallsSourceFiles = errors.New("not a Coveralls report: missing source_files")
+var (
+	errNoCoverallsSourceFiles = errors.New("not a Coveralls report: missing source_files")
+	errCoverallsTrailingData  = errors.New("not a Coveralls report: data after the JSON object")
+)
 
+// Parse requires the report to be exactly one JSON object with a
+// source_files key, matching Codecov's whole-document orjson.loads check.
 func (p *coverallsParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	var report coverallsJSONReport
-	if err := json.NewDecoder(reader).Decode(&report); err != nil {
+	dec := json.NewDecoder(reader)
+	if err := dec.Decode(&report); err != nil {
 		p.err = err
+		return func(func(LineRecord) bool) {}, nil
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		p.err = errCoverallsTrailingData
+		if err != nil {
+			p.err = fmt.Errorf("%w: %w", errCoverallsTrailingData, err)
+		}
 		return func(func(LineRecord) bool) {}, nil
 	}
 	if report.SourceFiles == nil {

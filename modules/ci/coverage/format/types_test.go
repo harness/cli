@@ -53,10 +53,11 @@ func TestCoverageNewParser_ReadErrorFailsParse(t *testing.T) {
 	errDisk := errors.New("input/output error")
 	for formatName, report := range oneRecordReports {
 		for name, steps := range map[string]scriptedReader{
-			"error on first read":       {{err: errDisk}},
-			"error with first 3 bytes":  {{data: report[:3], err: errDisk}, {data: report[3:]}},
-			"error after first 3 bytes": {{data: report[:3]}, {err: errDisk}, {data: report[3:]}},
-			"error with the last bytes": {{data: report[:3]}, {data: report[3:], err: errDisk}},
+			"error on first read":        {{err: errDisk}},
+			"error with first 3 bytes":   {{data: report[:3], err: errDisk}, {data: report[3:]}},
+			"error after first 3 bytes":  {{data: report[:3]}, {err: errDisk}, {data: report[3:]}},
+			"error with the last bytes":  {{data: report[:3]}, {data: report[3:], err: errDisk}},
+			"error after the last bytes": {{data: report[:3]}, {data: report[3:]}, {err: errDisk}},
 		} {
 			p, err := NewParser(formatName)
 			if err != nil {

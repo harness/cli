@@ -33,8 +33,8 @@ var (
 // Detect picks the parser for a report from its contents, following the
 // Codecov worker's matching rules with two differences: a Go profile needs
 // a leading mode: line (Codecov also accepts ".go:" in the first line), and
-// any JSON object goes to the Coveralls parser, which rejects one without
-// source_files. Detect only chooses a parser and does not validate the
+// any JSON object goes to the Coveralls parser, which applies the rest of
+// Codecov's JSON rule. Detect only chooses a parser and does not validate the
 // report; a malformed report fails when it is parsed. The filename is never
 // used, and memory stays bounded regardless of the report's size.
 func Detect(r io.Reader) (string, error) {
@@ -64,8 +64,8 @@ func detect(br *bufio.Reader) (string, bool) {
 	case '<':
 		return detectXML(br)
 	case '{':
-		// Coveralls is the only supported JSON format; its parser rejects an
-		// object without source_files.
+		// Coveralls is the only supported JSON format; its parser rejects
+		// anything but a single object with source_files.
 		return FormatCoveralls, true
 	case '[':
 		return "", false
