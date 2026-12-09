@@ -713,6 +713,28 @@ nouns:
         expr: it.totalMonthlyCost
         align: right
 
+  - noun: ccm_recommendation_detail
+    short_desc: Full detail of one recommendation; the shape depends on the resource type.
+    noun_aliases: [ccm_recommendation_details]
+    fields:
+      - id: id
+        expr: it.id
+      - id: state
+        expr: it.recommendationState
+      - id: jira
+        label: Jira
+        expr: it.jiraDetails.key
+      - id: servicenow
+        label: ServiceNow
+        expr: it.serviceNowDetails.ticketId
+
+  - noun: ccm_recommendation_filter
+    short_desc: A cost category or cost bucket usable in a recommendation filter.
+    noun_aliases: [ccm_recommendation_filters]
+    fields:
+      - id: name
+        expr: it
+
 commands:
   - command: list perspective
     verb: list
@@ -2667,3 +2689,49 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [type, count, saving, cost]
+
+  - command: get ccm_recommendation:detail
+    verb: get
+    noun: ccm_recommendation
+    noun_variant: detail
+    fields_noun: ccm_recommendation_detail
+    id_formats: ["<type>/<id>"]
+    short: "Full detail of one recommendation: harness get ccm_recommendation:detail node-pool/<id> --format json"
+    long: |
+      <type> is one of ec2-instance, azure-vm, ecs-service, node-pool, workload, and
+      must match the resource type shown by harness list ccm_recommendation. The
+      detail differs per type, so use --format json or yaml to see all of it.
+      An id the server does not know can come back as an empty detail, not an error.
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/details/{{ctx.ids.type}}
+      query_params:
+        id: ctx.ids.id
+      item_expr: it.data
+
+  - command: list ccm_recommendation:filter
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: filter
+    fields_noun: ccm_recommendation_filter
+    no_id: true
+    short: "Cost categories (or the buckets of one) for --cost-category: harness list ccm_recommendation:filter [--cost-category <name>]"
+    long: |
+      Without --cost-category, lists cost category names. With it, lists that
+      category's buckets. Both feed the --cost-category and --cost-bucket filters
+      of harness list ccm_recommendation.
+    handler_type: endpoint
+    flags:
+      - name: cost-category
+        description: Cost category name; lists its buckets
+      - name: search
+        description: Only names containing this text
+    endpoint:
+      path: /ccm/api/business-mapping/filter-panel
+      query_params:
+        costCategory: 'flags["cost-category"] != "" ? flags["cost-category"] : nil'
+        search: 'flags.search != "" ? flags.search : nil'
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [name]
