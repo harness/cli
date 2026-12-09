@@ -1664,8 +1664,6 @@ commands:
         description: Audit comment
       - name: title
         description: Audit title
-    flags_builtin:
-      set: true
     endpoint:
       method: POST
       file_body: optional

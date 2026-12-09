@@ -173,6 +173,9 @@ func callEndpointFull(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, extraQueryParams m
 			if err := json.Unmarshal([]byte(body), &parsed); err != nil {
 				return nil, nil, fmt.Errorf("parsing -f body: %w", err)
 			}
+			if parsed == nil {
+				return nil, nil, fmt.Errorf("parsing -f body: expected a JSON object")
+			}
 			inner := parsed
 			if ep.CreateBodyWrap != "" {
 				if wrapped, ok := parsed[ep.CreateBodyWrap].(map[string]any); ok {

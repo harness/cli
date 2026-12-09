@@ -1245,7 +1245,7 @@ func (r *Registry) runEndpointCmd(cmd *cobra.Command, cs *spec.CommandSpec, args
 		}
 	}
 	if cs.ConfirmMode != spec.ConfirmNone && ctx.RequestPreview == nil {
-		if err := runConfirmGate(cs.ConfirmMode, cs.Verb, cs.Noun, ctx.Id, ctx.IsPty, cmdctx.GetBool(ctx.FlagValues, "force")); err != nil {
+		if err := runConfirmGate(cs.ConfirmMode, cs.Verb, cs.Noun, ctx.Id, confirmationScope(ctx), ctx.IsPty, cmdctx.GetBool(ctx.FlagValues, "force")); err != nil {
 			r.emitError(cs, ctx, err, start)
 			return err
 		}

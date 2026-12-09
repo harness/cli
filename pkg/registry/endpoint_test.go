@@ -554,6 +554,22 @@ func TestCallEndpointFull_Priority1_FileBody(t *testing.T) {
 	}
 }
 
+func TestCallEndpointFull_CreateBodyInitRejectsNullFile(t *testing.T) {
+	srv, cap := captureServer(t, `{}`)
+	ctx := testCtx(srv.URL, map[string]any{"file": tempFile(t, "null", ".json")})
+	ep := &spec.EndpointSpec{
+		Path: "/x", Method: "POST", FileBody: spec.FileBodyOptional,
+		CreateBodyInit: map[string]string{"type": `"client_side"`},
+	}
+	_, _, err := callEndpointFull(ctx, ep, nil)
+	if err == nil || !strings.Contains(err.Error(), "expected a JSON object") {
+		t.Fatalf("err = %v, want JSON object error", err)
+	}
+	if cap.method != "" {
+		t.Fatalf("method = %q, want no request", cap.method)
+	}
+}
+
 // TestCallEndpointFull_Priority1_YamlEnvelope — yaml_envelope lifts identity fields.
 func TestCallEndpointFull_Priority1_YamlEnvelope(t *testing.T) {
 	srv, cap := captureServer(t, `{}`)
