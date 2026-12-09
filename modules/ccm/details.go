@@ -46,10 +46,7 @@ query FetchPerspectiveDetailsSummaryWithBudget(
 }`
 
 func detailsBody(ctx *cmdctx.Ctx) (any, error) {
-	vars, err := perspectiveVariables(ctx, ctx.Id, "")
-	if err != nil {
-		return nil, err
-	}
+	vars := perspectiveVariables(ctx, ctx.Id, "")
 	vars["isClusterQuery"] = false
 	delete(vars, "isClusterOnly")
 	return map[string]any{

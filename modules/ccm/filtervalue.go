@@ -5,12 +5,14 @@ package ccm
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
-const filterValueBodyFnID = "ccm_filter_value_body"
+const (
+	filterValueBodyFnID = "ccm_filter_value_body"
+	filterValueGuardID  = "ccm_filter_value_args"
+)
 
 const filterValueQuery = `
 query FetchPerspectiveFiltersValue(
@@ -53,20 +55,15 @@ func filterField(valueType, key string) (map[string]any, string, error) {
 	return map[string]any{"fieldId": valueType, "fieldName": valueType, "identifier": "COMMON", "identifierName": "Common"}, "IN", nil
 }
 
+// filterValueGuard rejects a missing --type, or label_value without --key, before the request.
+func filterValueGuard(ctx *cmdctx.Ctx, _ cmdctx.EndpointRequest) error {
+	_, _, err := filterField(cmdctx.GetString(ctx.FlagValues, "type"), cmdctx.GetString(ctx.FlagValues, "key"))
+	return err
+}
+
 func filterValueBody(ctx *cmdctx.Ctx) (any, error) {
-	field, op, err := filterField(cmdctx.GetString(ctx.FlagValues, "type"), cmdctx.GetString(ctx.FlagValues, "key"))
-	if err != nil {
-		return nil, err
-	}
-	startMs, endMs, err := resolveWindow(
-		cmdctx.GetString(ctx.FlagValues, "time-filter"),
-		cmdctx.GetString(ctx.FlagValues, "start-time"),
-		cmdctx.GetString(ctx.FlagValues, "end-time"),
-		time.Now(),
-	)
-	if err != nil {
-		return nil, err
-	}
+	field, op, _ := filterField(cmdctx.GetString(ctx.FlagValues, "type"), cmdctx.GetString(ctx.FlagValues, "key"))
+	startMs, endMs, _ := windowFromFlags(ctx)
 	filters := buildFilters("", startMs, endMs)[1:]
 	if id := cmdctx.GetString(ctx.FlagValues, "perspective"); id != "" {
 		filters = buildFilters(id, startMs, endMs)

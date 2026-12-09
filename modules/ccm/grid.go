@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	gridBodyFnID  = "ccm_grid_body"
-	gridFetchFnID = "ccm_grid_fetch"
-	defaultPreset = "LAST_30_DAYS"
+	gridBodyFnID     = "ccm_grid_body"
+	graphqlFetchFnID = "ccm_graphql_fetch"
+	windowGuardID    = "ccm_window"
+	defaultPreset    = "LAST_30_DAYS"
 )
 
 const gridQuery = `
@@ -204,17 +205,25 @@ func buildPreferences() map[string]any {
 	}
 }
 
-// perspectiveVariables is the variable set shared by the grid and the other perspective queries.
-func perspectiveVariables(ctx *cmdctx.Ctx, viewID, groupBy string) (map[string]any, error) {
-	startMs, endMs, err := resolveWindow(
+// windowFromFlags resolves the --time-filter / --start-time / --end-time flags.
+func windowFromFlags(ctx *cmdctx.Ctx) (int64, int64, error) {
+	return resolveWindow(
 		cmdctx.GetString(ctx.FlagValues, "time-filter"),
 		cmdctx.GetString(ctx.FlagValues, "start-time"),
 		cmdctx.GetString(ctx.FlagValues, "end-time"),
 		time.Now(),
 	)
-	if err != nil {
-		return nil, err
-	}
+}
+
+// windowGuard rejects a bad window before the request; the body builders rely on it.
+func windowGuard(ctx *cmdctx.Ctx, _ cmdctx.EndpointRequest) error {
+	_, _, err := windowFromFlags(ctx)
+	return err
+}
+
+// perspectiveVariables is the variable set shared by the grid and the other perspective queries.
+func perspectiveVariables(ctx *cmdctx.Ctx, viewID, groupBy string) map[string]any {
+	startMs, endMs, _ := windowFromFlags(ctx)
 	return map[string]any{
 		"filters":             buildFilters(viewID, startMs, endMs),
 		"groupBy":             buildGroupBy(groupBy),
@@ -222,14 +231,11 @@ func perspectiveVariables(ctx *cmdctx.Ctx, viewID, groupBy string) (map[string]a
 		"isClusterOnly":       false,
 		"isClusterHourlyData": false,
 		"preferences":         buildPreferences(),
-	}, nil
+	}
 }
 
 func gridBody(ctx *cmdctx.Ctx) (any, error) {
-	vars, err := perspectiveVariables(ctx, ctx.ParentId, cmdctx.GetString(ctx.FlagValues, "group-by"))
-	if err != nil {
-		return nil, err
-	}
+	vars := perspectiveVariables(ctx, ctx.ParentId, cmdctx.GetString(ctx.FlagValues, "group-by"))
 	return map[string]any{
 		"query":         gridQuery,
 		"operationName": "FetchperspectiveGrid",
@@ -237,9 +243,9 @@ func gridBody(ctx *cmdctx.Ctx) (any, error) {
 	}, nil
 }
 
-// gridFetch pages the grid through variables.offset and variables.limit, surfaces GraphQL errors, and
+// graphqlFetch pages the grid through variables.offset and variables.limit, surfaces GraphQL errors, and
 // reads the group count from perspectiveTotalCount.
-func gridFetch(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int, cursor any) (*cmdctx.PageResult, error) {
+func graphqlFetch(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int, cursor any) (*cmdctx.PageResult, error) {
 	pr, err := endpoint.HTTPFetchFn(ctx, ep, wantStart, wantCount, cursor)
 	if err != nil {
 		return nil, err

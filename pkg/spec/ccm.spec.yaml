@@ -1206,7 +1206,8 @@ commands:
       method: POST
       path: /ccm/api/graphql
       body_fn: ccm_grid_body
-      fetch_fn: ccm_grid_fetch
+      validators_endpoint: [ccm_window]
+      fetch_fn: ccm_graphql_fetch
       items_expr: it.data.perspectiveGrid.data
       paging:
         paging_strategy: offset_limit
@@ -1240,6 +1241,7 @@ commands:
       method: POST
       path: /ccm/api/graphql
       body_fn: ccm_details_body
+      validators_endpoint: [ccm_window]
       item_expr: it
 
   - command: list ccm_filter_value
@@ -1277,7 +1279,8 @@ commands:
       method: POST
       path: /ccm/api/graphql
       body_fn: ccm_filter_value_body
-      fetch_fn: ccm_grid_fetch
+      validators_endpoint: [ccm_window, ccm_filter_value_args]
+      fetch_fn: ccm_graphql_fetch
       items_expr: it.data.perspectiveFilters.values
       paging:
         paging_strategy: offset_limit
