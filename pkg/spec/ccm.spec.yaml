@@ -140,6 +140,68 @@ nouns:
       - id: cost
         expr: it.value
 
+  - noun: perspective_breakdown
+    short_desc: Cost of one entity (a service, region, cluster, label value) in a perspective over a window.
+    noun_aliases: [perspective_breakdowns]
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: cost
+        expr: it.cost
+        align: right
+      - id: trend
+        label: Trend %
+        expr: it.costTrend
+        align: right
+
+  - noun: perspective_timeseries
+    short_desc: Cost of one entity in a perspective at one point in time.
+    noun_aliases: [perspective_timeseries_points]
+    fields:
+      - id: time
+        expr: epochMs(it.time)
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: type
+        expr: it.type
+      - id: cost
+        expr: it.cost
+        align: right
+
+  - noun: perspective_summary
+    short_desc: Total cost of a perspective over a window and its change from the previous window.
+    noun_aliases: [perspective_summaries]
+    fields:
+      - id: amount
+        expr: it.value
+      - id: cost
+        expr: it.statsValue
+      - id: trend
+        label: Trend %
+        expr: it.statsTrend
+      - id: period
+        expr: it.statsDescription
+
+  - noun: ccm_account_overview
+    short_desc: Account-wide cloud cost for a window, its trend and open recommendations.
+    noun_aliases: [ccm_account_overviews]
+    fields:
+      - id: total_cost
+        expr: it.totalCost
+      - id: trend
+        label: Trend %
+        expr: it.totalCostTrend
+      - id: recommendations
+        expr: it.recommendationsCount
+      - id: days
+        expr: len(it.costPerDay ?? [])
+
   - noun: ccm_budget
     short_desc: A spend target for a perspective, with alert thresholds that fire as cost approaches it.
     noun_aliases: [ccm_budgets]
@@ -918,6 +980,158 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [time, cost]
+
+  - command: list perspective:breakdown
+    verb: list
+    noun: perspective
+    noun_variant: breakdown
+    fields_noun: perspective_breakdown
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "Cost of a perspective grouped by a field: harness list perspective:breakdown <id> --group-by AWS_SERVICE --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Costs are summed per --group-by value over the window, highest first by
+      default. Without --group-by the perspective's own default grouping is used.
+      Times are UTC dates (2026-11-01) or ISO 8601 datetimes; omitting both gives
+      the last 7 days.
+
+      --group-by accepts the API's field names; the common ones are listed in the
+      completion. Grouping by a label or tag key is not supported by this API.
+    handler_type: endpoint
+    flags:
+      - name: group-by
+        is_multi: true
+        comma_separated: true
+        description: "Field to group by (repeatable or comma-separated), for example AWS_SERVICE, CLUSTER_NAMESPACE, COMMON_REGION"
+        completion_values: [AWS_ACCOUNT, AWS_SERVICE, AWS_INSTANCE_TYPE, AWS_USAGE_TYPE, AWS_BILLING_ENTITY, AWS_LINE_ITEM_TYPE, GCP_PRODUCT, GCP_PROJECT, GCP_SKU_DESCRIPTION, AZURE_SUBSCRIPTION_NAME, AZURE_SERVICE_NAME, AZURE_METER_CATEGORY, AZURE_RESOURCE_GROUP_NAME, CLUSTER_NAME, CLUSTER_NAMESPACE, CLUSTER_WORKLOAD, CLUSTER_NODE, CLUSTER_ENVIRONMENT, COMMON_PRODUCT, COMMON_REGION, CLOUD_PROVIDER, COST_CATEGORY_NAME]
+      - name: start-time
+        description: "Window start, a UTC date (2026-11-01) or ISO 8601 datetime. Default: 7 days ago"
+      - name: end-time
+        description: "Window end, a UTC date or ISO 8601 datetime. Default: today"
+      - name: order
+        description: "Sort direction by cost: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+    endpoint:
+      method: POST
+      path: /ccm/api/costdetails/tabularformat
+      query_params:
+        perspectiveId: ctx.parentId
+        startTime: 'flags["start-time"] != "" ? flags["start-time"] : nil'
+        endTime: 'flags["end-time"] != "" ? flags["end-time"] : nil'
+      body_params:
+        groupBy: 'len(flags["group-by"]) > 0 ? flags["group-by"] : nil'
+        sortOrder: 'flags.order != "" ? flags.order : nil'
+      items_expr: it.data.data
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: offset
+        page_size_param: limit
+        page_size_max: 1000
+      columns: [name, cost, trend]
+
+  - command: list perspective:timeseries
+    verb: list
+    noun: perspective
+    noun_variant: timeseries
+    fields_noun: perspective_timeseries
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "Cost of a perspective over time: harness list perspective:timeseries <id> --resolution DAY --group-by AWS_SERVICE --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      One row per entity per time point. Without --group-by the perspective's own
+      default grouping is used. --top limits how many entities each time point
+      returns (the highest-cost ones). Times are UTC dates or ISO 8601 datetimes;
+      omitting both gives the last 7 days. Grouping by a label or tag key is not
+      supported by this API.
+    handler_type: endpoint
+    flags:
+      - name: group-by
+        is_multi: true
+        comma_separated: true
+        description: "Field to group by (repeatable or comma-separated), for example AWS_SERVICE, CLUSTER_NAMESPACE, COMMON_REGION"
+        completion_values: [AWS_ACCOUNT, AWS_SERVICE, AWS_INSTANCE_TYPE, AWS_USAGE_TYPE, AWS_BILLING_ENTITY, AWS_LINE_ITEM_TYPE, GCP_PRODUCT, GCP_PROJECT, GCP_SKU_DESCRIPTION, AZURE_SUBSCRIPTION_NAME, AZURE_SERVICE_NAME, AZURE_METER_CATEGORY, AZURE_RESOURCE_GROUP_NAME, CLUSTER_NAME, CLUSTER_NAMESPACE, CLUSTER_WORKLOAD, CLUSTER_NODE, CLUSTER_ENVIRONMENT, COMMON_PRODUCT, COMMON_REGION, CLOUD_PROVIDER, COST_CATEGORY_NAME]
+      - name: start-time
+        description: "Window start, a UTC date (2026-11-01) or ISO 8601 datetime. Default: 7 days ago"
+      - name: end-time
+        description: "Window end, a UTC date or ISO 8601 datetime. Default: today"
+      - name: resolution
+        description: "Time point size: HOUR, DAY, WEEK, MONTH, QUARTER, YEAR. Default DAY"
+        completion_values: [HOUR, DAY, WEEK, MONTH, QUARTER, YEAR]
+      - name: top
+        description: Entities returned per time point (highest cost first)
+      - name: order
+        description: "Sort direction by cost: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+    endpoint:
+      method: POST
+      path: /ccm/api/costdetails/timeseriesformat
+      query_params:
+        perspectiveId: ctx.parentId
+        startTime: 'flags["start-time"] != "" ? flags["start-time"] : nil'
+        endTime: 'flags["end-time"] != "" ? flags["end-time"] : nil'
+      body_params:
+        groupBy: 'len(flags["group-by"]) > 0 ? flags["group-by"] : nil'
+        timeResolution: 'flags.resolution != "" ? flags.resolution : nil'
+        limit: 'flags.top != "" ? int(flags.top) : nil'
+        sortOrder: 'flags.order != "" ? flags.order : nil'
+      items_expr: 'flatten(map(it.data.stats, let t = #.time; map(#.values, ({"time": t, "id": #.key.id, "name": #.key.name, "type": #.key.type, "cost": #.value}))))'
+      paging:
+        paging_strategy: flat_list
+      columns: [time, name, cost]
+
+  - command: get perspective:summary
+    verb: get
+    noun: perspective
+    noun_variant: summary
+    fields_noun: perspective_summary
+    requires_id: true
+    short: "Total cost of a perspective and its trend: harness get perspective:summary <id> --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      The trend compares the window with the one before it. Times are UTC dates
+      or ISO 8601 datetimes; omitting both gives the last 7 days.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, a UTC date (2026-11-01) or ISO 8601 datetime. Default: 7 days ago"
+      - name: end-time
+        description: "Window end, a UTC date or ISO 8601 datetime. Default: today"
+    endpoint:
+      method: POST
+      path: /ccm/api/costdetails/overview
+      query_params:
+        perspectiveId: ctx.id
+        startTime: 'flags["start-time"] != "" ? flags["start-time"] : nil'
+        endTime: 'flags["end-time"] != "" ? flags["end-time"] : nil'
+      # the server answers 400 "Time cannot be null" when the body is empty
+      body_params:
+        timeResolution: '"DAY"'
+      item_expr: it.data
+
+  - command: get ccm_account_overview
+    verb: get
+    noun: ccm_account_overview
+    no_id: true
+    short: "Account-wide cost, trend and recommendation count: harness get ccm_account_overview --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Times are UTC dates or ISO 8601 datetimes. Default window: the last 60 days.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, a date (2026-11-01) or ISO 8601 datetime. Default: 60 days ago"
+      - name: end-time
+        description: "Window end, a date or ISO 8601 datetime. Default: now"
+      - name: resolution
+        description: "Granularity of the underlying daily series: HOUR, DAY, WEEK, MONTH, QUARTER, YEAR. Default DAY"
+        completion_values: [HOUR, DAY, WEEK, MONTH, QUARTER, YEAR]
+    endpoint:
+      method: GET
+      path: /ccm/api/overview
+      query_params:
+        startTime: 'flags["start-time"] != "" ? date(flags["start-time"]).Unix() * 1000 : now().Unix() * 1000 - 5184000000'
+        endTime: 'flags["end-time"] != "" ? date(flags["end-time"]).Unix() * 1000 : now().Unix() * 1000'
+        groupBy: 'flags.resolution != "" ? flags.resolution : "DAY"'
+      item_expr: it.data
 
   - command: list perspective_report
     verb: list
