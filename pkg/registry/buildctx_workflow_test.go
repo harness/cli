@@ -4,6 +4,7 @@
 package registry
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strings"
@@ -1024,6 +1025,25 @@ func TestBuildDetailCtx(t *testing.T) {
 	}
 	if len(detail.UIHistory) != 1 || detail.UIHistory[0].Id != "grandparent-id" {
 		t.Fatalf("detail.UIHistory = %+v, want parent's UIHistory carried forward", detail.UIHistory)
+	}
+}
+
+func TestDerivedContextsPreserveSensitiveHTTP(t *testing.T) {
+	for _, tc := range []struct{ parent, target bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		parent := &cmdctx.Ctx{Context: context.Background(), SensitiveHTTP: tc.parent}
+		cs := &spec.CommandSpec{NoAuth: true, SensitiveHTTP: tc.target}
+		want := tc.parent || tc.target
+		detail, err := buildDetailCtx(parent, cs, "id")
+		if err != nil || detail.SensitiveHTTP != want {
+			t.Fatal("detail context lost sensitive policy")
+		}
+		if picker := buildPickerCtx(parent, cs); picker.SensitiveHTTP != want {
+			t.Fatal("picker context lost sensitive policy")
+		}
+		link, err := buildLinkCtx(parent, &cmdctx.UILink{}, cs)
+		if err != nil || link.SensitiveHTTP != want {
+			t.Fatal("link context lost sensitive policy")
+		}
 	}
 }
 

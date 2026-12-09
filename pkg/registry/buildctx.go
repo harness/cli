@@ -66,8 +66,10 @@ func (r *Registry) buildCompletionCtx(cmd *cobra.Command, verb, noun, parentId s
 	orgFlag, _ := cmd.Flags().GetString("org")
 	projectFlag, _ := cmd.Flags().GetString("project")
 	var pa *spec.PipelineAuthSpec
+	var sensitive bool
 	if cs := r.GetSpec(verb, noun); cs != nil {
 		pa = cs.PipelineAuth
+		sensitive = cs.SensitiveHTTP
 	}
 	resolved, err := resolveAuthForCommand(pa, profileFlag, orgFlag, projectFlag)
 	if err != nil {
@@ -92,15 +94,16 @@ func (r *Registry) buildCompletionCtx(cmd *cobra.Command, verb, noun, parentId s
 	}
 
 	cctx := &cmdctx.Ctx{
-		Context:      ctx,
-		CancelFn:     cancel,
-		Verb:         verb,
-		Noun:         noun,
-		ParentId:     parentId,
-		Level:        level,
-		Auth:         resolved,
-		Resolver:     r,
-		IsCompletion: true,
+		Context:       ctx,
+		CancelFn:      cancel,
+		Verb:          verb,
+		Noun:          noun,
+		ParentId:      parentId,
+		Level:         level,
+		Auth:          resolved,
+		Resolver:      r,
+		IsCompletion:  true,
+		SensitiveHTTP: sensitive,
 	}
 	// parentId may be a partial word being completed, so a format mismatch leaves Ids unset.
 	if cs := r.GetSpec(verb, noun); cs != nil && len(cs.IdFormats) > 0 && parentId != "" {
@@ -191,14 +194,15 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 		go runTimeout(timeoutSecs, cancel)
 	}
 	ctx := &cmdctx.Ctx{
-		Context:     goCtx,
-		CancelFn:    cancel,
-		Resolver:    r,
-		Verb:        cs.Verb,
-		VerbHandler: cs.VerbHandler,
-		Noun:        cs.Noun,
-		FieldsNoun:  cs.FieldsNoun,
-		IsPty:       term.IsTerminal(int(os.Stdout.Fd())),
+		Context:       goCtx,
+		CancelFn:      cancel,
+		Resolver:      r,
+		Verb:          cs.Verb,
+		VerbHandler:   cs.VerbHandler,
+		Noun:          cs.Noun,
+		FieldsNoun:    cs.FieldsNoun,
+		SensitiveHTTP: cs.SensitiveHTTP,
+		IsPty:         term.IsTerminal(int(os.Stdout.Fd())),
 		FormatFlags: cmdctx.FormatFlags{
 			Format:    formatFlag,
 			Columns:   columnsFlag,
@@ -429,6 +433,7 @@ func buildDetailCtx(parent *cmdctx.Ctx, cs *spec.CommandSpec, id string) (*cmdct
 		FlagValues:    map[string]any{},
 		ProvidedFlags: provided,
 		UIHistory:     parent.UIHistory,
+		SensitiveHTTP: parent.SensitiveHTTP || cs.SensitiveHTTP,
 	}
 	// Endpoint path templates split ctx.Id into idParts on the fly (see exprenv.Make), but
 	// workflow handlers that read the ctx.IdParts struct field directly (e.g. a multi-part
@@ -486,6 +491,7 @@ func buildLinkCtx(ctx *cmdctx.Ctx, link *cmdctx.UILink, targetCs *spec.CommandSp
 		FlagValues:    fv,
 		ProvidedFlags: provided,
 		UIHistory:     ctx.UIHistory,
+		SensitiveHTTP: ctx.SensitiveHTTP || targetCs.SensitiveHTTP,
 	}
 	if link.Screen == cmdctx.ScreenDetailForGet {
 		newCtx.Id = link.Id

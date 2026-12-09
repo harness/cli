@@ -13,8 +13,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
@@ -157,6 +160,9 @@ type Request struct {
 	Headers    map[string]string
 	// NoAccountID, when true, omits the accountIdentifier query param for this request.
 	NoAccountID bool
+	// Sensitive suppresses request-body diagnostics, sanitizes errors, and refuses redirects.
+	// Only plain JSON values are accepted; transforms, streams, and SSO refresh are unsupported.
+	Sensitive bool
 }
 
 // Client makes authenticated HTTP requests to the Harness API.
@@ -166,6 +172,7 @@ type Client struct {
 	http       *http.Client
 	previewOut io.Writer
 	cliCommand string // value for X-CLI-Command header; "completion" for completion requests
+	sensitive  bool
 	// NoAccountID, when true, omits the accountIdentifier query param from every
 	// request made by this Client. Set by callers that build requests via the
 	// Get/Post/Put/Delete/etc. shorthand methods, which don't accept per-request options.
@@ -191,6 +198,7 @@ func New(cc *cmdctx.Ctx) *Client {
 		http:       &http.Client{Timeout: 30 * time.Second},
 		previewOut: cc.RequestPreview,
 		cliCommand: cmd,
+		sensitive:  cc.SensitiveHTTP,
 	}
 }
 
@@ -252,31 +260,60 @@ func (c *Client) PatchRaw(path string, queryParams map[string]string, body, cont
 // DoRequest executes a Request and returns the decoded JSON response body, response headers, and any error.
 // If Body is a string, it is sent as-is using BodyContentType. Otherwise Body is JSON-marshaled and
 // BodyContentType defaults to "application/json". Extra per-request headers may be set via Headers.
-func (c *Client) DoRequest(r Request) (any, http.Header, error) {
+func (c *Client) DoRequest(r Request) (_ any, _ http.Header, resultErr error) {
+	sensitive := c.sensitive || r.Sensitive
+	if sensitive {
+		defer func() { resultErr = SanitizeSensitiveError(resultErr) }()
+	}
 	req, u, err := c.buildRequest(r)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := c.previewRequest(req); err != nil {
+	if err := c.previewRequest(req, sensitive); err != nil {
 		return nil, nil, err
 	}
 
 	start := time.Now()
-	resp, err := DoWithProxyCheck(c.http, req)
+	var resp *http.Response
+	if sensitive {
+		hc := *c.http
+		transport := hc.Transport
+		if transport == nil {
+			transport = http.DefaultTransport
+		}
+		hc.Transport = noRedirectTransport{transport}
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		resp, err = httpclient.DoWithProxyCheckQuiet(&hc, req)
+	} else {
+		resp, err = DoWithProxyCheck(c.http, req)
+	}
 	elapsed := time.Since(start).Milliseconds()
 	if err != nil {
+		if sensitive {
+			hlog.Info("sensitive API request failed", "ms", elapsed)
+			return nil, nil, err
+		}
 		nerr := networkError(err, c.resolved.APIUrl)
 		hlog.Info(r.Method+" "+u.Path, "ms", elapsed, "error", nerr)
 		return nil, nil, fmt.Errorf("API request failed: %w", nerr)
 	}
 	defer resp.Body.Close()
-	hlog.Info(r.Method+" "+u.Path, "status", resp.StatusCode, "ms", elapsed, "url", u.String(), "jwt", c.resolved.AuthType == auth.AuthTypeSSO)
+	if sensitive {
+		hlog.Info("sensitive API request", "status", resp.StatusCode, "ms", elapsed)
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, nil, &APIError{Status: resp.StatusCode, Msg: "response body omitted"}
+		}
+	} else {
+		hlog.Info(r.Method+" "+u.Path, "status", resp.StatusCode, "ms", elapsed, "url", u.String(), "jwt", c.resolved.AuthType == auth.AuthTypeSSO)
+	}
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading API response: %w", err)
 	}
-	logCorrelationIDs(r.Method, u.Path, resp.Header, respBody)
+	if !sensitive {
+		logCorrelationIDs(r.Method, u.Path, resp.Header, respBody)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiErr := &APIError{
 			Status: resp.StatusCode,
@@ -300,6 +337,20 @@ func (c *Client) DoRequest(r Request) (any, http.Header, error) {
 	return result, resp.Header, nil
 }
 
+type noRedirectTransport struct{ http.RoundTripper }
+
+func (t noRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err != nil || resp == nil || resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return resp, err
+	}
+	// net/http parses Location before CheckRedirect, so even malformed locations must be hidden.
+	copy := *resp
+	copy.Header = resp.Header.Clone()
+	copy.Header.Del("Location")
+	return &copy, nil
+}
+
 // DoTransform is DoRequest with fn set as the request's BodyFn.
 func (c *Client) DoTransform(r Request, fn BodyFunc) (any, http.Header, error) {
 	r.BodyFn = fn
@@ -307,13 +358,16 @@ func (c *Client) DoTransform(r Request, fn BodyFunc) (any, http.Header, error) {
 }
 
 // DoRaw executes a Request and returns the raw *http.Response. The caller is responsible
-// for closing resp.Body. Use this for binary responses or large downloads.
+// for closing resp.Body. Sensitive requests are rejected; use DoRequest instead.
 func (c *Client) DoRaw(r Request) (*http.Response, error) {
+	if c.sensitive || r.Sensitive {
+		return nil, ErrSensitiveRawUnsupported
+	}
 	req, u, err := c.buildRequest(r)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.previewRequest(req); err != nil {
+	if err := c.previewRequest(req, false); err != nil {
 		return nil, err
 	}
 	resp, err := DoWithProxyCheck(c.http, req)
@@ -328,13 +382,16 @@ func (c *Client) DoRaw(r Request) (*http.Response, error) {
 }
 
 // DoStream executes a Request using a long-lived HTTP client suitable for streaming responses
-// (e.g. SSE). Returns the raw *http.Response; the caller is responsible for closing resp.Body.
+// (e.g. SSE). The caller closes resp.Body. Sensitive requests are rejected.
 func (c *Client) DoStream(r Request, timeout time.Duration) (*http.Response, error) {
+	if c.sensitive || r.Sensitive {
+		return nil, ErrSensitiveRawUnsupported
+	}
 	req, u, err := c.buildRequest(r)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.previewRequest(req); err != nil {
+	if err := c.previewRequest(req, false); err != nil {
 		return nil, err
 	}
 	hc := &http.Client{Timeout: timeout}
@@ -351,6 +408,53 @@ func (c *Client) DoStream(r Request, timeout time.Duration) (*http.Response, err
 
 var ErrRequestPreviewed = errors.New("request previewed")
 
+// ErrSensitiveRawUnsupported prevents raw responses from bypassing error-body protection.
+var ErrSensitiveRawUnsupported = errors.New("sensitive requests do not support raw or streaming responses")
+
+// ErrSensitiveHooksUnsupported indicates that a request uses an untrusted callback or strategy.
+var ErrSensitiveHooksUnsupported = errors.New("sensitive requests do not support custom hooks or mutation strategies")
+
+// ErrSensitiveBodyUnsupported indicates that a body can invoke caller-supplied code.
+var ErrSensitiveBodyUnsupported = errors.New("sensitive requests require plain JSON data or strings")
+
+// ErrSensitiveSSORefreshUnsupported prevents an SSO refresh from bypassing the policy.
+var ErrSensitiveSSORefreshUnsupported = errors.New("sensitive requests cannot refresh SSO credentials; refresh them first")
+
+// ErrSensitiveAPIURLInvalid indicates that the API base URL is unsafe for a sensitive request.
+var ErrSensitiveAPIURLInvalid = errors.New("invalid API base URL for sensitive request")
+
+// ErrSensitiveRequestPathInvalid indicates an unsafe request path.
+var ErrSensitiveRequestPathInvalid = errors.New("invalid path for sensitive request")
+
+// SanitizeSensitiveError removes arbitrary causes while retaining status and cancellation.
+func SanitizeSensitiveError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrRequestPreviewed) {
+		return ErrRequestPreviewed
+	}
+	for _, safe := range []error{ErrSensitiveRawUnsupported, ErrSensitiveHooksUnsupported, ErrSensitiveBodyUnsupported, ErrSensitiveSSORefreshUnsupported, ErrSensitiveAPIURLInvalid, ErrSensitiveRequestPathInvalid} {
+		if errors.Is(err, safe) {
+			return safe
+		}
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr != nil {
+		return &APIError{Status: apiErr.Status, Msg: "response body omitted"}
+	}
+	var timeout *cmdctx.TimeoutError
+	if errors.As(err, &timeout) && timeout != nil {
+		return &cmdctx.TimeoutError{Secs: timeout.Secs}
+	}
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			return fmt.Errorf("sensitive API request failed: %w", cause)
+		}
+	}
+	return errors.New("sensitive API request failed")
+}
+
 func isSafeMethod(method string) bool {
 	switch method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
@@ -359,9 +463,15 @@ func isSafeMethod(method string) bool {
 	return false
 }
 
-func (c *Client) previewRequest(req *http.Request) error {
+func (c *Client) previewRequest(req *http.Request, sensitive bool) error {
 	if c.previewOut == nil || isSafeMethod(req.Method) {
 		return nil
+	}
+	if sensitive {
+		if _, err := io.WriteString(c.previewOut, "Sensitive request (body omitted)\n"); err != nil {
+			return err
+		}
+		return ErrRequestPreviewed
 	}
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "%s %s\n", req.Method, req.URL.String())
@@ -406,16 +516,48 @@ func decodeMultiParam(v string) ([]string, bool) {
 
 // buildRequest prepares an authenticated *http.Request from r, including token refresh.
 func (c *Client) buildRequest(r Request) (*http.Request, *url.URL, error) {
+	sensitive := c.sensitive || r.Sensitive
+	var u *url.URL
+	if sensitive {
+		if !validSensitiveAPIURL(c.resolved.APIUrl) {
+			return nil, nil, ErrSensitiveAPIURLInvalid
+		}
+		if !validSensitiveRequestPath(r.Path) {
+			return nil, nil, ErrSensitiveRequestPathInvalid
+		}
+		base, _ := url.Parse(c.resolved.APIUrl)
+		joined, err := url.Parse(auth.JoinAPIURL(strings.TrimRight(c.resolved.APIUrl, "/"), r.Path))
+		if err != nil || joined.Scheme != base.Scheme || joined.Host != base.Host || joined.User != nil {
+			return nil, nil, ErrSensitiveRequestPathInvalid
+		}
+		u = joined
+		if r.BodyFn != nil {
+			return nil, nil, ErrSensitiveHooksUnsupported
+		}
+		if r.BodyStream != nil {
+			return nil, nil, ErrSensitiveBodyUnsupported
+		}
+		if err := ValidateSensitiveValue(r.Body); err != nil {
+			return nil, nil, err
+		}
+	}
 	// A previewed write must not refresh SSO credentials as a side effect.
 	if c.previewOut == nil || isSafeMethod(r.Method) {
-		if err := auth.CheckAndUpdateAccessToken(c.resolved, time.Now()); err != nil {
+		now := time.Now()
+		if sensitive && c.resolved.AuthType == auth.AuthTypeSSO && strings.HasPrefix(c.resolved.Source, "profile:") && auth.IsAccessTokenExpiringSoon(c.resolved.SSOToken, now) {
+			return nil, nil, ErrSensitiveSSORefreshUnsupported
+		}
+		if err := auth.CheckAndUpdateAccessToken(c.resolved, now); err != nil {
 			return nil, nil, err
 		}
 	}
 
-	u, err := url.Parse(auth.JoinAPIURL(c.resolved.APIUrl, r.Path))
-	if err != nil {
-		return nil, nil, fmt.Errorf("building URL: %w", err)
+	if !sensitive {
+		var err error
+		u, err = url.Parse(auth.JoinAPIURL(c.resolved.APIUrl, r.Path))
+		if err != nil {
+			return nil, nil, fmt.Errorf("building URL: %w", err)
+		}
 	}
 	q := u.Query()
 	if !r.NoAccountID && !c.NoAccountID {
@@ -445,23 +587,29 @@ func (c *Client) buildRequest(r Request) (*http.Request, *url.URL, error) {
 	contentType := r.BodyContentType
 	if r.BodyStream != nil {
 		bodyReader = r.BodyStream
-		hlog.Debug(r.Method+" "+u.Path, "body_stream_bytes", r.BodyLength)
+		if !sensitive {
+			hlog.Debug(r.Method+" "+u.Path, "body_stream_bytes", r.BodyLength)
+		}
 	} else if body != nil {
 		if s, ok := body.(string); ok {
 			bodyReader = strings.NewReader(s)
-			hlog.Debug(r.Method + " " + u.Path)
+			if !sensitive {
+				hlog.Debug(r.Method + " " + u.Path)
+			}
 		} else {
 			b, err := json.Marshal(body)
 			if err != nil {
 				return nil, nil, fmt.Errorf("encoding API request body: %w", err)
 			}
-			hlog.Debug(r.Method+" "+u.Path, "body_bytes", len(b), "body", string(b))
+			if !sensitive {
+				hlog.Debug(r.Method+" "+u.Path, "body_bytes", len(b), "body", string(b))
+			}
 			bodyReader = strings.NewReader(string(b))
 			if contentType == "" {
 				contentType = "application/json"
 			}
 		}
-	} else {
+	} else if !sensitive {
 		hlog.Debug(r.Method + " " + u.Path)
 	}
 
@@ -489,6 +637,92 @@ func (c *Client) buildRequest(r Request) (*http.Request, *url.URL, error) {
 		req.Header.Set(k, v)
 	}
 	return req, u, nil
+}
+
+func validSensitiveAPIURL(base string) bool {
+	if strings.ContainsAny(base, "?#") {
+		return false
+	}
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.Hostname() == "" || u.User != nil || strings.Contains(u.EscapedPath(), "%") {
+		return false
+	}
+	for _, escaped := range strings.Split(u.EscapedPath(), "/") {
+		part, err := url.PathUnescape(escaped)
+		if err != nil || part == "." || part == ".." || strings.ContainsAny(part, "/\\%") || !utf8.ValidString(part) || strings.IndexFunc(part, unicode.IsControl) >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func validSensitiveRequestPath(path string) bool {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "?#\\") {
+		return false
+	}
+	u, err := url.ParseRequestURI(path)
+	if err != nil || u.Scheme != "" || u.Host != "" || !utf8.ValidString(u.Path) || strings.Contains(u.Path, "\\") || strings.IndexFunc(u.Path, unicode.IsControl) >= 0 {
+		return false
+	}
+	for _, part := range strings.Split(u.Path, "/") {
+		if part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidateSensitiveValue rejects values that can execute caller-supplied code during encoding or evaluation.
+func ValidateSensitiveValue(value any) error {
+	if !isPlainJSONValue(reflect.ValueOf(value), 0) {
+		return ErrSensitiveBodyUnsupported
+	}
+	return nil
+}
+
+// isPlainJSONValue rejects executable marshalers and bounds recursion for cyclic values.
+func isPlainJSONValue(v reflect.Value, depth int) bool {
+	if !v.IsValid() {
+		return true
+	}
+	if depth > 100 {
+		return false
+	}
+	if v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return true
+		}
+		return isPlainJSONValue(v.Elem(), depth+1)
+	}
+	t := v.Type()
+	if t.NumMethod() != 0 || reflect.PointerTo(t).NumMethod() != 0 {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.Bool, reflect.String, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
+		return true
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			if !isPlainJSONValue(v.Index(i), depth+1) {
+				return false
+			}
+		}
+		return true
+	case reflect.Map:
+		if t.Key().Kind() != reflect.String || !isPlainJSONValue(reflect.Zero(t.Key()), depth+1) {
+			return false
+		}
+		iter := v.MapRange()
+		for iter.Next() {
+			if !isPlainJSONValue(iter.Value(), depth+1) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 func applyBodyFn(r Request) (any, error) {

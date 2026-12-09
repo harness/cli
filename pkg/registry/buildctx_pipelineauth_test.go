@@ -190,17 +190,19 @@ func TestBuildCompletionCtx_IdFormatsScope(t *testing.T) {
 	r := New()
 	cs := registerPipelineAuthTestList(t, r, "fmtscope", &spec.PipelineAuthSpec{TokenEnvVar: "TEST_PIPELINE_TOKEN", APIURLEnvVar: "TEST_PIPELINE_API_URL"})
 	cs.IdFormats = []string{"<repo>/<branch...>"}
+	cs.SensitiveHTTP = true
 	cmd := pipelineAuthTestCmd(t, r, cs)
 
 	ctx, err := r.buildCompletionCtx(cmd, VerbList, "fmtscope", "r/feature/x")
 	if err != nil {
 		t.Fatalf("buildCompletionCtx: %v", err)
 	}
-	if want := map[string]string{"repo": "r", "branch": "feature/x"}; !reflect.DeepEqual(ctx.Ids, want) {
-		t.Fatalf("Ids = %v, want %v", ctx.Ids, want)
+	if want := map[string]string{"repo": "r", "branch": "feature/x"}; !reflect.DeepEqual(ctx.Ids, want) || !ctx.SensitiveHTTP {
+		t.Fatalf("Ids = %v, sensitive = %t; want %v and sensitive", ctx.Ids, ctx.SensitiveHTTP, want)
 	}
+	cs.SensitiveHTTP = false
 	ctx, err = r.buildCompletionCtx(cmd, VerbList, "fmtscope", "r")
-	if err != nil || ctx.Ids != nil {
+	if err != nil || ctx.Ids != nil || ctx.SensitiveHTTP {
 		t.Fatalf("partial word: Ids = %v, err = %v; want nil Ids and no error", ctx.Ids, err)
 	}
 }

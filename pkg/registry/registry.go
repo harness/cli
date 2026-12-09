@@ -711,6 +711,17 @@ func (r *Registry) AttachGlobalAuthFlags(cmd *cobra.Command) {
 	r.wireGlobalFlagCompletion(cmd, "project", "project")
 }
 
+const sensitiveHTTPAnnotation = "harness.sensitive_http"
+
+func sensitiveCompletionCommand(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if c.Annotations[sensitiveHTTPAnnotation] == "true" {
+			return true
+		}
+	}
+	return false
+}
+
 // wireGlobalFlagCompletion wires completion for a global auth flag using the list endpoint for noun.
 // It resolves auth from --profile (and --org for the project flag) already typed on the command line.
 func (r *Registry) wireGlobalFlagCompletion(cmd *cobra.Command, flag, noun string) {
@@ -721,6 +732,9 @@ func (r *Registry) wireGlobalFlagCompletion(cmd *cobra.Command, flag, noun strin
 	ep := listSpec.Endpoint
 	cspec := ep.Completion
 	cmd.RegisterFlagCompletionFunc(flag, func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		if sensitiveCompletionCommand(cmd) || listSpec.SensitiveHTTP {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
 		ctx, err := r.buildCompletionCtx(cmd, VerbList, noun, "")
 		if err != nil {
 			return nil, cobra.ShellCompDirectiveError
@@ -908,6 +922,12 @@ func (r *Registry) buildAliasCmd(cs *spec.CommandSpec, aliasFrom, aliasTo string
 
 // bindHandler wires the appropriate handler (workflow or endpoint) onto cmd.
 func (r *Registry) bindHandler(cmd *cobra.Command, cs *spec.CommandSpec) {
+	if cs.SensitiveHTTP {
+		if cmd.Annotations == nil {
+			cmd.Annotations = make(map[string]string)
+		}
+		cmd.Annotations[sensitiveHTTPAnnotation] = "true"
+	}
 	if cs.External {
 		r.bindExternalCmd(cmd, cs)
 		return
@@ -958,7 +978,7 @@ func (r *Registry) execPluginRunE(binaryPath, moduleName, version string) func(*
 // withIdHint appends ctx.IdHint to a 4xx API error, since a wrongly split
 // id typically surfaces as a not-found or bad-request response.
 func withIdHint(ctx *cmdctx.Ctx, err error) error {
-	if ctx == nil || ctx.IdHint == "" {
+	if ctx == nil || ctx.SensitiveHTTP || ctx.IdHint == "" {
 		return err
 	}
 	var apiErr *client.APIError
@@ -1017,6 +1037,9 @@ func (r *Registry) FetchItems(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, pf cmdctx.
 // bindExternalCmd registers flags for an external-module command and sets RunE
 // to delegate to the plugin binary. Flags are registered via the normal bind
 // path so --help shows the full flag list.
+// ErrSensitiveExternalUnsupported prevents an external plugin from bypassing the policy.
+var ErrSensitiveExternalUnsupported = errors.New("sensitive commands do not support external plugins")
+
 func (r *Registry) bindExternalCmd(cmd *cobra.Command, cs *spec.CommandSpec) {
 	meta := r.moduleMeta(cs.Module)
 	if meta == nil || !meta.IsPlugin() {
@@ -1029,6 +1052,10 @@ func (r *Registry) bindExternalCmd(cmd *cobra.Command, cs *spec.CommandSpec) {
 		if cs.Endpoint != nil {
 			r.bindEndpointCmd(cmd, cs)
 		}
+	}
+	if cs.SensitiveHTTP {
+		cmd.RunE = func(*cobra.Command, []string) error { return ErrSensitiveExternalUnsupported }
+		return
 	}
 	desc := cmd.Long
 	if desc == "" {
@@ -1350,7 +1377,7 @@ func telemetryAuth(cs *spec.CommandSpec, ctx *cmdctx.Ctx) *auth.ResolvedAuth {
 }
 
 func (r *Registry) emitIntent(cmd *cobra.Command, cs *spec.CommandSpec, ctx *cmdctx.Ctx) {
-	if telemetry.Disabled() {
+	if cs.SensitiveHTTP || ctx.SensitiveHTTP || telemetry.Disabled() {
 		return
 	}
 	var flags []string
@@ -1374,7 +1401,7 @@ func (r *Registry) emitIntent(cmd *cobra.Command, cs *spec.CommandSpec, ctx *cmd
 }
 
 func (r *Registry) emitError(cs *spec.CommandSpec, ctx *cmdctx.Ctx, err error, start time.Time) {
-	if telemetry.Disabled() {
+	if cs.SensitiveHTTP || ctx.SensitiveHTTP || telemetry.Disabled() {
 		return
 	}
 	accountID, userDomain, userID, userType, tokenKind, authSource, apiURL := authTelemetryFields(telemetryAuth(cs, ctx))

@@ -5,6 +5,7 @@ package endpoint
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -16,11 +17,24 @@ import (
 	"github.com/harness/cli/v3/pkg/spec"
 )
 
+// ErrSensitiveFetchUnsupported prevents custom fetchers from bypassing the client policy.
+var ErrSensitiveFetchUnsupported = errors.New("sensitive requests do not support custom paging fetchers")
+
+func sanitizePagingError(err error) error {
+	if errors.Is(err, ErrSensitiveFetchUnsupported) {
+		return ErrSensitiveFetchUnsupported
+	}
+	return client.SanitizeSensitiveError(err)
+}
+
 // ResolveFetchFn returns the FetchFn to use for ep. If ep.FetchFn is set it is
 // looked up through ctx.Resolver; otherwise HTTPFetchFn is returned.
 func ResolveFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (cmdctx.FetchFn, error) {
 	if ep.FetchFn == "" {
 		return HTTPFetchFn, nil
+	}
+	if ctx.SensitiveHTTP {
+		return nil, ErrSensitiveFetchUnsupported
 	}
 	if ctx.Resolver == nil {
 		return nil, fmt.Errorf("fetch_fn %q declared but no resolver available", ep.FetchFn)
@@ -28,8 +42,28 @@ func ResolveFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (cmdctx.FetchFn, err
 	return ctx.Resolver.ResolveFetchFn(ep.FetchFn)
 }
 
+// ValidateSensitiveEndpoint rejects hooks and mutation strategies before they can run.
+func ValidateSensitiveEndpoint(ep *spec.EndpointSpec) error {
+	if ep.BodyFn != "" || ep.BodyTransform != "" || ep.QueryParamsFn != "" || len(ep.ValidatorsEndpoint) != 0 || ep.UpdateStrategy != "" || ep.CreateStrategy != "" {
+		return client.ErrSensitiveHooksUnsupported
+	}
+	if ep.FetchFn != "" {
+		return ErrSensitiveFetchUnsupported
+	}
+	return nil
+}
+
 // BuildRequest resolves path and base query params from ctx and ep into a client.Request.
-func BuildRequest(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (*client.Request, error) {
+func BuildRequest(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (_ *client.Request, resultErr error) {
+	if ctx.SensitiveHTTP {
+		defer func() { resultErr = sanitizePagingError(resultErr) }()
+		if err := ValidateSensitiveEndpoint(ep); err != nil {
+			return nil, err
+		}
+		if err := client.ValidateSensitiveValue(ctx.FlagValues); err != nil {
+			return nil, err
+		}
+	}
 	a := ctx.Auth
 	if a == nil {
 		return nil, fmt.Errorf("BuildRequest requires auth")
@@ -45,9 +79,15 @@ func BuildRequest(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (*client.Request, erro
 		copy.ProjectID = ""
 		a = &copy
 	}
-	origAuth := ctx.Auth
-	ctx.Auth = a
-	defer func() { ctx.Auth = origAuth }()
+	if ctx.SensitiveHTTP {
+		scoped := *ctx
+		scoped.Auth = a
+		ctx = &scoped
+	} else {
+		origAuth := ctx.Auth
+		ctx.Auth = a
+		defer func() { ctx.Auth = origAuth }()
+	}
 
 	exprEnv := exprenv.Make(ctx)
 	path, err := exprenv.ResolvePath(exprEnv, ep.Path)
@@ -75,6 +115,7 @@ func BuildRequest(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (*client.Request, erro
 		Path:        path,
 		QueryParams: qp,
 		NoAccountID: ep.NoAccountID,
+		Sensitive:   ctx.SensitiveHTTP,
 	}
 	switch {
 	case ep.BodyFn != "":
@@ -119,7 +160,13 @@ func ExtractItems(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, raw any) []any {
 
 // HTTPFetchFn is the default FetchFn for spec-declared endpoints. It composes
 // BuildRequest → InjectPaging → DoRequest → ExtractItems → ExtractPaging.
-func HTTPFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int, cursor any) (*cmdctx.PageResult, error) {
+func HTTPFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int, cursor any) (_ *cmdctx.PageResult, resultErr error) {
+	if ctx.SensitiveHTTP {
+		defer func() { resultErr = sanitizePagingError(resultErr) }()
+		if err := ValidateSensitiveEndpoint(ep); err != nil {
+			return nil, err
+		}
+	}
 	pg := ep.Paging
 	if pg == nil {
 		return nil, fmt.Errorf("HTTPFetchFn called on endpoint with no paging spec")
@@ -152,11 +199,15 @@ func HTTPFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount in
 	}
 	raw, headers, err := client.New(ctx).DoRequest(*req)
 	if err != nil {
-		hlog.Debug("HTTPFetchFn error", "noun", ctx.Noun, "err", err)
+		if !ctx.SensitiveHTTP {
+			hlog.Debug("HTTPFetchFn error", "noun", ctx.Noun, "err", err)
+		}
 		return nil, err
 	}
 	items := ExtractItems(ctx, ep, raw)
-	hlog.Debug("HTTPFetchFn", "noun", ctx.Noun, "strategy", pg.PagingStrategy, "items", len(items))
+	if !ctx.SensitiveHTTP {
+		hlog.Debug("HTTPFetchFn", "noun", ctx.Noun, "strategy", pg.PagingStrategy, "items", len(items))
+	}
 	return strategy.ExtractPaging(ctx, ep, raw, items, headers, pagingData)
 }
 

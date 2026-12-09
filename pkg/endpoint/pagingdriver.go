@@ -6,6 +6,7 @@ package endpoint
 import (
 	"fmt"
 
+	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/hlog"
 	"github.com/harness/cli/v3/pkg/spec"
@@ -17,6 +18,9 @@ const defaultPageSize = 20
 // FetchItems normalizes PagingFlags into the appropriate FetchRange/FetchAll call.
 // --all maps to FetchAll; otherwise FetchRange is called with the offset/limit from flags.
 func FetchItems(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, pf cmdctx.PagingFlags) ([]any, *cmdctx.PageMeta, error) {
+	if ctx.SensitiveHTTP && pf.OnPage != nil {
+		return nil, nil, client.ErrSensitiveHooksUnsupported
+	}
 	if ep.Paging == nil {
 		return nil, nil, fmt.Errorf("FetchItems called on endpoint with no paging spec")
 	}
@@ -36,12 +40,15 @@ func FetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int
 	return fetchRange(ctx, ep, wantStart, wantCount, nil)
 }
 
-// fetchRange is the implementation behind FetchRange/FetchAll, with an optional
-// per-page progress callback.
 // maxConsecutiveEmptyPages bounds how many empty pages in a row a cursor walk tolerates.
 const maxConsecutiveEmptyPages = 20
 
-func fetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int, onPage func(int, int64, bool)) ([]any, *cmdctx.PageMeta, error) {
+// fetchRange is the implementation behind FetchRange/FetchAll, with an optional
+// per-page progress callback.
+func fetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int, onPage func(int, int64, bool)) (_ []any, _ *cmdctx.PageMeta, resultErr error) {
+	if ctx.SensitiveHTTP {
+		defer func() { resultErr = sanitizePagingError(resultErr) }()
+	}
 	fn, err := ResolveFetchFn(ctx, ep)
 	if err != nil {
 		return nil, nil, err
@@ -113,7 +120,9 @@ func fetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int
 			onPage(len(out), meta.Total, meta.HasTotal)
 		}
 
-		hlog.Debug("FetchRange page", "noun", ctx.Noun, "start_offset", p.StartOffset, "items", len(p.Items), "last", p.Last, "total_so_far", len(out))
+		if !ctx.SensitiveHTTP {
+			hlog.Debug("FetchRange page", "noun", ctx.Noun, "start_offset", p.StartOffset, "items", len(p.Items), "last", p.Last, "total_so_far", len(out))
+		}
 
 		// An empty page with a next cursor is not the end: cursor APIs may return one mid-walk.
 		if p.Last || (len(p.Items) == 0 && p.NextCursor == nil) {
@@ -134,7 +143,10 @@ func FetchAll(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) ([]any, *cmdctx.PageMeta, 
 // For strategies that return a total in the first response (page_index, page_header)
 // this is a single API call. For flat_list it fetches everything and counts.
 // Returns an error if the endpoint does not support counting.
-func FetchCount(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (int64, error) {
+func FetchCount(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (_ int64, resultErr error) {
+	if ctx.SensitiveHTTP {
+		defer func() { resultErr = sanitizePagingError(resultErr) }()
+	}
 	fn, err := ResolveFetchFn(ctx, ep)
 	if err != nil {
 		return 0, err
@@ -142,7 +154,9 @@ func FetchCount(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (int64, error) {
 	if ep.Paging == nil {
 		return 0, fmt.Errorf("FetchCount called on endpoint with no paging spec")
 	}
-	hlog.Debug("FetchCount", "noun", ctx.Noun)
+	if !ctx.SensitiveHTTP {
+		hlog.Debug("FetchCount", "noun", ctx.Noun)
+	}
 	p, err := fn(ctx, ep, 0, 1, nil)
 	if err != nil {
 		return 0, err
@@ -150,6 +164,8 @@ func FetchCount(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (int64, error) {
 	if !p.HasTotal {
 		return 0, fmt.Errorf("--count not available for %s %s (strategy %q returns no total)", ctx.Verb, ctx.Noun, ep.Paging.PagingStrategy)
 	}
-	hlog.Debug("FetchCount resolved", "noun", ctx.Noun, "total", p.Total)
+	if !ctx.SensitiveHTTP {
+		hlog.Debug("FetchCount resolved", "noun", ctx.Noun, "total", p.Total)
+	}
 	return p.Total, nil
 }

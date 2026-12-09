@@ -289,6 +289,10 @@ type Ctx struct {
 	UIWantBack bool
 
 	RequestPreview io.Writer // non-nil to preview the next unsafe HTTP request instead of sending it
+	// SensitiveHTTP protects requests and errors for clients created from this context.
+	// Successful results remain caller-owned. Automatic endpoint rendering, custom hooks,
+	// mutation strategies, request streams, raw responses, and SSO refresh are unsupported.
+	SensitiveHTTP bool
 }
 
 func (c *Ctx) SetFlag(name string, value any) {

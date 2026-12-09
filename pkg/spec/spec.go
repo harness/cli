@@ -703,8 +703,9 @@ type CommandSpec struct {
 	RequiresParentId bool                `yaml:"requires_parentid,omitempty"` // list commands only: makes the [parentid] arg mandatory
 	ParentIdLabel    string              `yaml:"parentid_label,omitempty"`    // overrides "[parentid]" in the Usage line for list commands (e.g. "<registry/name>")
 	Hidden           bool                `yaml:"hidden,omitempty"`
-	DevOnly          bool                `yaml:"dev_only,omitempty"` // skipped at registration time when not a dev build
-	NoAuth           bool                `yaml:"no_auth,omitempty"`  // set to true to skip auth resolution (auth subcommands, version)
+	DevOnly          bool                `yaml:"dev_only,omitempty"`       // skipped at registration time when not a dev build
+	NoAuth           bool                `yaml:"no_auth,omitempty"`        // set to true to skip auth resolution (auth subcommands, version)
+	SensitiveHTTP    bool                `yaml:"sensitive_http,omitempty"` // protect HTTP requests and suppress command telemetry
 	BuiltinFlags     BuiltinFlags        `yaml:"flags_builtin,omitempty"`
 	HasArgs          bool                `yaml:"has_args,omitempty"` // accepts extra positional args beyond [id]; parsed into ctx.Args
 	HandlerType      HandlerType         `yaml:"handler_type"`
