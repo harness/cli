@@ -201,10 +201,67 @@ func TestCursorStrategy_ExtractPaging(t *testing.T) {
 		}
 	})
 
-	t.Run("empty page ends the walk", func(t *testing.T) {
-		pr, _ := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, map[string]any{"nextCursor": "tok"}, nil, nil, &cursorData{})
+	t.Run("empty page with a cursor does not end the walk", func(t *testing.T) {
+		pr, err := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, map[string]any{"nextCursor": "tok"}, nil, nil,
+			&cursorData{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pr.Last || pr.NextCursor != "tok" {
+			t.Fatalf("got %+v, want not last with cursor tok", pr)
+		}
+	})
+
+	t.Run("empty page without a cursor ends the walk", func(t *testing.T) {
+		pr, _ := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, map[string]any{}, nil, nil, &cursorData{})
 		if !pr.Last {
 			t.Fatalf("got %+v, want last", pr)
+		}
+	})
+
+	t.Run("the cursor that was sent coming back is an error", func(t *testing.T) {
+		_, err := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, map[string]any{"nextCursor": "tok"}, items, nil,
+			&cursorData{sentCursor: "tok"})
+		if err == nil {
+			t.Fatal("want an error when the server returns the cursor it was sent")
+		}
+	})
+}
+
+func TestCursorStrategy_HasMoreWithoutCursor(t *testing.T) {
+	pg := cursorSpec()
+	pg.HasMoreExpr = "it.hasMore"
+	ep := &spec.EndpointSpec{Paging: pg}
+	items := []any{"a", "b"}
+	more := map[string]any{"hasMore": true}
+
+	t.Run("more wanted than the page holds is an error", func(t *testing.T) {
+		_, err := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, more, items, nil, &cursorData{wantEnd: 100})
+		if err == nil {
+			t.Fatal("want an error: hasMore is true, no cursor, and more items are wanted")
+		}
+	})
+
+	t.Run("a page that already covers the request is fine", func(t *testing.T) {
+		pr, err := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, more, items, nil, &cursorData{wantEnd: 2})
+		if err != nil || !pr.Last {
+			t.Fatalf("got %+v, err %v, want last without error", pr, err)
+		}
+	})
+
+	t.Run("hasMore false ends quietly", func(t *testing.T) {
+		pr, err := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, map[string]any{"hasMore": false}, items, nil,
+			&cursorData{wantEnd: 100})
+		if err != nil || !pr.Last {
+			t.Fatalf("got %+v, err %v, want last without error", pr, err)
+		}
+	})
+
+	t.Run("without has_more_expr the check is off", func(t *testing.T) {
+		plain := &spec.EndpointSpec{Paging: cursorSpec()}
+		pr, err := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, plain, more, items, nil, &cursorData{wantEnd: 100})
+		if err != nil || !pr.Last {
+			t.Fatalf("got %+v, err %v, want last without error", pr, err)
 		}
 	})
 }
@@ -253,5 +310,38 @@ func TestInjectPaging_BodyModeKeepsTypedNestedFilter(t *testing.T) {
 	got := req.Body.(map[string]any)["filter"].(map[string]any)
 	if got["status"] != "open" || got["limit"] != 10 {
 		t.Fatalf("filter = %v, want status kept and limit=10", got)
+	}
+}
+
+type pagesResolver struct {
+	cmdctx.Resolver
+	fn cmdctx.FetchFn
+}
+
+func (r pagesResolver) ResolveFetchFn(string) (cmdctx.FetchFn, error) { return r.fn, nil }
+
+// TestFetchRange_EmptyPageWithCursorKeepsWalking checks the driver: an empty page that still names a
+// next cursor must not end the walk or trip the stall guard.
+func TestFetchRange_EmptyPageWithCursorKeepsWalking(t *testing.T) {
+	pages := []*cmdctx.PageResult{
+		{Items: []any{"a", "b"}, StartOffset: 0, NextCursor: "c1"},
+		{Items: nil, StartOffset: 2, NextCursor: "c2"},
+		{Items: []any{"c"}, StartOffset: 2, Last: true},
+	}
+	call := 0
+	fn := func(_ *cmdctx.Ctx, _ *spec.EndpointSpec, _ int, _ int, _ any) (*cmdctx.PageResult, error) {
+		p := pages[call]
+		call++
+		return p, nil
+	}
+	ctx := &cmdctx.Ctx{Resolver: pagesResolver{fn: fn}}
+	ep := &spec.EndpointSpec{FetchFn: "pages", Paging: cursorSpec()}
+
+	items, _, err := fetchRange(ctx, ep, 0, 100, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 || call != 3 {
+		t.Fatalf("items %v after %d fetches, want 3 items after 3 fetches", items, call)
 	}
 }

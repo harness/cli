@@ -303,6 +303,11 @@ type cursorStrategy struct{}
 type cursorData struct {
 	wantCount   int
 	startOffset int
+	// wantEnd is the absolute index the caller wants items up to, so a page that already covers it
+	// needs no further cursor.
+	wantEnd int
+	// sentCursor is the cursor this request carried, to catch a server that returns it again.
+	sentCursor string
 }
 
 func (cursorStrategy) InjectPaging(req *client.Request, pg *spec.PagingSpec, wantStart, wantCount int) any {
@@ -317,7 +322,7 @@ func (cursorStrategy) InjectPaging(req *client.Request, pg *spec.PagingSpec, wan
 	if pg.PageSizeParam != "" && pageSize > 0 {
 		req.QueryParams[pg.PageSizeParam] = strconv.Itoa(pageSize)
 	}
-	return &cursorData{wantCount: wantCount, startOffset: wantStart}
+	return &cursorData{wantCount: wantCount, startOffset: wantStart, wantEnd: wantStart + wantCount}
 }
 
 func (cursorStrategy) InjectCursor(req *client.Request, pg *spec.PagingSpec, pagingData any, cursor any) {
@@ -329,6 +334,7 @@ func (cursorStrategy) InjectCursor(req *client.Request, pg *spec.PagingSpec, pag
 		return
 	}
 	req.QueryParams[pg.CursorParam] = token
+	d.sentCursor = token
 	// Mid-walk, only the remaining items are wanted: undo the max page size used to skip ahead.
 	if pg.PageSizeParam != "" && d.wantCount > 0 {
 		req.QueryParams[pg.PageSizeParam] = strconv.Itoa(min(pg.PageSizeMax, d.wantCount))
@@ -345,6 +351,19 @@ func (cursorStrategy) ExtractPaging(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, raw 
 			pr.NextCursor = token
 		}
 	}
-	pr.Last = len(items) == 0 || pr.NextCursor == nil
+	if pr.NextCursor == nil {
+		// No cursor ends the walk. If the response still says more results exist, ending quietly would
+		// drop them, so fail when the caller wanted items beyond this page.
+		more, ok := exprenv.EvalExprAny(exprEnv, ep.Paging.HasMoreExpr)
+		if hasMore, _ := more.(bool); ep.Paging.HasMoreExpr != "" && ok && hasMore &&
+			d.startOffset+len(items) < d.wantEnd {
+			return nil, fmt.Errorf("the response reports more results but returned no cursor, " +
+				"so the remaining items cannot be fetched (is cursor paging enabled on the server?)")
+		}
+	} else if pr.NextCursor == d.sentCursor {
+		return nil, fmt.Errorf("the server returned the cursor it was sent, so paging cannot advance")
+	}
+	// An empty page is not the end by itself: only a missing cursor is.
+	pr.Last = pr.NextCursor == nil
 	return pr, nil
 }

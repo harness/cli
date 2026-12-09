@@ -225,7 +225,9 @@ harness list pipeline --count
 
 Cursor-paged lists (e.g. `harness list file`) take `--offset`, `--limit` and `--all` but not `--count`: the
 API returns no total. The CLI follows the API's `nextCursor` from page to page, so `--all` walks every page;
-`--offset N` starts at the first page and skips N items, which is slow for large N.
+`--offset N` starts at the first page and skips N items, which is slow for large N. Only a missing cursor ends
+the walk, not an empty page. A spec can set `has_more_expr` (e.g. `it.hasMore`): if the response says more results
+exist but gives no cursor, the command fails rather than returning a partial list.
 
 **Agent heuristic for walking pages without `--count`:** normal list output is a flat array with no
 paging envelope baked into the item shape (see the `table` footer for the human-readable total).

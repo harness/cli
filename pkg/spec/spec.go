@@ -454,6 +454,10 @@ type PagingSpec struct {
 	// NextCursorExpr is evaluated against the raw response (with "it" bound to the response root) and
 	// resolves to the next page's cursor, e.g. "it.nextCursor". An empty or missing result ends the walk.
 	NextCursorExpr string `yaml:"next_cursor_expr,omitempty"`
+	// HasMoreExpr is optional. It is evaluated like NextCursorExpr and resolves to a boolean that says
+	// more results exist, e.g. "it.hasMore". When it is true but there is no next cursor and more items
+	// are still wanted, the walk fails instead of silently returning a partial list.
+	HasMoreExpr string `yaml:"has_more_expr,omitempty"`
 
 	// page_header model fields
 	// TotalHeader is the response header name to read for the total item count. Default "X-Total-Elements".

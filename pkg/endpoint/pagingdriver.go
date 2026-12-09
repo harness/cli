@@ -62,7 +62,7 @@ func fetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int
 			return nil, nil, err
 		}
 
-		if !p.Last && p.StartOffset == prevOffset {
+		if !p.Last && p.StartOffset == prevOffset && p.NextCursor == nil {
 			return nil, nil, fmt.Errorf("paging stalled at offset %d — fetch_fn bug or unexpected API response", p.StartOffset)
 		}
 		prevOffset = p.StartOffset
@@ -90,7 +90,8 @@ func fetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int
 
 		hlog.Debug("FetchRange page", "noun", ctx.Noun, "start_offset", p.StartOffset, "items", len(p.Items), "last", p.Last, "total_so_far", len(out))
 
-		if p.Last || len(p.Items) == 0 {
+		// An empty page with a next cursor is not the end: cursor APIs may return one mid-walk.
+		if p.Last || (len(p.Items) == 0 && p.NextCursor == nil) {
 			break
 		}
 	}
