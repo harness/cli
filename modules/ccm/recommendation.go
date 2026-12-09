@@ -1,0 +1,171 @@
+// Copyright © 2026 Harness Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package ccm
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/harness/cli/v3/pkg/cmdctx"
+)
+
+const recommendationFilterBodyFnID = "ccm_recommendation_filter_body"
+
+var (
+	recommendationStates = []string{"OPEN", "APPLIED", "IGNORED", "TEMPORARILY_IGNORED"}
+	// RESOURCE_NAME, which the MCP server offers, is answered with a 400.
+	recommendationSorts = []string{"MONTHLY_SAVING", "MONTHLY_COST", "RESOURCE_TYPE", "APPLIED_AT"}
+	sortOrders          = []string{"ASCENDING", "DESCENDING"}
+)
+
+// recommendationFilterBody builds the body shared by the recommendation list, count and stats
+// endpoints. The defaults are the Open tab's: last processed within 4 days, saving of at least 1.
+func recommendationFilterBody(ctx *cmdctx.Ctx) (any, error) {
+	fv := ctx.FlagValues
+	states, err := recommendationStatesFlag(fv)
+	if err != nil {
+		return nil, err
+	}
+	appliedOnly := len(states) == 1 && states[0] == "APPLIED"
+
+	minSaving := 1.0
+	if appliedOnly {
+		minSaving = 0
+	}
+	if v := cmdctx.GetString(fv, "min-saving"); v != "" {
+		n, err := strconv.ParseFloat(v, 64)
+		if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+			return nil, fmt.Errorf("--min-saving %q: want a non-negative number", v)
+		}
+		minSaving = n
+	}
+
+	body := map[string]any{"filterType": "CCMRecommendation", "minSaving": minSaving}
+
+	if !appliedOnly {
+		daysBack := 4
+		if v := cmdctx.GetString(fv, "days-back"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				return nil, fmt.Errorf("--days-back %q: want a whole number of days, 1 or more", v)
+			}
+			daysBack = n
+		}
+		body["daysBack"] = daysBack
+	} else if cmdctx.GetString(fv, "days-back") != "" {
+		return nil, fmt.Errorf("--days-back does not apply with --state APPLIED; use --applied-from and --applied-to")
+	}
+
+	k8s := map[string]any{"recommendationStates": states}
+	if types := cmdctx.GetStringSlice(fv, "resource-type"); len(types) > 0 {
+		k8s["resourceTypes"] = types
+	}
+	body["k8sRecommendationFilterPropertiesDTO"] = k8s
+
+	cats, err := costCategoryFilters(cmdctx.GetString(fv, "cost-category"), cmdctx.GetStringSlice(fv, "cost-bucket"))
+	if err != nil {
+		return nil, err
+	}
+	if cats != nil {
+		body["costCategoryDTOs"] = cats
+	}
+
+	if id := cmdctx.GetString(fv, "perspective"); id != "" {
+		body["perspectiveFilters"] = []any{map[string]any{"viewMetadataFilter": map[string]any{"viewId": id, "isPreview": false}}}
+	}
+
+	applied, err := appliedWindow(fv, appliedOnly)
+	if err != nil {
+		return nil, err
+	}
+	if applied != nil {
+		body["baseRecommendationFilterPropertiesDTO"] = applied
+	}
+
+	if v := cmdctx.GetString(fv, "sort"); v != "" {
+		if !slices.Contains(recommendationSorts, v) {
+			return nil, fmt.Errorf("--sort %q: want one of %s", v, strings.Join(recommendationSorts, ", "))
+		}
+		body["sortBy"] = v
+	}
+	if v := cmdctx.GetString(fv, "order"); v != "" {
+		if !slices.Contains(sortOrders, v) {
+			return nil, fmt.Errorf("--order %q: want one of %s", v, strings.Join(sortOrders, ", "))
+		}
+		body["sortOrder"] = v
+	}
+	return body, nil
+}
+
+// recommendationStatesFlag returns --state, OPEN by default. IGNORED also takes in the
+// temporarily ignored ones, as the Recommendations page does.
+func recommendationStatesFlag(fv map[string]any) ([]string, error) {
+	states := cmdctx.GetStringSlice(fv, "state")
+	if len(states) == 0 {
+		return []string{"OPEN"}, nil
+	}
+	for _, s := range states {
+		if !slices.Contains(recommendationStates, s) {
+			return nil, fmt.Errorf("--state %q: want one of %s", s, strings.Join(recommendationStates, ", "))
+		}
+	}
+	if slices.Contains(states, "IGNORED") && !slices.Contains(states, "TEMPORARILY_IGNORED") {
+		states = append(slices.Clone(states), "TEMPORARILY_IGNORED")
+	}
+	return states, nil
+}
+
+func costCategoryFilters(category string, buckets []string) ([]any, error) {
+	switch {
+	case category == "" && len(buckets) == 0:
+		return nil, nil
+	case category == "":
+		return nil, fmt.Errorf("--cost-bucket needs --cost-category")
+	case len(buckets) == 0:
+		return nil, fmt.Errorf("--cost-category needs --cost-bucket")
+	}
+	out := make([]any, 0, len(buckets))
+	for _, b := range buckets {
+		out = append(out, map[string]any{"costCategory": category, "costBucket": b})
+	}
+	return out, nil
+}
+
+// appliedWindow is the applied-at range of the Applied tab; the API only honours it for APPLIED.
+func appliedWindow(fv map[string]any, appliedOnly bool) (map[string]any, error) {
+	from, to := cmdctx.GetString(fv, "applied-from"), cmdctx.GetString(fv, "applied-to")
+	if from == "" && to == "" {
+		return nil, nil
+	}
+	if !appliedOnly {
+		return nil, fmt.Errorf("--applied-from and --applied-to need --state APPLIED")
+	}
+	out := map[string]any{}
+	var start, end time.Time
+	for _, f := range []struct {
+		flag, val, key string
+		out            *time.Time
+	}{{"applied-from", from, "appliedAtStartTime", &start}, {"applied-to", to, "appliedAtEndTime", &end}} {
+		if f.val == "" {
+			continue
+		}
+		t, dateOnly, err := parseWindowTime(f.val)
+		if err != nil {
+			return nil, fmt.Errorf("--%s %q: want a date (2026-12-01), an RFC 3339 time or epoch milliseconds", f.flag, f.val)
+		}
+		if f.flag == "applied-to" && dateOnly {
+			t = endOfDay(t)
+		}
+		*f.out = t
+		out[f.key] = t.UnixMilli()
+	}
+	if !start.IsZero() && !end.IsZero() && start.After(end) {
+		return nil, fmt.Errorf("--applied-from is after --applied-to")
+	}
+	return out, nil
+}

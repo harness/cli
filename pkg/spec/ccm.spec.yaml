@@ -40,6 +40,13 @@ help_text: |
   anomaly with `update ccm_anomaly:feedback`. Times are dates (2026-12-01,
   UTC) or RFC 3339.
 
+  A recommendation (`list ccm_recommendation`) is a suggested saving on one
+  resource, such as resizing a workload or node pool. The list shows the Open
+  tab: recommendations last processed within 4 days and saving at least 1 a
+  month. Widen `--days-back` and lower `--min-saving` to see older ones.
+  `get ccm_recommendation:count`, `:stats` and `list ccm_recommendation:type_stats`
+  total the same set.
+
   ### Nouns
 
   {{nouns}}
@@ -628,6 +635,82 @@ nouns:
       - id: anomalous_cost
         label: Anomalous cost
         expr: it.anomalousCost
+        align: right
+
+  - noun: ccm_recommendation
+    short_desc: A cost optimisation recommendation for one cloud or Kubernetes resource.
+    noun_aliases: [ccm_recommendations]
+    fields:
+      - id: id
+        expr: it.id
+      - id: resource
+        expr: it.resourceName ?? it.resourceId
+        width_max: 40
+      - id: type
+        expr: it.resourceType
+      - id: cluster
+        expr: it.clusterName
+      - id: namespace
+        expr: it.namespace
+      - id: cloud
+        expr: it.cloudProvider
+      - id: state
+        expr: it.recommendationState
+      - id: saving
+        label: Monthly saving
+        expr: it.monthlySaving
+        align: right
+      - id: cost
+        label: Monthly cost
+        expr: it.monthlyCost
+        align: right
+      - id: jira
+        label: Jira
+        expr: it.jiraIssueKey
+      - id: servicenow
+        label: ServiceNow
+        expr: it.servicenowIssueKey
+      - id: last_processed
+        label: Last processed
+        expr: epochMs(it.lastProcessedAt)
+
+  - noun: ccm_recommendation_count
+    short_desc: Number of recommendations matching a filter.
+    noun_aliases: [ccm_recommendation_counts]
+    fields:
+      - id: count
+        expr: it.count
+        align: right
+
+  - noun: ccm_recommendation_stat
+    short_desc: Total monthly cost and saving of the recommendations matching a filter.
+    noun_aliases: [ccm_recommendation_stats]
+    fields:
+      - id: saving
+        label: Monthly saving
+        expr: it.totalMonthlySaving
+        align: right
+      - id: cost
+        label: Monthly cost
+        expr: it.totalMonthlyCost
+        align: right
+
+  - noun: ccm_recommendation_type_stat
+    short_desc: Recommendation count, monthly cost and saving of one resource type.
+    noun_aliases: [ccm_recommendation_type_stats]
+    fields:
+      - id: type
+        expr: it.resourceType
+      - id: count
+        expr: it.count
+        align: right
+      - id: saving
+        label: Monthly saving
+        expr: it.totalMonthlySaving
+        align: right
+      - id: cost
+        label: Monthly cost
+        expr: it.totalMonthlyCost
         align: right
 
 commands:
@@ -2381,3 +2464,206 @@ commands:
       item_expr: '{"id": ctx.id, "saved": it.data == true}'
       text_header: "\n{{it.saved ? \"Set\" : \"NOT set\"}} feedback {{flags.feedback}} on anomaly {{ctx.id}}\n"
       fields_subset: [id]
+
+  - command: list ccm_recommendation
+    verb: list
+    noun: ccm_recommendation
+    no_id: true
+    short: "List cost recommendations: harness list ccm_recommendation --min-saving 0 --days-back 365"
+    long: |
+      Lists the recommendations of the Open tab: last processed within 4 days, saving
+      at least 1 a month, state OPEN, largest saving first. An account whose
+      recommendations were last processed longer ago lists nothing until you widen
+      --days-back (and lower --min-saving).
+
+      --state APPLIED lists the Applied tab instead; --applied-from and --applied-to
+      then bound when they were applied. Team or business-unit views use
+      --cost-category with --cost-bucket.
+
+      Use --limit and --offset to page. The API returns no total, so --all and
+      --count are not available here; harness get ccm_recommendation:count gives the total.
+    handler_type: endpoint
+    flags:
+      - name: state
+        is_multi: true
+        comma_separated: true
+        description: "Recommendation state (repeatable or comma-separated): OPEN (default), APPLIED, IGNORED, TEMPORARILY_IGNORED. IGNORED includes TEMPORARILY_IGNORED"
+        completion_values: [OPEN, APPLIED, IGNORED, TEMPORARILY_IGNORED]
+      - name: min-saving
+        description: "Only recommendations saving at least this much a month. Default 1; 0 with --state APPLIED"
+      - name: days-back
+        description: "Only recommendations last processed within this many days. Default 4; not used with --state APPLIED"
+      - name: perspective
+        description: Only recommendations of this perspective id
+      - name: cost-category
+        description: "Cost category name; needs --cost-bucket"
+      - name: cost-bucket
+        is_multi: true
+        comma_separated: true
+        description: "Bucket(s) of --cost-category (repeatable or comma-separated)"
+      - name: resource-type
+        is_multi: true
+        comma_separated: true
+        description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: applied-from
+        description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
+      - name: applied-to
+        description: "With --state APPLIED: applied until this time; a date includes the whole day"
+      - name: sort
+        default: MONTHLY_SAVING
+        description: "Sort field: MONTHLY_SAVING (default), MONTHLY_COST, RESOURCE_TYPE, APPLIED_AT"
+        completion_values: [MONTHLY_SAVING, MONTHLY_COST, RESOURCE_TYPE, APPLIED_AT]
+      - name: order
+        default: DESCENDING
+        description: "Sort direction: DESCENDING (default), ASCENDING"
+        completion_values: [DESCENDING, ASCENDING]
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/overview/list
+      body_fn: ccm_recommendation_filter_body
+      items_expr: it.data.items
+      get_id_expr: it.id
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: offset
+        page_size_param: limit
+        page_size_default: 20
+        page_size_max: 100
+      columns: [id, resource, type, cluster, state, saving, cost]
+
+  - command: get ccm_recommendation:count
+    verb: get
+    noun: ccm_recommendation
+    noun_variant: count
+    fields_noun: ccm_recommendation_count
+    no_id: true
+    short: "Number of recommendations: harness get ccm_recommendation:count --min-saving 0 --days-back 365"
+    long: |
+      Counts what harness list ccm_recommendation would list, with the same filters
+      and defaults.
+    handler_type: endpoint
+    flags:
+      - name: state
+        is_multi: true
+        comma_separated: true
+        description: "Recommendation state (repeatable or comma-separated): OPEN (default), APPLIED, IGNORED, TEMPORARILY_IGNORED. IGNORED includes TEMPORARILY_IGNORED"
+        completion_values: [OPEN, APPLIED, IGNORED, TEMPORARILY_IGNORED]
+      - name: min-saving
+        description: "Only recommendations saving at least this much a month. Default 1; 0 with --state APPLIED"
+      - name: days-back
+        description: "Only recommendations last processed within this many days. Default 4; not used with --state APPLIED"
+      - name: perspective
+        description: Only recommendations of this perspective id
+      - name: cost-category
+        description: "Cost category name; needs --cost-bucket"
+      - name: cost-bucket
+        is_multi: true
+        comma_separated: true
+        description: "Bucket(s) of --cost-category (repeatable or comma-separated)"
+      - name: resource-type
+        is_multi: true
+        comma_separated: true
+        description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: applied-from
+        description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
+      - name: applied-to
+        description: "With --state APPLIED: applied until this time; a date includes the whole day"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/overview/count
+      body_fn: ccm_recommendation_filter_body
+      item_expr: '{"count": it.data}'
+
+  - command: get ccm_recommendation:stats
+    verb: get
+    noun: ccm_recommendation
+    noun_variant: stats
+    fields_noun: ccm_recommendation_stat
+    no_id: true
+    short: "Total monthly cost and saving of recommendations: harness get ccm_recommendation:stats --min-saving 0 --days-back 365"
+    long: |
+      Totals over what harness list ccm_recommendation would list, with the same
+      filters and defaults. With --state APPLIED the saving is what was realised.
+    handler_type: endpoint
+    flags:
+      - name: state
+        is_multi: true
+        comma_separated: true
+        description: "Recommendation state (repeatable or comma-separated): OPEN (default), APPLIED, IGNORED, TEMPORARILY_IGNORED. IGNORED includes TEMPORARILY_IGNORED"
+        completion_values: [OPEN, APPLIED, IGNORED, TEMPORARILY_IGNORED]
+      - name: min-saving
+        description: "Only recommendations saving at least this much a month. Default 1; 0 with --state APPLIED"
+      - name: days-back
+        description: "Only recommendations last processed within this many days. Default 4; not used with --state APPLIED"
+      - name: perspective
+        description: Only recommendations of this perspective id
+      - name: cost-category
+        description: "Cost category name; needs --cost-bucket"
+      - name: cost-bucket
+        is_multi: true
+        comma_separated: true
+        description: "Bucket(s) of --cost-category (repeatable or comma-separated)"
+      - name: resource-type
+        is_multi: true
+        comma_separated: true
+        description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: applied-from
+        description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
+      - name: applied-to
+        description: "With --state APPLIED: applied until this time; a date includes the whole day"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/overview/stats
+      body_fn: ccm_recommendation_filter_body
+      item_expr: it.data
+
+  - command: list ccm_recommendation:type_stats
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: type_stats
+    fields_noun: ccm_recommendation_type_stat
+    no_id: true
+    short: "Recommendations per resource type: harness list ccm_recommendation:type_stats --min-saving 0 --days-back 365"
+    long: |
+      Count, monthly cost and saving per resource type, over what harness list
+      ccm_recommendation would list, with the same filters and defaults.
+    handler_type: endpoint
+    flags:
+      - name: state
+        is_multi: true
+        comma_separated: true
+        description: "Recommendation state (repeatable or comma-separated): OPEN (default), APPLIED, IGNORED, TEMPORARILY_IGNORED. IGNORED includes TEMPORARILY_IGNORED"
+        completion_values: [OPEN, APPLIED, IGNORED, TEMPORARILY_IGNORED]
+      - name: min-saving
+        description: "Only recommendations saving at least this much a month. Default 1; 0 with --state APPLIED"
+      - name: days-back
+        description: "Only recommendations last processed within this many days. Default 4; not used with --state APPLIED"
+      - name: perspective
+        description: Only recommendations of this perspective id
+      - name: cost-category
+        description: "Cost category name; needs --cost-bucket"
+      - name: cost-bucket
+        is_multi: true
+        comma_separated: true
+        description: "Bucket(s) of --cost-category (repeatable or comma-separated)"
+      - name: resource-type
+        is_multi: true
+        comma_separated: true
+        description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: applied-from
+        description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
+      - name: applied-to
+        description: "With --state APPLIED: applied until this time; a date includes the whole day"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/overview/resource-type/stats
+      body_fn: ccm_recommendation_filter_body
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [type, count, saving, cost]
