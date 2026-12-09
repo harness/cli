@@ -143,12 +143,16 @@ func TestAsJSONObject(t *testing.T) {
 		want    map[string]any
 		wantErr bool
 	}{
-		"map_unchanged": {body: map[string]any{"a": 1}, want: map[string]any{"a": 1}},
-		"struct":        {body: req{Filter: "foo"}, want: map[string]any{"filter": "foo"}},
-		"string_map":    {body: map[string]string{"a": "b"}, want: map[string]any{"a": "b"}},
-		"array":         {body: []string{"x"}, wantErr: true},
-		"string":        {body: "a: b", wantErr: true},
-		"nil_pointer":   {body: (*req)(nil), wantErr: true},
+		"map_unchanged": {body: map[string]any{"a": "b"}, want: map[string]any{"a": "b"}},
+		"nested_typed_map": {
+			body: map[string]any{"filter": map[string]string{"status": "open"}},
+			want: map[string]any{"filter": map[string]any{"status": "open"}},
+		},
+		"struct":      {body: req{Filter: "foo"}, want: map[string]any{"filter": "foo"}},
+		"string_map":  {body: map[string]string{"a": "b"}, want: map[string]any{"a": "b"}},
+		"array":       {body: []string{"x"}, wantErr: true},
+		"string":      {body: "a: b", wantErr: true},
+		"nil_pointer": {body: (*req)(nil), wantErr: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := asJSONObject(tc.body)
