@@ -157,6 +157,13 @@ nouns:
         expr: it.costTrend
         align: right
 
+  - noun: ccm_filter_value
+    short_desc: A distinct value of a cost field or label that can be used to filter or group a perspective.
+    noun_aliases: [ccm_filter_values]
+    fields:
+      - id: value
+        expr: it
+
   - noun: perspective_timeseries
     short_desc: Cost of one entity in a perspective at one point in time.
     noun_aliases: [perspective_timeseries_points]
@@ -1132,6 +1139,156 @@ commands:
         endTime: 'flags["end-time"] != "" ? date(flags["end-time"]).Unix() * 1000 : now().Unix() * 1000'
         groupBy: 'flags.resolution != "" ? flags.resolution : "DAY"'
       item_expr: it.data
+
+  - command: execute ccm_graphql
+    verb: execute
+    noun: ccm_graphql
+    no_id: true
+    short: "Run a read-only GraphQL query against CCM: harness execute ccm_graphql --query-file query.graphql"
+    long: |
+      Sends a GraphQL document to /ccm/api/graphql and prints its data. Queries only:
+      a document that defines a mutation or subscription is refused before any request
+      is sent. GraphQL errors, which the server returns with HTTP 200, exit non-zero.
+
+      The schema is not in the API reference. Start from these, which the typed commands use:
+
+        harness execute ccm_graphql --query 'query { ccmMetaData { cloudDataPresent clusterDataPresent } }'
+        harness execute ccm_graphql --query-file grid.graphql --operation-name FetchperspectiveGrid --variables '{"limit": 5}'
+    handler_type: workflow
+    workflow_id: ccm_graphql
+    flags:
+      - name: query
+        short: q
+        description: GraphQL document
+      - name: query-file
+        description: Read the GraphQL document from a file
+      - name: variables
+        description: Variables as a JSON object
+      - name: operation-name
+        description: Operation to run when the document defines several
+    endpoint:
+      method: POST
+      path: /ccm/api/graphql
+      body_fn: ccm_graphql_body
+      validators_endpoint: [ccm_graphql_query_only]
+      item_expr: it
+
+  - command: list perspective:grid
+    verb: list
+    noun: perspective
+    noun_variant: grid
+    fields_noun: perspective_breakdown
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "Cost of a perspective grouped by a field or label key: harness list perspective:grid <id> --group-by team"
+    long: |
+      Like list perspective:breakdown, but over GraphQL: --group-by takes a predefined
+      field (region, product, awsServicecode, cloudProvider, ...) or any label key
+      (team, env, ...), and the total number of groups is reported. Rows are ordered by
+      cost, highest first. Without --group-by rows are grouped by product.
+
+      The window is --time-filter (a preset, default LAST_30_DAYS) or an explicit
+      --start-time and --end-time pair (UTC date, RFC 3339 or epoch milliseconds; a
+      date-only end includes that whole day). The explicit pair wins over --time-filter.
+    handler_type: endpoint
+    flags:
+      - name: group-by
+        description: "Predefined field or label key. Default: product"
+        completion_values: [region, awsUsageaccountid, awsServicecode, awsBillingEntity, awsInstancetype, awsLineItemType, awspayeraccountid, awsUsageType, cloudProvider, product, genAIModel, genAIProvider]
+      - name: time-filter
+        description: "Relative window. Default LAST_30_DAYS"
+        completion_values: [LAST_7, THIS_MONTH, LAST_30_DAYS, THIS_QUARTER, THIS_YEAR, LAST_MONTH, LAST_QUARTER, LAST_YEAR, LAST_3_MONTHS, LAST_6_MONTHS, LAST_12_MONTHS]
+      - name: start-time
+        description: "Window start; needs --end-time"
+      - name: end-time
+        description: "Window end; needs --start-time"
+    endpoint:
+      method: POST
+      path: /ccm/api/graphql
+      body_fn: ccm_grid_body
+      validators_endpoint: [ccm_window]
+      fetch_fn: ccm_graphql_fetch
+      items_expr: it.data.perspectiveGrid.data
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: variables.offset
+        page_size_param: variables.limit
+        page_size_max: 1000
+        countable: true
+      columns: [name, cost, trend]
+
+  - command: get perspective:details
+    verb: get
+    noun: perspective
+    noun_variant: details
+    short: "Cost, forecast and idle/unallocated/utilized split of a perspective: harness get perspective:details <id>"
+    long: |
+      One row for the window: total cost and trend, forecast, efficiency score, and the
+      idle, unallocated and utilized cost. The last three are empty unless the perspective
+      has cluster data. Windows work as in list perspective:grid.
+    handler_type: workflow
+    workflow_id: ccm_perspective_details
+    flags:
+      - name: time-filter
+        description: "Relative window. Default LAST_30_DAYS"
+        completion_values: [LAST_7, THIS_MONTH, LAST_30_DAYS, THIS_QUARTER, THIS_YEAR, LAST_MONTH, LAST_QUARTER, LAST_YEAR, LAST_3_MONTHS, LAST_6_MONTHS, LAST_12_MONTHS]
+      - name: start-time
+        description: "Window start; needs --end-time"
+      - name: end-time
+        description: "Window end; needs --start-time"
+    endpoint:
+      method: POST
+      path: /ccm/api/graphql
+      body_fn: ccm_details_body
+      validators_endpoint: [ccm_window]
+      item_expr: it
+
+  - command: list ccm_filter_value
+    verb: list
+    noun: ccm_filter_value
+    no_id: true
+    short: "Distinct values to filter by: harness list ccm_filter_value --type label_key"
+    long: |
+      Lists the distinct values of one field in the window, sorted by name.
+
+        harness list ccm_filter_value --type label_key
+        harness list ccm_filter_value --type label_value --key team
+        harness list ccm_filter_value --type region --perspective <perspective_id>
+
+      --type is label_key, label_value (needs --key) or a field name such as region,
+      product or awsServicecode. Cost category values are listed by
+      harness list ccm_cost_category.
+    handler_type: endpoint
+    flags:
+      - name: type
+        description: "label_key, label_value, or a field name"
+        completion_values: [label_key, label_value, region, awsUsageaccountid, awsServicecode, awsBillingEntity, awsInstancetype, awsLineItemType, awspayeraccountid, awsUsageType, cloudProvider, product, genAIModel, genAIProvider]
+      - name: key
+        description: "Label key, with --type label_value"
+      - name: perspective
+        description: "Restrict to one perspective"
+      - name: time-filter
+        description: "Relative window. Default LAST_30_DAYS"
+        completion_values: [LAST_7, THIS_MONTH, LAST_30_DAYS, THIS_QUARTER, THIS_YEAR, LAST_MONTH, LAST_QUARTER, LAST_YEAR, LAST_3_MONTHS, LAST_6_MONTHS, LAST_12_MONTHS]
+      - name: start-time
+        description: "Window start; needs --end-time"
+      - name: end-time
+        description: "Window end; needs --start-time"
+    endpoint:
+      method: POST
+      path: /ccm/api/graphql
+      body_fn: ccm_filter_value_body
+      validators_endpoint: [ccm_window, ccm_filter_value_args]
+      fetch_fn: ccm_graphql_fetch
+      items_expr: it.data.perspectiveFilters.values
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: variables.offset
+        page_size_param: variables.limit
+        page_size_max: 1000
+      columns: [value]
 
   - command: list perspective_report
     verb: list

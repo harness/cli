@@ -6,6 +6,7 @@ package ccm
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
@@ -118,5 +119,142 @@ func TestAnomalyNumbers(t *testing.T) {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestWriteOperation(t *testing.T) {
+	cases := []struct {
+		name, doc, want string
+	}{
+		{"anonymous query", `{ a { b } }`, ""},
+		{"named query", `query Q($x: Int) { a(x: $x) { b } }`, ""},
+		{"mutation", `mutation M { deleteThing(id: "1") { ok } }`, "mutation"},
+		{"subscription", `subscription S { tick }`, "subscription"},
+		{"mutation after a query", "query Q { a }\nmutation M { b }", "mutation"},
+		{"word in a field name", `query { mutation { id } }`, ""},
+		{"word in a string", `query { a(s: "mutation x") { b } }`, ""},
+		{"word in a block string", "query { a(s: \"\"\"mutation\"\"\") { b } }", ""},
+		{"word in a comment", "# mutation M {\nquery { a }", ""},
+		{"escaped quote in a string", `query { a(s: "say \"mutation\"") { b } }`, ""},
+		{"fragment definition", `fragment F on Cost { value } query { a { ...F } }`, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := writeOperation(c.doc); got != c.want {
+				t.Fatalf("writeOperation = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestGraphqlErrors(t *testing.T) {
+	if err := graphqlErrors(map[string]any{"data": map[string]any{}}); err != nil {
+		t.Fatalf("no errors key: %v", err)
+	}
+	if err := graphqlErrors(map[string]any{"errors": []any{}}); err != nil {
+		t.Fatalf("empty errors: %v", err)
+	}
+	resp := map[string]any{"data": nil, "errors": []any{
+		map[string]any{"message": "bad field"},
+		map[string]any{"message": "second"},
+	}}
+	err := graphqlErrors(resp)
+	if err == nil || err.Error() != "GraphQL error: bad field; second" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPresetWindow(t *testing.T) {
+	now := time.Date(2026, time.February, 10, 15, 4, 5, 0, time.UTC)
+	cases := []struct {
+		preset, start, end string
+	}{
+		{"LAST_7", "2026-02-04", "2026-02-10"},
+		{"LAST_30_DAYS", "2026-01-11", "2026-02-10"},
+		{"THIS_MONTH", "2026-02-01", "2026-02-28"},
+		{"THIS_QUARTER", "2026-01-01", "2026-02-10"},
+		{"LAST_MONTH", "2026-01-01", "2026-01-31"},
+		{"LAST_QUARTER", "2025-10-01", "2025-12-31"},
+		{"LAST_YEAR", "2025-01-01", "2025-12-31"},
+		{"LAST_3_MONTHS", "2025-11-01", "2026-01-31"},
+		{"LAST_12_MONTHS", "2025-02-01", "2026-01-31"},
+	}
+	for _, tc := range cases {
+		s, e, ok := presetWindow(tc.preset, now)
+		if !ok {
+			t.Fatalf("%s: not recognised", tc.preset)
+		}
+		if got := s.Format("2006-01-02"); got != tc.start {
+			t.Errorf("%s start = %s, want %s", tc.preset, got, tc.start)
+		}
+		if got := e.Format("2006-01-02"); got != tc.end {
+			t.Errorf("%s end = %s, want %s", tc.preset, got, tc.end)
+		}
+	}
+}
+
+func TestResolveWindow(t *testing.T) {
+	now := time.Date(2026, time.February, 10, 0, 0, 0, 0, time.UTC)
+	s, e, err := resolveWindow("LAST_7", "2026-01-01", "2026-01-31", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s != time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli() {
+		t.Errorf("start = %d", s)
+	}
+	if want := time.Date(2026, 1, 31, 23, 59, 59, 999_000_000, time.UTC).UnixMilli(); e != want {
+		t.Errorf("date-only end = %d, want %d (whole day included)", e, want)
+	}
+	if _, e, _ := resolveWindow("", "2026-01-01T00:00:00Z", "2026-01-31T12:00:00Z", now); e != time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC).UnixMilli() {
+		t.Errorf("datetime end must not be extended, got %d", e)
+	}
+	if s, _, _ := resolveWindow("", "1767225600123", "1767312000000", now); s != 1767225600123 {
+		t.Errorf("epoch ms start lost precision: %d", s)
+	}
+	for name, args := range map[string][3]string{
+		"start only":   {"", "2026-01-01", ""},
+		"end only":     {"", "", "2026-01-01"},
+		"garbage":      {"", "garbage", "2026-01-01"},
+		"start > end":  {"", "2026-02-01", "2026-01-01"},
+		"unknown name": {"NOPE", "", ""},
+	} {
+		if _, _, err := resolveWindow(args[0], args[1], args[2], now); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestBuildGroupBy(t *testing.T) {
+	field := func(v string) map[string]any {
+		return buildGroupBy(v)[0].(map[string]any)["entityGroupBy"].(map[string]any)
+	}
+	if f := field(""); f["fieldId"] != "product" {
+		t.Errorf("default group-by = %v", f)
+	}
+	if f := field("awsServicecode"); f["identifier"] != "AWS" || f["fieldName"] != "Service" {
+		t.Errorf("predefined = %v", f)
+	}
+	if f := field("team"); f["fieldId"] != "labels.value" || f["fieldName"] != "team" || f["identifier"] != "LABEL_V2" {
+		t.Errorf("label key = %v", f)
+	}
+}
+
+func TestFilterField(t *testing.T) {
+	if _, _, err := filterField("", ""); err == nil {
+		t.Error("missing --type must fail")
+	}
+	if _, _, err := filterField("label_value", ""); err == nil {
+		t.Error("label_value without --key must fail")
+	}
+	f, op, _ := filterField("label_key", "")
+	if op != "NOT_NULL" || f["fieldId"] != "labels.key" || f["identifier"] != "LABEL_V2" {
+		t.Errorf("label_key = %v %s", f, op)
+	}
+	f, op, _ = filterField("label_value", "tier")
+	if op != "IN" || f["fieldId"] != "labels.value" || f["fieldName"] != "tier" || f["identifier"] != "LABEL_V2" {
+		t.Errorf("label_value = %v %s", f, op)
+	}
+	if f, _, _ = filterField("region", ""); f["identifier"] != "COMMON" {
+		t.Errorf("region = %v", f)
 	}
 }
