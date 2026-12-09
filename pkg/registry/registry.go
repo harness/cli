@@ -1169,8 +1169,10 @@ func (r *Registry) bindEndpointCmdFlags(cmd *cobra.Command, cs *spec.CommandSpec
 	}
 	if ep.Paging != nil {
 		addFlags(cmd.Flags(), specOffset, specLimit, specAll, specCount)
-		if !ep.Paging.IsCountable() {
+		if !ep.Paging.SupportsAll() {
 			cmd.Flags().MarkHidden("all")
+		}
+		if !ep.Paging.IsCountable() {
 			cmd.Flags().MarkHidden("count")
 		}
 	}
@@ -1467,7 +1469,7 @@ func buildPagingFlags(flags *pflag.FlagSet, pg *spec.PagingSpec) (cmdctx.PagingF
 	if limit < 0 {
 		return cmdctx.PagingFlags{}, fmt.Errorf("--limit must be non-negative")
 	}
-	if all && !pg.IsCountable() {
+	if all && !pg.SupportsAll() {
 		return cmdctx.PagingFlags{}, fmt.Errorf("--all is not supported for this resource")
 	}
 	if count && !pg.IsCountable() {

@@ -84,7 +84,7 @@ const (
 	PagingStrategyPageHeader  = "page_header"  // v1 API: bare array body; total/page info in X-Total-Elements / X-Page-Number / X-Page-Size response headers
 	PagingStrategyFlatList    = "flat_list"    // API returns all items in one shot; offset/limit applied client-side
 	PagingStrategyNone        = "none"         // API returns everything; offset/limit applied client-side
-	PagingStrategyCursor      = "cursor"       // token-based iteration; no random access, not countable (not yet implemented)
+	PagingStrategyCursor      = "cursor"       // token-based iteration: send the previous response's next cursor; not countable; --offset walks from the first page
 	PagingStrategyOffsetLimit = "offset_limit" // API accepts offset (items to skip) + limit; response has totalCount
 )
 
@@ -447,6 +447,18 @@ type PagingSpec struct {
 	// Set to 1 for APIs that require page >= 1. page_index model only.
 	PageBase int `yaml:"page_base,omitempty"`
 
+	// cursor model fields. The size param is PageSizeParam; the request cursor param and the
+	// expression yielding the next cursor from the response are below.
+	// CursorParam is the query param carrying the previous page's cursor, e.g. "cursor".
+	CursorParam string `yaml:"cursor_param,omitempty"`
+	// NextCursorExpr is evaluated against the raw response (with "it" bound to the response root) and
+	// resolves to the next page's cursor, e.g. "it.nextCursor". An empty or missing result ends the walk.
+	NextCursorExpr string `yaml:"next_cursor_expr,omitempty"`
+	// HasMoreExpr is optional. It is evaluated like NextCursorExpr and resolves to a boolean that says
+	// more results exist, e.g. "it.hasMore". When it is true but there is no next cursor and more items
+	// are still wanted, the walk fails instead of silently returning a partial list.
+	HasMoreExpr string `yaml:"has_more_expr,omitempty"`
+
 	// page_header model fields
 	// TotalHeader is the response header name to read for the total item count. Default "X-Total-Elements".
 	TotalHeader string `yaml:"total_header,omitempty"`
@@ -457,6 +469,12 @@ type PagingSpec struct {
 // require countable: true in the spec.
 func (p *PagingSpec) IsCountable() bool {
 	return p.Countable || p.PagingStrategy == PagingStrategyFlatList
+}
+
+// SupportsAll reports whether --all is supported: every countable strategy, plus cursor paging,
+// which can walk every page without knowing the total.
+func (p *PagingSpec) SupportsAll() bool {
+	return p.IsCountable() || p.PagingStrategy == PagingStrategyCursor
 }
 
 // PipelineAuthSpec declares the per-command/module credential a Harness
