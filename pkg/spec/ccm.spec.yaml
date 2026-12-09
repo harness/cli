@@ -2735,3 +2735,50 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [name]
+
+  - command: update ccm_recommendation:state
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: state
+    short: "Open, apply or ignore a recommendation: harness update ccm_recommendation:state <id> --state IGNORED"
+    long: |
+      --applied-savings records the saving realised when marking a recommendation
+      APPLIED. The state can be set back to OPEN.
+    handler_type: endpoint
+    flags:
+      - name: state
+        required: true
+        description: "OPEN, APPLIED, IGNORED or TEMPORARILY_IGNORED"
+        completion_values: [OPEN, APPLIED, IGNORED, TEMPORARILY_IGNORED]
+      - name: applied-savings
+        description: "Monthly saving realised, with --state APPLIED"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/overview/change-state
+      query_params:
+        recommendationId: ctx.id
+        state: flags.state
+      body_params:
+        appliedSavings: 'flags["applied-savings"] != "" ? float(flags["applied-savings"]) : nil'
+      item_expr: '{"id": ctx.id, "state": flags.state}'
+      fields_subset: [id, state]
+
+  - command: update ccm_recommendation:savings
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: savings
+    short: "Override the estimated monthly saving: harness update ccm_recommendation:savings <id> --savings 120.5"
+    handler_type: endpoint
+    flags:
+      - name: savings
+        required: true
+        description: Monthly saving to record instead of the estimate
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/overview/override-savings
+      query_params:
+        recommendationId: ctx.id
+        overriddenSavings: flags.savings
+      item_expr: '{"id": ctx.id, "saved": it.data == true}'
+      text_header: "\n{{it.saved ? \"Set\" : \"NOT set\"}} saving {{flags.savings}} on recommendation {{ctx.id}}\n"
+      fields_subset: [id]
