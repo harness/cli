@@ -1133,6 +1133,39 @@ commands:
         groupBy: 'flags.resolution != "" ? flags.resolution : "DAY"'
       item_expr: it.data
 
+  - command: execute ccm_graphql
+    verb: execute
+    noun: ccm_graphql
+    no_id: true
+    short: "Run a read-only GraphQL query against CCM: harness execute ccm_graphql --query-file query.graphql"
+    long: |
+      Sends a GraphQL document to /ccm/api/graphql and prints its data. Queries only:
+      a document that defines a mutation or subscription is refused before any request
+      is sent. GraphQL errors, which the server returns with HTTP 200, exit non-zero.
+
+      The schema is not in the API reference. Start from these, which the typed commands use:
+
+        harness execute ccm_graphql --query 'query { ccmMetaData { cloudDataPresent clusterDataPresent } }'
+        harness execute ccm_graphql --query-file grid.graphql --operation-name FetchperspectiveGrid --variables '{"limit": 5}'
+    handler_type: workflow
+    workflow_id: ccm_graphql
+    flags:
+      - name: query
+        short: q
+        description: GraphQL document
+      - name: query-file
+        description: Read the GraphQL document from a file
+      - name: variables
+        description: Variables as a JSON object
+      - name: operation-name
+        description: Operation to run when the document defines several
+    endpoint:
+      method: POST
+      path: /ccm/api/graphql
+      body_fn: ccm_graphql_body
+      validators_endpoint: [ccm_graphql_query_only]
+      item_expr: it
+
   - command: list perspective_report
     verb: list
     noun: perspective_report

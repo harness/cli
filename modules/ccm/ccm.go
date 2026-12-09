@@ -27,6 +27,9 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterEndpointValidatorFn(anomalyWindowValidatorID, anomalyWindow)
 	reg.RegisterEndpointValidatorFn(anomalyNumbersValidatorID, anomalyNumbers)
 	reg.RegisterEndpointValidatorFn(anomalyExistsValidatorID, anomalyExists)
+	reg.RegisterBodyFn(graphqlBodyFnID, graphqlBody)
+	reg.RegisterEndpointValidatorFn(graphqlGuardID, graphqlQueryOnly)
+	reg.RegisterWorkflow(graphqlWorkflowID, graphqlWorkflow)
 }
 
 func budgetUpdateBody(_ *cmdctx.Ctx, body any) (any, error) {

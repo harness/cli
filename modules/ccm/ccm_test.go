@@ -120,3 +120,45 @@ func TestAnomalyNumbers(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteOperation(t *testing.T) {
+	cases := []struct {
+		name, doc, want string
+	}{
+		{"anonymous query", `{ a { b } }`, ""},
+		{"named query", `query Q($x: Int) { a(x: $x) { b } }`, ""},
+		{"mutation", `mutation M { deleteThing(id: "1") { ok } }`, "mutation"},
+		{"subscription", `subscription S { tick }`, "subscription"},
+		{"mutation after a query", "query Q { a }\nmutation M { b }", "mutation"},
+		{"word in a field name", `query { mutation { id } }`, ""},
+		{"word in a string", `query { a(s: "mutation x") { b } }`, ""},
+		{"word in a block string", "query { a(s: \"\"\"mutation\"\"\") { b } }", ""},
+		{"word in a comment", "# mutation M {\nquery { a }", ""},
+		{"escaped quote in a string", `query { a(s: "say \"mutation\"") { b } }`, ""},
+		{"fragment definition", `fragment F on Cost { value } query { a { ...F } }`, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := writeOperation(c.doc); got != c.want {
+				t.Fatalf("writeOperation = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestGraphqlErrors(t *testing.T) {
+	if err := graphqlErrors(map[string]any{"data": map[string]any{}}); err != nil {
+		t.Fatalf("no errors key: %v", err)
+	}
+	if err := graphqlErrors(map[string]any{"errors": []any{}}); err != nil {
+		t.Fatalf("empty errors: %v", err)
+	}
+	resp := map[string]any{"data": nil, "errors": []any{
+		map[string]any{"message": "bad field"},
+		map[string]any{"message": "second"},
+	}}
+	err := graphqlErrors(resp)
+	if err == nil || err.Error() != "GraphQL error: bad field; second" {
+		t.Fatalf("got %v", err)
+	}
+}
