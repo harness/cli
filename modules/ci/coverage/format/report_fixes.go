@@ -32,7 +32,7 @@ var (
 	goFunctionRegex    = regexp.MustCompile(`^\s*func\s*[\{]\s*(\/\/.*)?$`)
 	phpEndBracketRegex = regexp.MustCompile(`^\s*\);\s*(\/\/.*)?$`)
 	commentBlockRegex  = regexp.MustCompile(`^\s*(\/\*|\*\/)\s*$`)
-	lcovExcludeRegex   = regexp.MustCompile(`\/\/ LCOV_EXCL`)
+	lcovExcludeRegex   = regexp.MustCompile(`^\/\/ LCOV_EXCL`)
 )
 
 var reportFixPatternsByExtension = map[string]reportFixPatterns{
@@ -67,6 +67,8 @@ func cppSwiftValaReportFixPatterns() reportFixPatterns {
 		withReason:    []*regexp.Regexp{lcovExcludeRegex},
 	}
 }
+
+const maxReportFixSourceSize = 64 << 20
 
 type reportFixer struct {
 	root  string
@@ -114,6 +116,10 @@ func (f *reportFixer) forFile(repoPath string) reportFixes {
 }
 
 func readReportFixes(filename string, patterns reportFixPatterns) reportFixes {
+	info, err := os.Stat(filename)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxReportFixSourceSize {
+		return reportFixes{}
+	}
 	data, err := os.ReadFile(filename)
 	if err != nil || !utf8.Valid(data) {
 		return reportFixes{}

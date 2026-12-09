@@ -121,6 +121,35 @@ func TestCoverageReportFixPatterns_CPPFamilyAndInvalidInputs(t *testing.T) {
 			t.Errorf("ignored lines = %v, want none", got.lines)
 		}
 	})
+
+	t.Run("lcov directives must start at the first character", func(t *testing.T) {
+		filename := filepath.Join(t.TempDir(), "source.cpp")
+		contents := "const char *s = \"// LCOV_EXCL_START\";\n" +
+			"  // LCOV_EXCL_START\n" +
+			"// LCOV_EXCL_START\nignored\n// LCOV_EXCL_STOP\n"
+		if err := os.WriteFile(filename, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := readReportFixes(filename, reportFixPatternsByExtension[".cpp"])
+		_, line1Ignored := got.lines[1]
+		_, line2Ignored := got.lines[2]
+		if len(got.lines) != 3 || line1Ignored || line2Ignored {
+			t.Errorf("ignored lines = %v, want only the directive range on lines 3-5", got.lines)
+		}
+	})
+
+	t.Run("oversized files are skipped", func(t *testing.T) {
+		filename := filepath.Join(t.TempDir(), "large.go")
+		if err := os.WriteFile(filename, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(filename, maxReportFixSourceSize+1); err != nil {
+			t.Fatal(err)
+		}
+		if got := readReportFixes(filename, reportFixPatternsByExtension[".go"]); len(got.lines) != 0 {
+			t.Errorf("ignored lines = %v, want none", got.lines)
+		}
+	})
 }
 
 func TestCoverageWriteParquet_ReportFixesDefaultAndDisabled(t *testing.T) {
@@ -191,6 +220,76 @@ func TestCoverageReportFixer_FilterDiffByFile(t *testing.T) {
 	got := fixer.filterDiffByFile(map[string][]uint32{"file.go": {1, 2, 3, 4}})
 	if want := []uint32{1, 4}; !reflect.DeepEqual(got["file.go"], want) {
 		t.Errorf("diff lines = %v, want %v", got["file.go"], want)
+	}
+}
+
+func TestCoverageWriteTIRunner_ReportFixesDiffByFile(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
+		)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+	}
+	run("init", "-q", "-b", "main")
+	filename := filepath.Join(dir, "src/untested.go")
+	if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filename, []byte("package pkg\nvar X = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "src/untested.go")
+	run("commit", "-m", "base")
+	baseCmd := exec.Command("git", "rev-parse", "HEAD")
+	baseCmd.Dir = dir
+	baseOutput, err := baseCmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseSHA := strings.TrimSpace(string(baseOutput))
+	if err := os.WriteFile(filename, []byte("package pkg\n\n// comment\nvar X = 1\nvar Y = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "src/untested.go")
+	run("commit", "-m", "add source lines")
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldWD) })
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name      string
+		opts      []WriteOption
+		wantLines []uint32
+	}{
+		{name: "default enabled", wantLines: []uint32{5}},
+		{name: "explicitly disabled", opts: []WriteOption{WithReportFixes(false)}, wantLines: []uint32{2, 3, 5}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := append(tt.opts,
+				WithPatch(true),
+				WithDiff(baseSHA, "HEAD"),
+				WithPathResolver(env.NewTree([]string{"src/untested.go"})),
+			)
+			enc, _, err := writeTI(t, `{"tests":[]}`, opts...)
+			if err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+			if got := enc.DiffByFile["src/untested.go"]; !reflect.DeepEqual(got, tt.wantLines) {
+				t.Errorf("diff lines = %v, want %v", got, tt.wantLines)
+			}
+		})
 	}
 }
 
