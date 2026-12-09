@@ -24,6 +24,12 @@ type PagingStrategy interface {
 	ExtractPaging(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, raw any, items []any, headers http.Header, pagingData any) (*cmdctx.PageResult, error)
 }
 
+// cursorAware is implemented by strategies whose requests depend on the previous page's
+// cursor. HTTPFetchFn calls InjectCursor after InjectPaging, with the state InjectPaging returned.
+type cursorAware interface {
+	InjectCursor(req *client.Request, pg *spec.PagingSpec, pagingData any, cursor any)
+}
+
 // MakePagingStrategy returns the PagingStrategy implementation for strategyName.
 func MakePagingStrategy(strategyName string) (PagingStrategy, error) {
 	switch strategyName {
@@ -35,6 +41,8 @@ func MakePagingStrategy(strategyName string) (PagingStrategy, error) {
 		return pageHeaderStrategy{}, nil
 	case spec.PagingStrategyOffsetLimit:
 		return offsetLimitStrategy{}, nil
+	case spec.PagingStrategyCursor:
+		return cursorStrategy{}, nil
 	default:
 		return nil, fmt.Errorf("unsupported paging strategy %q", strategyName)
 	}
@@ -279,5 +287,64 @@ func (offsetLimitStrategy) ExtractPaging(ctx *cmdctx.Ctx, ep *spec.EndpointSpec,
 		(d.pageSize > 0 && len(items) < d.pageSize) ||
 		(pr.HasTotal && int64(d.offset+len(items)) >= pr.Total)
 
+	return pr, nil
+}
+
+// ---------------------------------------------------------------------------
+// cursor
+// ---------------------------------------------------------------------------
+
+// cursorStrategy walks pages with opaque tokens: each response names the next page's cursor and
+// the next request sends it back. There is no random access, so a first request with wantStart > 0
+// starts from the first page and the driver's slice math skips the leading items; the driver then
+// carries the cursor forward (pos is the absolute index of the next item).
+type cursorStrategy struct{}
+
+type cursorData struct {
+	wantCount   int
+	startOffset int
+}
+
+func (cursorStrategy) InjectPaging(req *client.Request, pg *spec.PagingSpec, wantStart, wantCount int) any {
+	pageSize := min(pg.PageSizeMax, wantCount)
+	if wantStart > 0 {
+		// Skipping to an offset walks every earlier page, so use the largest pages.
+		pageSize = pg.PageSizeMax
+	}
+	if req.QueryParams == nil {
+		req.QueryParams = map[string]string{}
+	}
+	if pg.PageSizeParam != "" && pageSize > 0 {
+		req.QueryParams[pg.PageSizeParam] = strconv.Itoa(pageSize)
+	}
+	return &cursorData{wantCount: wantCount, startOffset: wantStart}
+}
+
+func (cursorStrategy) InjectCursor(req *client.Request, pg *spec.PagingSpec, pagingData any, cursor any) {
+	d := pagingData.(*cursorData)
+	token, _ := cursor.(string)
+	if token == "" {
+		// First call: the response starts at item 0 whatever offset was wanted.
+		d.startOffset = 0
+		return
+	}
+	req.QueryParams[pg.CursorParam] = token
+	// Mid-walk, only the remaining items are wanted: undo the max page size used to skip ahead.
+	if pg.PageSizeParam != "" && d.wantCount > 0 {
+		req.QueryParams[pg.PageSizeParam] = strconv.Itoa(min(pg.PageSizeMax, d.wantCount))
+	}
+}
+
+func (cursorStrategy) ExtractPaging(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, raw any, items []any, _ http.Header, pagingData any) (*cmdctx.PageResult, error) {
+	d := pagingData.(*cursorData)
+	pr := &cmdctx.PageResult{Raw: raw, Items: items, StartOffset: d.startOffset}
+
+	exprEnv := exprenv.WithIt(exprenv.Make(ctx), raw)
+	if v, ok := exprenv.EvalExprAny(exprEnv, ep.Paging.NextCursorExpr); ok {
+		if token, isString := v.(string); isString && token != "" {
+			pr.NextCursor = token
+		}
+	}
+	pr.Last = len(items) == 0 || pr.NextCursor == nil
 	return pr, nil
 }

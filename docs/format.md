@@ -223,6 +223,10 @@ harness list pipeline --all
 harness list pipeline --count
 ```
 
+Cursor-paged lists (e.g. `harness list file`) take `--offset`, `--limit` and `--all` but not `--count`: the
+API returns no total. The CLI follows the API's `nextCursor` from page to page, so `--all` walks every page;
+`--offset N` starts at the first page and skips N items, which is slow for large N.
+
 **Agent heuristic for walking pages without `--count`:** normal list output is a flat array with no
 paging envelope baked into the item shape (see the `table` footer for the human-readable total).
 Got back fewer items than `--limit`? You're at the end. Got back exactly `--limit`? There may be

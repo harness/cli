@@ -147,6 +147,9 @@ func HTTPFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount in
 		}
 	}
 	pagingData := strategy.InjectPaging(req, pg, wantStart, wantCount)
+	if ca, ok := strategy.(cursorAware); ok {
+		ca.InjectCursor(req, pg, pagingData, cursor)
+	}
 	raw, headers, err := client.New(ctx).DoRequest(*req)
 	if err != nil {
 		hlog.Debug("HTTPFetchFn error", "noun", ctx.Noun, "err", err)

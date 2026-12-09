@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/client"
+	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/spec"
 )
 
@@ -126,6 +127,86 @@ func TestOffsetLimitInjectPaging_BodyMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func cursorSpec() *spec.PagingSpec {
+	return &spec.PagingSpec{
+		PagingStrategy: spec.PagingStrategyCursor,
+		PageSizeParam:  "size",
+		PageSizeMax:    100,
+		CursorParam:    "cursor",
+		NextCursorExpr: "it.nextCursor",
+	}
+}
+
+func TestCursorStrategy_Request(t *testing.T) {
+	tests := []struct {
+		name       string
+		start      int
+		count      int
+		cursor     any
+		wantSize   string
+		wantCursor string
+		wantOffset int
+	}{
+		{"first page uses the wanted count", 0, 20, nil, "20", "", 0},
+		{"count above the max is capped", 0, 5000, nil, "100", "", 0},
+		{"offset first call starts at item 0 with max pages", 40, 10, nil, "100", "", 0},
+		{"later page sends the cursor and keeps the position", 100, 20, "tok", "20", "tok", 100},
+		{"empty cursor counts as the first call", 0, 20, "", "20", "", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &client.Request{}
+			data := cursorStrategy{}.InjectPaging(req, cursorSpec(), tc.start, tc.count)
+			cursorStrategy{}.InjectCursor(req, cursorSpec(), data, tc.cursor)
+
+			if got := req.QueryParams["size"]; got != tc.wantSize {
+				t.Errorf("size = %q, want %q", got, tc.wantSize)
+			}
+			if got := req.QueryParams["cursor"]; got != tc.wantCursor {
+				t.Errorf("cursor = %q, want %q", got, tc.wantCursor)
+			}
+			if got := data.(*cursorData).startOffset; got != tc.wantOffset {
+				t.Errorf("startOffset = %d, want %d", got, tc.wantOffset)
+			}
+		})
+	}
+}
+
+func TestCursorStrategy_ExtractPaging(t *testing.T) {
+	ep := &spec.EndpointSpec{Paging: cursorSpec()}
+	items := []any{"a", "b"}
+
+	t.Run("next cursor continues the walk", func(t *testing.T) {
+		pr, err := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, map[string]any{"nextCursor": "tok2"}, items, nil,
+			&cursorData{startOffset: 7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pr.Last || pr.NextCursor != "tok2" || pr.StartOffset != 7 || pr.HasTotal {
+			t.Fatalf("got %+v, want not last, cursor tok2, offset 7, no total", pr)
+		}
+	})
+
+	t.Run("missing or empty next cursor ends the walk", func(t *testing.T) {
+		for _, raw := range []any{map[string]any{}, map[string]any{"nextCursor": ""}} {
+			pr, err := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, raw, items, nil, &cursorData{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !pr.Last || pr.NextCursor != nil {
+				t.Fatalf("raw %v: got %+v, want last with no cursor", raw, pr)
+			}
+		}
+	})
+
+	t.Run("empty page ends the walk", func(t *testing.T) {
+		pr, _ := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, map[string]any{"nextCursor": "tok"}, nil, nil, &cursorData{})
+		if !pr.Last {
+			t.Fatalf("got %+v, want last", pr)
+		}
+	})
 }
 
 func TestInjectPaging_BodyModeDottedParams(t *testing.T) {
