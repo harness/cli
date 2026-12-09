@@ -5,7 +5,6 @@ package ccm
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -71,15 +70,6 @@ var groupByFields = map[string][3]string{
 	"genAIPrincipalId":  {"Principal Id", "AI", "AI"},
 	"genAISubAccountId": {"Sub Account ID", "AI", "AI"},
 	"genAISubProvider":  {"Sub Provider", "AI", "AI"},
-}
-
-func groupByNames() []string {
-	names := make([]string, 0, len(groupByFields))
-	for k := range groupByFields {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	return names
 }
 
 // buildGroupBy maps a predefined field name to its entity descriptor; any other value is a label key.
