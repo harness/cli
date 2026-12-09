@@ -247,11 +247,11 @@ func TestFilterField(t *testing.T) {
 		t.Error("label_value without --key must fail")
 	}
 	f, op, _ := filterField("label_key", "")
-	if op != "NOT_NULL" || f["fieldId"] != "labels.key" {
+	if op != "NOT_NULL" || f["fieldId"] != "labels.key" || f["identifier"] != "LABEL_V2" {
 		t.Errorf("label_key = %v %s", f, op)
 	}
 	f, op, _ = filterField("label_value", "tier")
-	if op != "IN" || f["fieldId"] != "labels.value" || f["fieldName"] != "tier" {
+	if op != "IN" || f["fieldId"] != "labels.value" || f["fieldName"] != "tier" || f["identifier"] != "LABEL_V2" {
 		t.Errorf("label_value = %v %s", f, op)
 	}
 	if f, _, _ = filterField("region", ""); f["identifier"] != "COMMON" {

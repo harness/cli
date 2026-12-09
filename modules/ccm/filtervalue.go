@@ -42,12 +42,12 @@ func filterField(valueType, key string) (map[string]any, string, error) {
 	case "":
 		return nil, "", fmt.Errorf("--type is required")
 	case "label_key":
-		return map[string]any{"fieldId": "labels.key", "fieldName": "labels.key", "identifier": "LABEL", "identifierName": "Label"}, "NOT_NULL", nil
+		return map[string]any{"fieldId": "labels.key", "fieldName": "labels.key", "identifier": "LABEL_V2", "identifierName": "Label V2"}, "NOT_NULL", nil
 	case "label_value":
 		if key == "" {
 			return nil, "", fmt.Errorf("--key is required with --type label_value")
 		}
-		return map[string]any{"fieldId": "labels.value", "fieldName": key, "identifier": "LABEL", "identifierName": "Label"}, "IN", nil
+		return map[string]any{"fieldId": "labels.value", "fieldName": key, "identifier": "LABEL_V2", "identifierName": "Label V2"}, "IN", nil
 	}
 	if f, ok := groupByFields[valueType]; ok {
 		return map[string]any{"fieldId": valueType, "fieldName": f[0], "identifier": f[1], "identifierName": f[2]}, "IN", nil
