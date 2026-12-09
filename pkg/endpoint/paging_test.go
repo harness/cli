@@ -148,6 +148,7 @@ func TestAsJSONObject(t *testing.T) {
 			body: map[string]any{"filter": map[string]string{"status": "open"}},
 			want: map[string]any{"filter": map[string]any{"status": "open"}},
 		},
+		"nil_map":     {body: map[string]any(nil), want: map[string]any{}},
 		"struct":      {body: req{Filter: "foo"}, want: map[string]any{"filter": "foo"}},
 		"string_map":  {body: map[string]string{"a": "b"}, want: map[string]any{"a": "b"}},
 		"array":       {body: []string{"x"}, wantErr: true},

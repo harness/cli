@@ -161,6 +161,9 @@ func HTTPFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount in
 // structs and typed maps, nested ones included, become map[string]any that
 // setDotPath can extend. Numbers come back as float64.
 func asJSONObject(body any) (map[string]any, error) {
+	if m, ok := body.(map[string]any); ok && m == nil {
+		return map[string]any{}, nil
+	}
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("page_params_in: body requires a JSON object request body, got %T: %w", body, err)
