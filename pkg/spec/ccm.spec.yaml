@@ -1835,8 +1835,8 @@ commands:
       includes the whole day) or an ISO 8601 time (2026-12-01T10:00:00Z). If you
       give only one, the other side is open. An invalid time is an error.
 
-      Use --limit and --offset to page, or --all for everything. The API
-      returns no total, so --count is not available.
+      Use --limit and --offset to page. The API returns no total, so --all
+      and --count are not available.
     handler_type: endpoint
     flags:
       - name: perspective
