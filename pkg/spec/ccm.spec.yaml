@@ -1022,7 +1022,6 @@ commands:
         groupBy: 'len(flags["group-by"]) > 0 ? flags["group-by"] : nil'
         sortOrder: 'flags.order != "" ? flags.order : nil'
       items_expr: it.data.data
-      get_id_expr: it.id
       paging:
         paging_strategy: offset_limit
         page_params_in: body
@@ -1077,7 +1076,6 @@ commands:
         limit: 'flags.top != "" ? int(flags.top) : nil'
         sortOrder: 'flags.order != "" ? flags.order : nil'
       items_expr: 'flatten(map(it.data.stats, let t = #.time; map(#.values, ({"time": t, "id": #.key.id, "name": #.key.name, "type": #.key.type, "cost": #.value}))))'
-      get_id_expr: it.id
       paging:
         paging_strategy: flat_list
       columns: [time, name, cost]
