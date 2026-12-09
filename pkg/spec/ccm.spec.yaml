@@ -1835,8 +1835,8 @@ commands:
       includes the whole day) or an ISO 8601 time (2026-12-01T10:00:00Z). If you
       give only one, the other side is open. An invalid time is an error.
 
-      The API returns no total, so --max/--skip page by hand: --max sets the
-      page size (default 10) and --skip the number of anomalies to skip.
+      Use --limit and --offset to page, or --all for everything. The API
+      returns no total, so --count is not available.
     handler_type: endpoint
     flags:
       - name: perspective
@@ -1868,12 +1868,6 @@ commands:
         description: Only anomalies with at least this actual amount
       - name: min-anomalous-spend
         description: Only anomalies with at least this anomalous spend
-      - name: max
-        default: "10"
-        description: Number of anomalies to return
-      - name: skip
-        default: "0"
-        description: Number of anomalies to skip
     endpoint:
       method: POST
       path: /ccm/api/anomaly/v2/list
@@ -1881,8 +1875,6 @@ commands:
       body_params:
         anomalyFilterPropertiesDTO.filterType: '"Anomaly"'
         anomalyFilterPropertiesDTO.perspectiveIds: 'flags.perspective != "" ? [flags.perspective] : nil'
-        anomalyFilterPropertiesDTO.limit: int(flags.max)
-        anomalyFilterPropertiesDTO.offset: int(flags.skip)
         anomalyFilterPropertiesDTO.anomalyView: flags.view
         anomalyFilterPropertiesDTO.groupBy: '[]'
         anomalyFilterPropertiesDTO.searchText: '[flags.search]'
@@ -1899,7 +1891,11 @@ commands:
       items_expr: it.data
       get_id_expr: it.id
       paging:
-        paging_strategy: flat_list
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: anomalyFilterPropertiesDTO.offset
+        page_size_param: anomalyFilterPropertiesDTO.limit
+        page_size_max: 100
       columns: [id, resource, cloud, time, actual, expected, anomalous_spend, status, feedback]
 
   - command: get ccm_anomaly

@@ -50,32 +50,17 @@ func parseAnomalyTime(v string) (time.Time, error) {
 	return time.Parse(time.RFC3339, v)
 }
 
-// anomalyNumbers rejects what the body expressions int()/float() would silently
-// drop: a malformed number leaves the request unfiltered or on the default page.
+// anomalyNumbers rejects what the body expressions float() would silently drop:
+// a malformed amount leaves the request unfiltered.
 func anomalyNumbers(ctx *cmdctx.Ctx, _ cmdctx.EndpointRequest) error {
-	for _, f := range []struct {
-		flag  string
-		whole bool
-	}{{"max", true}, {"skip", true}, {"min-amount", false}, {"min-anomalous-spend", false}} {
-		v := cmdctx.GetString(ctx.FlagValues, f.flag)
+	for _, flag := range []string{"min-amount", "min-anomalous-spend"} {
+		v := cmdctx.GetString(ctx.FlagValues, flag)
 		if v == "" {
 			continue
 		}
-		var n float64
-		var err error
-		if f.whole {
-			var i int
-			i, err = strconv.Atoi(v)
-			n = float64(i)
-		} else {
-			n, err = strconv.ParseFloat(v, 64)
-		}
+		n, err := strconv.ParseFloat(v, 64)
 		if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
-			kind := "number"
-			if f.whole {
-				kind = "whole number"
-			}
-			return fmt.Errorf("--%s %q: want a non-negative %s", f.flag, v, kind)
+			return fmt.Errorf("--%s %q: want a non-negative number", flag, v)
 		}
 	}
 	return nil

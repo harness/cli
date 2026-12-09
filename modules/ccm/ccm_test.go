@@ -104,12 +104,8 @@ func TestAnomalyNumbers(t *testing.T) {
 		wantErr bool
 	}{
 		{"none set", map[string]any{}, false},
-		{"defaults", map[string]any{"max": "10", "skip": "0"}, false},
 		{"decimal amount", map[string]any{"min-amount": "10.5", "min-anomalous-spend": "0"}, false},
 		{"trailing junk", map[string]any{"min-amount": "10oops"}, true},
-		{"max not a number", map[string]any{"max": "abc"}, true},
-		{"max fractional", map[string]any{"max": "2.5"}, true},
-		{"negative skip", map[string]any{"skip": "-1"}, true},
 		{"negative spend", map[string]any{"min-anomalous-spend": "-5"}, true},
 		{"nan amount", map[string]any{"min-amount": "NaN"}, true},
 	}
