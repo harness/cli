@@ -1633,6 +1633,7 @@ commands:
       items_expr: it.data
       item_item_expr: it
       get_id_expr: "-"
+      fields_subset: [name, type, environment, created]
       query_params:
         account_id: auth.account
         organization_identifier: auth.org
