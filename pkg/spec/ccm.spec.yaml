@@ -1878,10 +1878,9 @@ commands:
       method: POST
       path: /ccm/api/anomaly/v2/list
       validators_endpoint: [ccm_anomaly_window, ccm_anomaly_numbers]
-      query_params:
-        perspectiveId: flags.perspective
       body_params:
         anomalyFilterPropertiesDTO.filterType: '"Anomaly"'
+        anomalyFilterPropertiesDTO.perspectiveIds: 'flags.perspective != "" ? [flags.perspective] : nil'
         anomalyFilterPropertiesDTO.limit: int(flags.max)
         anomalyFilterPropertiesDTO.offset: int(flags.skip)
         anomalyFilterPropertiesDTO.anomalyView: flags.view
