@@ -215,7 +215,7 @@ func buildPreferences() map[string]any {
 }
 
 // perspectiveVariables is the variable set shared by the grid and the other perspective queries.
-func perspectiveVariables(ctx *cmdctx.Ctx, groupBy string) (map[string]any, error) {
+func perspectiveVariables(ctx *cmdctx.Ctx, viewID, groupBy string) (map[string]any, error) {
 	startMs, endMs, err := resolveWindow(
 		cmdctx.GetString(ctx.FlagValues, "time-filter"),
 		cmdctx.GetString(ctx.FlagValues, "start-time"),
@@ -225,11 +225,8 @@ func perspectiveVariables(ctx *cmdctx.Ctx, groupBy string) (map[string]any, erro
 	if err != nil {
 		return nil, err
 	}
-	if ctx.ParentId == "" {
-		return nil, fmt.Errorf("perspective id is required")
-	}
 	return map[string]any{
-		"filters":             buildFilters(ctx.ParentId, startMs, endMs),
+		"filters":             buildFilters(viewID, startMs, endMs),
 		"groupBy":             buildGroupBy(groupBy),
 		"aggregateFunction":   []any{map[string]any{"operationType": "SUM", "columnName": "cost"}},
 		"isClusterOnly":       false,
@@ -239,7 +236,7 @@ func perspectiveVariables(ctx *cmdctx.Ctx, groupBy string) (map[string]any, erro
 }
 
 func gridBody(ctx *cmdctx.Ctx) (any, error) {
-	vars, err := perspectiveVariables(ctx, cmdctx.GetString(ctx.FlagValues, "group-by"))
+	vars, err := perspectiveVariables(ctx, ctx.ParentId, cmdctx.GetString(ctx.FlagValues, "group-by"))
 	if err != nil {
 		return nil, err
 	}

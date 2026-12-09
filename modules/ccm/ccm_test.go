@@ -238,3 +238,23 @@ func TestBuildGroupBy(t *testing.T) {
 		t.Errorf("label key = %v", f)
 	}
 }
+
+func TestFilterField(t *testing.T) {
+	if _, _, err := filterField("", ""); err == nil {
+		t.Error("missing --type must fail")
+	}
+	if _, _, err := filterField("label_value", ""); err == nil {
+		t.Error("label_value without --key must fail")
+	}
+	f, op, _ := filterField("label_key", "")
+	if op != "NOT_NULL" || f["fieldId"] != "labels.key" {
+		t.Errorf("label_key = %v %s", f, op)
+	}
+	f, op, _ = filterField("label_value", "tier")
+	if op != "IN" || f["fieldId"] != "labels.value" || f["fieldName"] != "tier" {
+		t.Errorf("label_value = %v %s", f, op)
+	}
+	if f, _, _ = filterField("region", ""); f["identifier"] != "COMMON" {
+		t.Errorf("region = %v", f)
+	}
+}

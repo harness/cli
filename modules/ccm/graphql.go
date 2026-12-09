@@ -156,12 +156,13 @@ func graphqlErrors(resp any) error {
 	return fmt.Errorf("GraphQL error: %s", strings.Join(msgs, "; "))
 }
 
-// graphqlWorkflow runs the endpoint itself because the framework's list_transform_fn is skipped
-// for --format json, which would let a GraphQL error through with exit 0.
-func graphqlWorkflow(ctx *cmdctx.Ctx) error {
-	cs := ctx.Resolver.GetSpec("execute", "ccm_graphql")
+// runGraphQL calls the command's endpoint itself because the framework's list_transform_fn is
+// skipped for --format json, which would let a GraphQL error through with exit 0. shape maps the
+// response's data object to what gets printed.
+func runGraphQL(ctx *cmdctx.Ctx, verb, noun string, shape func(data map[string]any) any) error {
+	cs := ctx.Resolver.GetSpec(verb, noun)
 	if cs == nil || cs.Endpoint == nil {
-		return errors.New("execute ccm_graphql command spec not found")
+		return fmt.Errorf("%s %s command spec not found", verb, noun)
 	}
 	resp, err := registry.CallEndpoint(ctx, cs.Endpoint)
 	if err != nil {
@@ -171,5 +172,14 @@ func graphqlWorkflow(ctx *cmdctx.Ctx) error {
 		return err
 	}
 	m, _ := resp.(map[string]any)
-	return format.FormatSingleOutput(ctx.FormatFlags, ctx.IsPty, m["data"], "", "", nil, nil, exprenv.Make(ctx))
+	data, _ := m["data"].(map[string]any)
+	var out any = data
+	if shape != nil {
+		out = shape(data)
+	}
+	return format.FormatSingleOutput(ctx.FormatFlags, ctx.IsPty, out, "", "", nil, nil, exprenv.Make(ctx))
+}
+
+func graphqlWorkflow(ctx *cmdctx.Ctx) error {
+	return runGraphQL(ctx, "execute", "ccm_graphql", nil)
 }
