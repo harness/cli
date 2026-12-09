@@ -35,6 +35,9 @@ func anomalyWindow(ctx *cmdctx.Ctx, _ cmdctx.EndpointRequest) error {
 		if err != nil {
 			return fmt.Errorf("--%s %q: want a date (2026-12-01) or an RFC 3339 time (2026-12-01T10:00:00Z)", f.flag, v)
 		}
+		if f.flag == "end-time" && len(v) == len("2006-01-02") {
+			t = t.Add(24*time.Hour - time.Millisecond)
+		}
 		*f.out = t
 	}
 	if !start.IsZero() && !end.IsZero() && start.After(end) {

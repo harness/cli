@@ -81,6 +81,8 @@ func TestAnomalyWindow(t *testing.T) {
 		{"dates", "2026-12-01", "2026-12-02", false},
 		{"same day", "2026-12-01", "2026-12-01", false},
 		{"rfc3339 with offset", "2026-12-01T10:00:00+05:30", "2026-12-02T00:00:00Z", false},
+		{"datetime start within date-only end day", "2026-12-01T12:00:00Z", "2026-12-01", false},
+		{"datetime start after date-only end day", "2026-12-02T00:00:00Z", "2026-12-01", true},
 		{"only start", "2026-12-01", "", false},
 		{"garbage start", "garbage", "", true},
 		{"zone-less datetime", "", "2026-12-01T10:00:00", true},

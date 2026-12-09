@@ -529,7 +529,7 @@ nouns:
         expr: it.duration
         align: right
       - id: ongoing
-        expr: it.isOngoingAnomaly
+        expr: it.ongoingAnomaly
       - id: details
         expr: it.details
         width_max: 60
