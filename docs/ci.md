@@ -167,7 +167,7 @@ harness execute coverage:analyze --patch --base origin/main
 
 ### `harness execute coverage:upload`
 
-Parses local coverage report file(s) and uploads them to the Harness coverage service: registers the repository if needed, resolves exclude settings (coverage repository settings override `--exclude`), encodes each file, and uploads via a presigned URL. Most identifying fields (account, SCM provider/owner/identifier/commit/branch, pipeline, execution, pull request) are auto-detected from the CI environment and can be overridden.
+Parses local coverage report file(s) and uploads them to the Harness coverage service: registers the repository if needed, resolves exclude settings (coverage repository settings override `--exclude`), applies Codecov-style report fixes unless disabled in the repository settings, encodes each file, and uploads via a presigned URL. Report fixes are enabled by default. Most identifying fields (account, SCM provider/owner/identifier/commit/branch, pipeline, execution, pull request) are auto-detected from the CI environment and can be overridden.
 
 ```
 harness execute coverage:upload --file coverage.out

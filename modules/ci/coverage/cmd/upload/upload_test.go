@@ -4,6 +4,7 @@
 package upload
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -17,7 +18,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/parquet-go/parquet-go"
+
 	covclient "github.com/harness/cli/v3/modules/ci/coverage/client"
+	covformat "github.com/harness/cli/v3/modules/ci/coverage/format"
 	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
@@ -367,13 +371,13 @@ func TestCoverageUpload_ExcludeSettingsFailureStopsBeforePresign(t *testing.T) {
 		{
 			name:          "ensure repo fails",
 			ensureStatus:  http.StatusForbidden,
-			wantErrSubstr: "resolve exclude settings repository",
+			wantErrSubstr: "resolve coverage settings repository",
 		},
 		{
 			name:          "settings fetch fails",
 			ensureStatus:  http.StatusCreated,
 			settingsFails: true,
-			wantErrSubstr: "load coverage repository exclude settings",
+			wantErrSubstr: "load coverage repository settings",
 		},
 	}
 
@@ -417,6 +421,84 @@ func TestCoverageUpload_ExcludeSettingsFailureStopsBeforePresign(t *testing.T) {
 			}
 			if presignCalled {
 				t.Error("presign was called despite the exclude-settings lookup failing")
+			}
+		})
+	}
+}
+
+func TestCoverageUpload_ReportFixesSetting(t *testing.T) {
+	disabled := false
+	tests := []struct {
+		name      string
+		setting   *bool
+		wantLines []uint32
+	}{
+		{name: "missing setting defaults to enabled", wantLines: []uint32{1, 4}},
+		{name: "false disables fixes", setting: &disabled, wantLines: []uint32{1, 2, 3, 4}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withGitRemote(t, "https://example.com/test-owner/test-repo.git")
+			if err := os.MkdirAll("pkg", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile("pkg/file.go", []byte("package pkg\n\n// comment\nvar X = 1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if output, err := exec.Command("git", "add", "pkg/file.go").CombinedOutput(); err != nil {
+				t.Fatalf("git add: %v\n%s", err, output)
+			}
+
+			coverFile := filepath.Join(t.TempDir(), "coverage.out")
+			coverage := "mode: set\npkg/file.go:1.1,4.1 1 1\n"
+			if err := os.WriteFile(coverFile, []byte(coverage), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			mux := http.NewServeMux()
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			storageURL := server.URL + "/storage/upload"
+			var uploaded []byte
+
+			mux.HandleFunc(covclient.EnsureRepoPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusCreated)
+				writeCoverageJSON(t, w, covclient.EnsureRepoResponse{Repository: &covclient.Repository{ID: 7}})
+			})
+			mux.HandleFunc(covclient.RepoSettingsPath("acct", 7), func(w http.ResponseWriter, _ *http.Request) {
+				writeCoverageJSON(t, w, covclient.RepoSettings{ReportFixesEnabled: tt.setting})
+			})
+			mux.HandleFunc(uploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+				writeCoverageJSON(t, w, signURLResponse{ExternalID: "ext-1", Location: storageURL})
+			})
+			mux.HandleFunc("/storage/upload", func(w http.ResponseWriter, r *http.Request) {
+				var err error
+				uploaded, err = io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read upload: %v", err)
+				}
+			})
+			mux.HandleFunc(completePath("acct", "ext-1"), func(w http.ResponseWriter, _ *http.Request) {})
+
+			f := baseUploadFlags()
+			f.files = []string{coverFile}
+			if err := upload(testCtx(t, server.URL, "acct"), f); err != nil {
+				t.Fatalf("upload() error = %v", err)
+			}
+
+			reader := parquet.NewGenericReader[covformat.LineRecord](bytes.NewReader(uploaded))
+			defer func() { _ = reader.Close() }()
+			rows := make([]covformat.LineRecord, len(tt.wantLines))
+			n, err := reader.Read(rows)
+			if n != len(tt.wantLines) {
+				t.Fatalf("read %d uploaded rows (err=%v), want %d", n, err, len(tt.wantLines))
+			}
+			var lines []uint32
+			for _, row := range rows {
+				lines = append(lines, row.LineNumber)
+			}
+			if !reflect.DeepEqual(lines, tt.wantLines) {
+				t.Errorf("uploaded lines = %v, want %v", lines, tt.wantLines)
 			}
 		})
 	}

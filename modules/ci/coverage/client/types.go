@@ -52,5 +52,6 @@ type Repository struct {
 }
 
 type RepoSettings struct {
-	ExcludeText *string `json:"exclude_text"`
+	ExcludeText        *string `json:"exclude_text"`
+	ReportFixesEnabled *bool   `json:"report_fixes_enabled"`
 }
