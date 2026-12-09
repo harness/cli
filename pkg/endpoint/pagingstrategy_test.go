@@ -127,3 +127,50 @@ func TestOffsetLimitInjectPaging_BodyMode(t *testing.T) {
 		})
 	}
 }
+
+func TestInjectPaging_BodyModeDottedParams(t *testing.T) {
+	pg := &spec.PagingSpec{
+		PagingStrategy: spec.PagingStrategyOffsetLimit,
+		PageParamsIn:   spec.PageParamsInBody,
+		PageIndexParam: "filter.offset",
+		PageSizeParam:  "filter.limit",
+		PageSizeMax:    100,
+	}
+	req := &client.Request{Body: map[string]any{"filter": map[string]any{"status": "open"}, "other": 1}}
+	offsetLimitStrategy{}.InjectPaging(req, pg, 20, 10)
+
+	want := map[string]any{"filter": map[string]any{"status": "open", "offset": 20, "limit": 10}, "other": 1}
+	if !reflect.DeepEqual(req.Body, want) {
+		t.Fatalf("body = %v, want %v", req.Body, want)
+	}
+
+	pg.PagingStrategy = spec.PagingStrategyPageIndex
+	pg.PageIndexParam = "filter.page"
+	req = &client.Request{}
+	pageIndexStrategy{}.InjectPaging(req, pg, 0, 10)
+	want = map[string]any{"filter": map[string]any{"page": 0, "limit": 10}}
+	if !reflect.DeepEqual(req.Body, want) {
+		t.Fatalf("page_index body = %v, want %v", req.Body, want)
+	}
+}
+
+func TestInjectPaging_BodyModeKeepsTypedNestedFilter(t *testing.T) {
+	pg := &spec.PagingSpec{
+		PagingStrategy: spec.PagingStrategyOffsetLimit,
+		PageParamsIn:   spec.PageParamsInBody,
+		PageIndexParam: "filter.offset",
+		PageSizeParam:  "filter.limit",
+		PageSizeMax:    100,
+	}
+	body, err := asJSONObject(map[string]any{"filter": map[string]string{"status": "open"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &client.Request{Body: body}
+	offsetLimitStrategy{}.InjectPaging(req, pg, 0, 10)
+
+	got := req.Body.(map[string]any)["filter"].(map[string]any)
+	if got["status"] != "open" || got["limit"] != 10 {
+		t.Fatalf("filter = %v, want status kept and limit=10", got)
+	}
+}

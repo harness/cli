@@ -95,9 +95,9 @@ func (pageIndexStrategy) InjectPaging(req *client.Request, pg *spec.PagingSpec, 
 			body = map[string]any{}
 			req.Body = body
 		}
-		body[indexParam] = pageIndex
+		setDotPath(body, indexParam, pageIndex)
 		if pg.PageSizeParam != "" && pageSize > 0 {
-			body[pg.PageSizeParam] = pageSize
+			setDotPath(body, pg.PageSizeParam, pageSize)
 		}
 	} else {
 		if req.QueryParams == nil {
@@ -236,9 +236,9 @@ func (offsetLimitStrategy) InjectPaging(req *client.Request, pg *spec.PagingSpec
 			body = map[string]any{}
 			req.Body = body
 		}
-		body[offsetParam] = offset
+		setDotPath(body, offsetParam, offset)
 		if pg.PageSizeParam != "" && pageSize > 0 {
-			body[pg.PageSizeParam] = pageSize
+			setDotPath(body, pg.PageSizeParam, pageSize)
 		}
 	} else {
 		if req.QueryParams == nil {

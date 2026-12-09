@@ -437,6 +437,7 @@ type PagingSpec struct {
 
 	// PageParamsIn selects where page_index and offset_limit write their index and size params:
 	// PageParamsInQuery (default) or PageParamsInBody (JSON request body).
+	// In body mode the param names may be dotted paths ("filter.limit") to write nested keys.
 	PageParamsIn string `yaml:"page_params_in,omitempty"`
 
 	// TotalExpr is an expression evaluated against the raw response (with "it" bound to the response root).
