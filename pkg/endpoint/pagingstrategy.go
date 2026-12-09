@@ -306,8 +306,6 @@ type cursorData struct {
 	// wantEnd is the absolute index the caller wants items up to, so a page that already covers it
 	// needs no further cursor.
 	wantEnd int
-	// sentCursor is the cursor this request carried, to catch a server that returns it again.
-	sentCursor string
 }
 
 func (cursorStrategy) InjectPaging(req *client.Request, pg *spec.PagingSpec, wantStart, wantCount int) any {
@@ -334,7 +332,6 @@ func (cursorStrategy) InjectCursor(req *client.Request, pg *spec.PagingSpec, pag
 		return
 	}
 	req.QueryParams[pg.CursorParam] = token
-	d.sentCursor = token
 	// Mid-walk, only the remaining items are wanted: undo the max page size used to skip ahead.
 	if pg.PageSizeParam != "" && d.wantCount > 0 {
 		req.QueryParams[pg.PageSizeParam] = strconv.Itoa(min(pg.PageSizeMax, d.wantCount))
@@ -360,8 +357,6 @@ func (cursorStrategy) ExtractPaging(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, raw 
 			return nil, fmt.Errorf("the response reports more results but returned no cursor, " +
 				"so the remaining items cannot be fetched (is cursor paging enabled on the server?)")
 		}
-	} else if pr.NextCursor == d.sentCursor {
-		return nil, fmt.Errorf("the server returned the cursor it was sent, so paging cannot advance")
 	}
 	// An empty page is not the end by itself: only a missing cursor is.
 	pr.Last = pr.NextCursor == nil

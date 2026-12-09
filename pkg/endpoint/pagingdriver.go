@@ -38,6 +38,9 @@ func FetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int
 
 // fetchRange is the implementation behind FetchRange/FetchAll, with an optional
 // per-page progress callback.
+// maxConsecutiveEmptyPages bounds how many empty pages in a row a cursor walk tolerates.
+const maxConsecutiveEmptyPages = 20
+
 func fetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int, onPage func(int, int64, bool)) ([]any, *cmdctx.PageMeta, error) {
 	fn, err := ResolveFetchFn(ctx, ep)
 	if err != nil {
@@ -55,6 +58,8 @@ func fetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int
 	var cursor any
 	pos := wantStart
 	prevOffset := -1
+	seenCursors := map[string]struct{}{}
+	emptyPages := 0
 
 	for pos < wantEnd {
 		p, err := fn(ctx, ep, pos, wantEnd-pos, cursor)
@@ -79,6 +84,26 @@ func fetchRange(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int
 		hi := min(pageEnd, wantEnd) - pageStart
 		if lo < hi {
 			out = append(out, p.Items[lo:hi]...)
+		}
+
+		if p.NextCursor != nil {
+			// A cursor API can hand back empty pages or loop between cursors, and neither advances pos, so
+			// the walk needs its own stop: no cursor may repeat, and empty pages are capped.
+			key := fmt.Sprint(p.NextCursor)
+			if _, dup := seenCursors[key]; dup {
+				return nil, nil, fmt.Errorf("paging cycle: the server returned a cursor it already returned — " +
+					"the API is not advancing")
+			}
+			seenCursors[key] = struct{}{}
+			if len(p.Items) == 0 {
+				emptyPages++
+				if emptyPages > maxConsecutiveEmptyPages {
+					return nil, nil, fmt.Errorf("paging stalled: %d empty pages in a row, each with a next cursor",
+						emptyPages)
+				}
+			} else {
+				emptyPages = 0
+			}
 		}
 
 		cursor = p.NextCursor

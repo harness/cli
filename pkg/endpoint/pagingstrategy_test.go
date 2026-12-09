@@ -4,6 +4,7 @@
 package endpoint
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -218,14 +219,6 @@ func TestCursorStrategy_ExtractPaging(t *testing.T) {
 			t.Fatalf("got %+v, want last", pr)
 		}
 	})
-
-	t.Run("the cursor that was sent coming back is an error", func(t *testing.T) {
-		_, err := cursorStrategy{}.ExtractPaging(&cmdctx.Ctx{}, ep, map[string]any{"nextCursor": "tok"}, items, nil,
-			&cursorData{sentCursor: "tok"})
-		if err == nil {
-			t.Fatal("want an error when the server returns the cursor it was sent")
-		}
-	})
 }
 
 func TestCursorStrategy_HasMoreWithoutCursor(t *testing.T) {
@@ -343,5 +336,56 @@ func TestFetchRange_EmptyPageWithCursorKeepsWalking(t *testing.T) {
 	}
 	if len(items) != 3 || call != 3 {
 		t.Fatalf("items %v after %d fetches, want 3 items after 3 fetches", items, call)
+	}
+}
+
+func cursorWalk(t *testing.T, pages func(call int) *cmdctx.PageResult) (items []any, calls int, err error) {
+	t.Helper()
+	fn := func(_ *cmdctx.Ctx, _ *spec.EndpointSpec, _ int, _ int, _ any) (*cmdctx.PageResult, error) {
+		calls++
+		return pages(calls - 1), nil
+	}
+	ctx := &cmdctx.Ctx{Resolver: pagesResolver{fn: fn}}
+	ep := &spec.EndpointSpec{FetchFn: "pages", Paging: cursorSpec()}
+	items, _, err = fetchRange(ctx, ep, 0, 1000, nil)
+	return items, calls, err
+}
+
+func TestFetchRange_CursorCycleFails(t *testing.T) {
+	cursors := []string{"A", "B", "A"}
+	_, calls, err := cursorWalk(t, func(i int) *cmdctx.PageResult {
+		return &cmdctx.PageResult{Items: []any{i}, StartOffset: i, NextCursor: cursors[i%3]}
+	})
+	if err == nil || calls != 3 {
+		t.Fatalf("calls %d err %v, want an error on the third fetch when cursor A repeats", calls, err)
+	}
+}
+
+func TestFetchRange_EndlessEmptyPagesFail(t *testing.T) {
+	_, calls, err := cursorWalk(t, func(i int) *cmdctx.PageResult {
+		return &cmdctx.PageResult{StartOffset: 0, NextCursor: fmt.Sprintf("c%d", i)}
+	})
+	if err == nil || calls != maxConsecutiveEmptyPages+1 {
+		t.Fatalf("calls %d err %v, want an error after %d empty pages", calls, err, maxConsecutiveEmptyPages+1)
+	}
+}
+
+func TestFetchRange_EmptyPagesResetWhenItemsReturn(t *testing.T) {
+	// 15 empty pages, one with items, 15 more empty pages: never 21 in a row.
+	_, _, err := cursorWalk(t, func(i int) *cmdctx.PageResult {
+		pr := &cmdctx.PageResult{StartOffset: 0, NextCursor: fmt.Sprintf("c%d", i)}
+		switch {
+		case i == 15:
+			pr.Items = []any{"x"}
+		case i >= 31:
+			pr.NextCursor, pr.Last = nil, true
+		}
+		if i > 15 {
+			pr.StartOffset = 1
+		}
+		return pr
+	})
+	if err != nil {
+		t.Fatalf("err %v, want none: empty pages are never more than the cap in a row", err)
 	}
 }
