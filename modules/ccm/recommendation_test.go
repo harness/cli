@@ -122,3 +122,27 @@ func TestRecommendationFilterBody(t *testing.T) {
 		})
 	}
 }
+
+func TestRecommendationNumbers(t *testing.T) {
+	tests := []struct {
+		name    string
+		flags   map[string]any
+		wantErr bool
+	}{
+		{name: "none", flags: map[string]any{}},
+		{name: "valid applied savings", flags: map[string]any{"applied-savings": "12.5"}},
+		{name: "zero savings", flags: map[string]any{"savings": "0"}},
+		{name: "comma decimal", flags: map[string]any{"applied-savings": "12,5"}, wantErr: true},
+		{name: "text savings", flags: map[string]any{"savings": "abc"}, wantErr: true},
+		{name: "negative savings", flags: map[string]any{"savings": "-1"}, wantErr: true},
+		{name: "infinite", flags: map[string]any{"applied-savings": "Inf"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := &cmdctx.Ctx{FlagValues: tt.flags}
+			if err := recommendationNumbers(ctx, cmdctx.EndpointRequest{}); (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}

@@ -14,7 +14,11 @@ import (
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
-const recommendationFilterBodyFnID = "ccm_recommendation_filter_body"
+const (
+	recommendationFilterBodyFnID  = "ccm_recommendation_filter_body"
+	recommendationDetailQueryFnID = "ccm_recommendation_detail_query"
+	recommendationNumbersValidID  = "ccm_recommendation_numbers"
+)
 
 var (
 	recommendationStates = []string{"OPEN", "APPLIED", "IGNORED", "TEMPORARILY_IGNORED"}
@@ -38,9 +42,9 @@ func recommendationFilterBody(ctx *cmdctx.Ctx) (any, error) {
 		minSaving = 0
 	}
 	if v := cmdctx.GetString(fv, "min-saving"); v != "" {
-		n, err := strconv.ParseFloat(v, 64)
-		if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
-			return nil, fmt.Errorf("--min-saving %q: want a non-negative number", v)
+		n, err := nonNegativeFlag("min-saving", v)
+		if err != nil {
+			return nil, err
 		}
 		minSaving = n
 	}
@@ -175,4 +179,36 @@ func appliedWindow(fv map[string]any, appliedOnly bool) (map[string]any, error) 
 		return nil, fmt.Errorf("--start-time is after --end-time")
 	}
 	return out, nil
+}
+
+var recommendationDetailTypes = []string{"WORKLOAD", "NODE_POOL", "ECS_SERVICE", "EC2_INSTANCE", "AZURE_VM"}
+
+// recommendationDetailQuery rejects listed types the API has no detail endpoint for (EC2_INSTANCE_V2, EBS_VOLUME, ...).
+func recommendationDetailQuery(ctx *cmdctx.Ctx) (map[string]string, error) {
+	v := cmdctx.GetString(ctx.FlagValues, "resource-type")
+	if !slices.Contains(recommendationDetailTypes, v) {
+		return nil, fmt.Errorf("--resource-type %q: no detail for this type; want one of %s", v, strings.Join(recommendationDetailTypes, ", "))
+	}
+	return map[string]string{"id": ctx.Id}, nil
+}
+
+func nonNegativeFlag(flag, v string) (float64, error) {
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0, fmt.Errorf("--%s %q: want a non-negative number", flag, v)
+	}
+	return n, nil
+}
+
+// recommendationNumbers rejects what the write commands would otherwise drop or forward: an
+// unparseable --applied-savings is skipped from the body, with the request still sent.
+func recommendationNumbers(ctx *cmdctx.Ctx, _ cmdctx.EndpointRequest) error {
+	for _, flag := range []string{"applied-savings", "savings"} {
+		if v := cmdctx.GetString(ctx.FlagValues, flag); v != "" {
+			if _, err := nonNegativeFlag(flag, v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
