@@ -18,6 +18,7 @@ const (
 	recommendationFilterBodyFnID  = "ccm_recommendation_filter_body"
 	recommendationDetailQueryFnID = "ccm_recommendation_detail_query"
 	recommendationNumbersValidID  = "ccm_recommendation_numbers"
+	recommendationTicketBodyFnID  = "ccm_recommendation_ticket_body"
 )
 
 var (
@@ -181,9 +182,9 @@ func appliedWindow(fv map[string]any, appliedOnly bool) (map[string]any, error) 
 	return out, nil
 }
 
-var recommendationDetailTypes = []string{"WORKLOAD", "NODE_POOL", "ECS_SERVICE", "EC2_INSTANCE", "AZURE_VM"}
+var recommendationDetailTypes = []string{"WORKLOAD", "NODE_POOL", "ECS_SERVICE", "EC2_INSTANCE", "EC2_INSTANCE_V2", "AZURE_VM"}
 
-// recommendationDetailQuery rejects listed types the API has no detail endpoint for (EC2_INSTANCE_V2, EBS_VOLUME, ...).
+// recommendationDetailQuery rejects listed types the API has no detail endpoint for (EBS_VOLUME, RDS_DB_INSTANCE, ...).
 func recommendationDetailQuery(ctx *cmdctx.Ctx) (map[string]string, error) {
 	v := cmdctx.GetString(ctx.FlagValues, "resource-type")
 	if !slices.Contains(recommendationDetailTypes, v) {
@@ -211,4 +212,39 @@ func recommendationNumbers(ctx *cmdctx.Ctx, _ cmdctx.EndpointRequest) error {
 		}
 	}
 	return nil
+}
+
+var ticketBodyFlags = []struct{ flag, key string }{
+	{"resource-type", "resourceType"},
+	{"project-key", "projectKey"},
+	{"issue-type", "issueType"},
+	{"issue-key", "issueKey"},
+	{"transition-id", "transitionId"},
+	{"ticket-type", "ticketType"},
+	{"ticket-number", "ticketNumber"},
+}
+
+// recommendationTicketBody builds the body of the Jira and ServiceNow commands. Only the flags a
+// command declares are set, so one function serves them all. The server judges the values, such as
+// an unknown resource type.
+func recommendationTicketBody(ctx *cmdctx.Ctx) (any, error) {
+	fv := ctx.FlagValues
+	body := map[string]any{"recommendationId": ctx.Id}
+	for _, f := range ticketBodyFlags {
+		if v := cmdctx.GetString(fv, f.flag); v != "" {
+			body[f.key] = v
+		}
+	}
+	if pairs := cmdctx.GetStringSlice(fv, "field"); len(pairs) > 0 {
+		fields := make(map[string]string, len(pairs))
+		for _, kv := range pairs {
+			k, v, found := strings.Cut(kv, "=")
+			if !found || strings.TrimSpace(k) == "" {
+				return nil, fmt.Errorf("--field %q: want key=value", kv)
+			}
+			fields[strings.TrimSpace(k)] = v
+		}
+		body["fields"] = fields
+	}
+	return body, nil
 }

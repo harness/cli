@@ -47,7 +47,7 @@ help_text: |
   `get ccm_recommendation:count`, `:stats` and `list ccm_recommendation:type_stats`
   total the same set.
 
-  A recommendation can be linked to a Jira issue. `create ccm_recommendation:jira`
+  A recommendation can be linked to a Jira issue. `execute ccm_recommendation:jira`
   creates a new issue in Jira through the account's Jira connector and links it;
   it does not create a recommendation. `update ccm_recommendation:jira_attach`
   links an existing issue and `:jira_detach` unlinks it without deleting the issue.
@@ -742,11 +742,9 @@ nouns:
       - id: id
         expr: ctx.id
       - id: key
-        expr: it.jiraIssue.key ?? it.serviceNowTicket.number
+        expr: it.jiraIssue?.key ?? it.serviceNowTicket?.number
       - id: url
-        expr: it.jiraIssue.url ?? it.serviceNowTicket.url
-      - id: connector
-        expr: it.connectorRef
+        expr: it.jiraIssue?.url ?? it.serviceNowTicket?.url
 
   - noun: ccm_recommendation_filter
     short_desc: A cost category or cost bucket usable in a recommendation filter.
@@ -2724,10 +2722,10 @@ commands:
     flags:
       - name: resource-type
         required: true
-        description: "WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE or AZURE_VM"
-        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM]
+        description: "WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2 or AZURE_VM"
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM]
     endpoint:
-      path: /ccm/api/recommendation/details/{{lower(replace(flags["resource-type"], "_", "-"))}}
+      path: /ccm/api/recommendation/details/{{lower(replace(replace(flags["resource-type"], "_V2", ""), "_", "-"))}}
       query_params_fn: ccm_recommendation_detail_query
       item_expr: it.data
 
@@ -2807,14 +2805,13 @@ commands:
       text_header: "\n{{it.saved ? \"Set\" : \"NOT set\"}} saving {{flags.savings}} on recommendation {{ctx.id}}\n"
       fields_subset: [id]
 
-  - command: create ccm_recommendation:jira
-    verb: create
+  - command: execute ccm_recommendation:jira
+    verb: execute
     noun: ccm_recommendation
     noun_variant: jira
     fields_noun: ccm_recommendation_ticket
     requires_id: true
-    id_formats: ["<recommendation_id>"]
-    short: "Create a Jira issue for a recommendation: harness create ccm_recommendation:jira <recommendation_id> --resource-type NODE_POOL --project-key OPS --issue-type Task --field summary=\"Resize pool\""
+    short: "Create a Jira issue for a recommendation: harness execute ccm_recommendation:jira <recommendation_id> --resource-type NODE_POOL --project-key OPS --issue-type Task --field summary=\"Resize pool\""
     long: |
       Creates a new issue in Jira, through the account's Jira connector, and links it
       to the recommendation. It does not create a recommendation. Use
@@ -2837,7 +2834,8 @@ commands:
         description: "Jira issue type, e.g. Task"
       - name: field
         is_multi: true
-        description: "Jira issue field as key=value (repeatable)"
+        required: true
+        description: "Jira issue field as key=value (repeatable), e.g. summary=..."
     endpoint:
       method: POST
       path: /ccm/api/recommendation/jira/create
@@ -2881,14 +2879,13 @@ commands:
       text_header: "\n{{it.detached ? \"Unlinked\" : \"NOT unlinked\"}} the Jira issue from recommendation {{ctx.id}}\n"
       fields_subset: [id]
 
-  - command: create ccm_recommendation:servicenow
-    verb: create
+  - command: execute ccm_recommendation:servicenow
+    verb: execute
     noun: ccm_recommendation
     noun_variant: servicenow
     fields_noun: ccm_recommendation_ticket
     requires_id: true
-    id_formats: ["<recommendation_id>"]
-    short: "Create a ServiceNow ticket for a recommendation: harness create ccm_recommendation:servicenow <recommendation_id> --resource-type NODE_POOL --ticket-type incident --field short_description=\"Resize pool\""
+    short: "Create a ServiceNow ticket for a recommendation: harness execute ccm_recommendation:servicenow <recommendation_id> --resource-type NODE_POOL --ticket-type incident --field short_description=\"Resize pool\""
     long: |
       Creates a new ticket in ServiceNow, through the account's ServiceNow connector,
       and links it to the recommendation. It does not create a recommendation. Use
@@ -2908,7 +2905,8 @@ commands:
         description: "ServiceNow ticket table, e.g. incident"
       - name: field
         is_multi: true
-        description: "ServiceNow ticket field as key=value (repeatable)"
+        required: true
+        description: "ServiceNow ticket field as key=value (repeatable), e.g. short_description=..."
     endpoint:
       method: POST
       path: /ccm/api/recommendation/servicenow/create
