@@ -891,6 +891,23 @@ nouns:
         mutable_path: enableRecommendationInferences
         field_type: bool
 
+  - noun: ccm_recommendation_ec2_preference
+    short_desc: The preset settings that apply to one EC2 instance.
+    noun_aliases: [ccm_recommendation_ec2_preferences]
+    fields:
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+      - id: look_back_period
+        label: Look Back
+        expr: it.lookBackPeriod
+      - id: family_preference
+        label: Family Preference
+        expr: it.familyPreference
+      - id: preferred_instance_types
+        label: Preferred Instance Types
+        expr: 'join(it.preferredInstanceTypes ?? [], ", ")'
+
   - noun: ccm_recommendation_cost_setting
     short_desc: The cost basis the account's recommendations use for savings, one record per account.
     noun_aliases: [ccm_recommendation_cost_settings]
@@ -3599,13 +3616,14 @@ commands:
       item_expr: it.data
       text_header: "\nUpdated the recommendation cost settings\n"
 
-  - command: get ccm_recommendation_preset:ec2
+  - command: get ccm_recommendation_preference:ec2
     verb: get
-    noun: ccm_recommendation_preset
+    noun: ccm_recommendation_preference
     noun_variant: ec2
+    fields_noun: ccm_recommendation_ec2_preference
     requires_id: true
     id_formats: ["<aws_account>/<instance_id>"]
-    short: "EC2 preference for one instance: harness get ccm_recommendation_preset:ec2 <aws_account>/<instance_id>"
+    short: "EC2 preference for one instance: harness get ccm_recommendation_preference:ec2 <aws_account>/<instance_id>"
     long: |
       Shows the preset settings that apply to one EC2 instance in one AWS account.
     handler_type: endpoint
