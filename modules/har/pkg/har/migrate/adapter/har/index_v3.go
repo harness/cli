@@ -16,6 +16,14 @@ import (
 
 const v3PageSize = 100
 
+// maxEmptyFilePages bounds how many empty pages in a row the files walk tolerates while the server
+// still reports more results.
+const maxEmptyFilePages = 20
+
+// errListingStalled marks a files walk that stopped advancing: a repeated cursor or page, or
+// endless empty pages, which would otherwise make the walk run forever.
+var errListingStalled = errors.New("the files listing is not advancing")
+
 var v3PageBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
 
 // splitRegistryRef splits "<account>[/<org>[/<project>]]/<registry>".
@@ -40,7 +48,7 @@ func optional(s string) *string {
 }
 
 // buildMavenIndexV3 indexes a Maven registry from the v3 files listing, which returns
-// every file path of the registry in numbered pages, read one at a time.
+// every file path of the registry one page at a time, by cursor when the server issues one.
 // ok is false when the registry is not a Maven registry or cannot be resolved, and the
 // caller then builds the index the per-package way.
 func (c *client) buildMavenIndexV3(ctx context.Context, registryRef string) (idx *types.ExistingIndex, ok bool, err error) {
@@ -72,55 +80,112 @@ func (c *client) buildMavenIndexV3(ctx context.Context, registryRef string) (idx
 	}
 
 	idx = types.NewExistingIndex()
-	for page := int64(0); ; page++ {
-		p, err := c.listFilesPageV3WithRetry(ctx, org, project, registryID, page)
+	// The first request sends page 0. When the server answers with a nextCursor the walk follows cursors
+	// and no longer sends page. A server without cursor signing (or an older one) returns hasMore without
+	// a cursor, and the walk then continues with the next page number.
+	req := filesPageRequest{}
+	seenCursors := map[string]struct{}{}
+	prevPage := ""
+	emptyPages := 0
+	for {
+		p, err := c.listFilesPageV3WithRetry(ctx, org, project, registryID, req)
 		if err != nil {
 			return nil, true, fmt.Errorf("list files of %s: %w", registryRef, err)
 		}
-		for _, f := range p.Items {
+		paths := make([]string, len(p.Items))
+		for i, f := range p.Items {
 			idx.AddFlatFileDigest(f.Path, types.FileDigest{SHA1: f.Sha1, SHA256: f.Sha256})
+			paths[i] = f.Path
 		}
 		if !p.HasMore {
 			return idx, true, nil
 		}
+		// The server says more results exist, so the walk must be advancing. Neither a cursor that came
+		// back before, a page identical to the previous one (the server ignored the page number) nor
+		// endless empty pages can be followed to the end.
+		if len(paths) == 0 {
+			if emptyPages++; emptyPages > maxEmptyFilePages {
+				return nil, true, fmt.Errorf("list files of %s: %d empty pages in a row: %w",
+					registryRef, emptyPages, errListingStalled)
+			}
+		} else {
+			emptyPages = 0
+		}
+		sig := strings.Join(paths, "\n")
+		if len(paths) > 0 && sig == prevPage {
+			return nil, true, fmt.Errorf("list files of %s: two pages in a row returned the same files: %w",
+				registryRef, errListingStalled)
+		}
+		prevPage = sig
+		switch {
+		case p.NextCursor != nil && *p.NextCursor != "":
+			if _, dup := seenCursors[*p.NextCursor]; dup {
+				return nil, true, fmt.Errorf("list files of %s: the server returned a cursor it already returned: %w",
+					registryRef, errListingStalled)
+			}
+			seenCursors[*p.NextCursor] = struct{}{}
+			req = filesPageRequest{cursor: *p.NextCursor}
+		case req.cursor != "":
+			return nil, true, fmt.Errorf("list files of %s: more results reported after cursor %q but no nextCursor", registryRef, req.cursor)
+		default:
+			req.page++
+		}
 	}
+}
+
+// filesPageRequest selects one page of the files listing: by cursor when set, by page number otherwise.
+type filesPageRequest struct {
+	page   int64
+	cursor string
+}
+
+func (r filesPageRequest) String() string {
+	if r.cursor != "" {
+		return "cursor page"
+	}
+	return fmt.Sprintf("page %d", r.page)
 }
 
 // listFilesPageV3WithRetry repeats one failed page instead of the whole listing. Once its
 // attempts are used up the error carries types.ErrRetriesExhausted so the caller does not
 // start the listing over.
-func (c *client) listFilesPageV3WithRetry(ctx context.Context, org, project, registryID string, page int64) (*ar_v3.ListFilesResponse, error) {
+func (c *client) listFilesPageV3WithRetry(ctx context.Context, org, project, registryID string, req filesPageRequest) (*ar_v3.ListFilesResponse, error) {
 	for attempt := 0; ; attempt++ {
-		resp, err := c.listFilesPageV3(ctx, org, project, registryID, page)
+		resp, err := c.listFilesPageV3(ctx, org, project, registryID, req)
 		var statusErr *types.StatusError
 		switch {
 		case err == nil:
 			return resp, nil
 		case ctx.Err() != nil || (errors.As(err, &statusErr) && types.PermanentStatus(statusErr.StatusCode)):
-			return nil, fmt.Errorf("page %d: %w", page, err)
+			return nil, fmt.Errorf("%s: %w", req, err)
 		case attempt == len(v3PageBackoff):
-			return nil, fmt.Errorf("page %d: %w after %d attempts: %w", page, types.ErrRetriesExhausted, attempt+1, err)
+			return nil, fmt.Errorf("%s: %w after %d attempts: %w", req, types.ErrRetriesExhausted, attempt+1, err)
 		}
 		wait := v3PageBackoff[attempt]
-		log.Warn().Err(err).Int64("page", page).Msgf("Destination file listing failed, retrying in %s", wait)
+		log.Warn().Err(err).Str("request", req.String()).Msgf("Destination file listing failed, retrying in %s", wait)
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("page %d: %w", page, ctx.Err())
+			return nil, fmt.Errorf("%s: %w", req, ctx.Err())
 		case <-time.After(wait):
 		}
 	}
 }
 
-func (c *client) listFilesPageV3(ctx context.Context, org, project, registryID string, page int64) (*ar_v3.ListFilesResponse, error) {
+func (c *client) listFilesPageV3(ctx context.Context, org, project, registryID string, req filesPageRequest) (*ar_v3.ListFilesResponse, error) {
 	size := int64(v3PageSize)
-	resp, err := c.v3Client.ListFilesV3WithResponse(ctx, &ar_v3.ListFilesV3Params{
+	params := &ar_v3.ListFilesV3Params{
 		AccountIdentifier: c.accountID,
 		OrgIdentifier:     optional(org),
 		ProjectIdentifier: optional(project),
 		RegistryId:        &registryID,
-		Page:              &page,
 		Size:              &size,
-	})
+	}
+	if req.cursor != "" {
+		params.Cursor = &req.cursor
+	} else {
+		params.Page = &req.page
+	}
+	resp, err := c.v3Client.ListFilesV3WithResponse(ctx, params)
 	if err != nil {
 		return nil, err
 	}

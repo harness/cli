@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -166,5 +167,148 @@ func TestBuildMavenIndexV3DoesNotRetryPermanentStatus(t *testing.T) {
 	}
 	if got := pageRequests.Load(); got != 1 {
 		t.Errorf("page requests = %d, want 1", got)
+	}
+}
+
+func TestBuildMavenIndexV3FollowsCursorsWithoutPage(t *testing.T) {
+	const total, pageSize = 250, 100
+	var mu sync.Mutex
+	var seenPageWithCursor bool
+	var firstHadPage bool
+	n := 0
+	c := v3TestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/registries" {
+			fmt.Fprint(w, mavenRegistriesJSON)
+			return
+		}
+		q := r.URL.Query()
+		var start int
+		fmt.Sscan(strings.TrimPrefix(q.Get("cursor"), "c"), &start)
+		mu.Lock()
+		if n == 0 {
+			firstHadPage = q.Get("page") == "0"
+		}
+		if q.Get("cursor") != "" && q.Has("page") {
+			seenPageWithCursor = true
+		}
+		n++
+		mu.Unlock()
+		var items []map[string]string
+		for i := start; i < min(total, start+pageSize); i++ {
+			items = append(items, map[string]string{"path": fmt.Sprintf("/org/a/1.0/a-%d.jar", i)})
+		}
+		resp := map[string]any{"items": items, "hasMore": start+pageSize < total}
+		if start+pageSize < total {
+			resp["nextCursor"] = fmt.Sprintf("c%d", start+pageSize)
+		}
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	idx, ok, err := c.buildMavenIndexV3(context.Background(), "acc/mvn")
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if _, _, files := idx.Stats(); files != total {
+		t.Errorf("indexed %d files, want %d", files, total)
+	}
+	if n != 3 {
+		t.Errorf("file requests = %d, want 3", n)
+	}
+	if !firstHadPage {
+		t.Error("first request should send page=0")
+	}
+	if seenPageWithCursor {
+		t.Error("a cursor request must not also send page")
+	}
+}
+
+func TestBuildMavenIndexV3FailsWhenCursorWalkLosesTheCursor(t *testing.T) {
+	c := v3TestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/registries" {
+			fmt.Fprint(w, mavenRegistriesJSON)
+			return
+		}
+		if r.URL.Query().Get("cursor") == "" {
+			json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]string{{"path": "/org/a/1.0/a-0.jar"}}, "hasMore": true, "nextCursor": "c1",
+			})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]string{}, "hasMore": true})
+	})
+	if _, _, err := c.buildMavenIndexV3(context.Background(), "acc/mvn"); err == nil {
+		t.Fatal("expected an error: hasMore after a cursor page without nextCursor must not loop or fall back")
+	}
+}
+
+// stalledWalk serves /files through page and counts the file requests, so a test can assert the walk
+// stopped at the first response that proves it is not advancing, not a few requests later.
+func stalledWalk(t *testing.T, page func(n int, r *http.Request) map[string]any) (calls int, err error) {
+	t.Helper()
+	var files atomic.Int32
+	c := v3TestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/registries" {
+			fmt.Fprint(w, mavenRegistriesJSON)
+			return
+		}
+		n := int(files.Add(1)) - 1
+		if n > 100 {
+			t.Fatalf("file request %d: the walk never stopped", n)
+		}
+		json.NewEncoder(w).Encode(page(n, r))
+	})
+	_, _, err = c.buildMavenIndexV3(context.Background(), "acc/mvn")
+	return int(files.Load()), err
+}
+
+func TestBuildMavenIndexV3FailsWhenCursorRepeats(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cursors []string
+		calls   int
+	}{
+		// The repeat is detected on the response that carries it, so requests == len(cursors).
+		"same cursor again": {[]string{"c1", "c1"}, 2},
+		"cycle":             {[]string{"c1", "c2", "c1"}, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls, err := stalledWalk(t, func(n int, _ *http.Request) map[string]any {
+				return map[string]any{
+					"items":      []map[string]string{{"path": fmt.Sprintf("/org/a/1.0/a-%d.jar", n)}},
+					"hasMore":    true,
+					"nextCursor": tc.cursors[min(n, len(tc.cursors)-1)],
+				}
+			})
+			if !errors.Is(err, errListingStalled) {
+				t.Fatalf("err = %v, want errListingStalled", err)
+			}
+			if calls != tc.calls {
+				t.Errorf("file requests = %d, want %d", calls, tc.calls)
+			}
+		})
+	}
+}
+
+func TestBuildMavenIndexV3FailsWhenServerIgnoresPageNumber(t *testing.T) {
+	// No cursors and every page identical: an older server that ignores `page`.
+	calls, err := stalledWalk(t, func(int, *http.Request) map[string]any {
+		return map[string]any{"items": []map[string]string{{"path": "/org/a/1.0/a.jar"}}, "hasMore": true}
+	})
+	if !errors.Is(err, errListingStalled) {
+		t.Fatalf("err = %v, want errListingStalled", err)
+	}
+	if calls != 2 {
+		t.Errorf("file requests = %d, want 2: the second identical page proves it", calls)
+	}
+}
+
+func TestBuildMavenIndexV3FailsOnEndlessEmptyPages(t *testing.T) {
+	calls, err := stalledWalk(t, func(n int, _ *http.Request) map[string]any {
+		return map[string]any{"items": []map[string]string{}, "hasMore": true, "nextCursor": fmt.Sprintf("c%d", n)}
+	})
+	if !errors.Is(err, errListingStalled) {
+		t.Fatalf("err = %v, want errListingStalled", err)
+	}
+	if want := maxEmptyFilePages + 1; calls != want {
+		t.Errorf("file requests = %d, want %d", calls, want)
 	}
 }

@@ -147,6 +147,9 @@ func HTTPFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount in
 		}
 	}
 	pagingData := strategy.InjectPaging(req, pg, wantStart, wantCount)
+	if ca, ok := strategy.(cursorAware); ok {
+		ca.InjectCursor(req, pg, pagingData, cursor)
+	}
 	raw, headers, err := client.New(ctx).DoRequest(*req)
 	if err != nil {
 		hlog.Debug("HTTPFetchFn error", "noun", ctx.Noun, "err", err)
@@ -157,11 +160,12 @@ func HTTPFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount in
 	return strategy.ExtractPaging(ctx, ep, raw, items, headers, pagingData)
 }
 
-// asJSONObject returns body as a map, round-tripping structs and typed maps
-// through JSON so body paging accepts anything the client would send as an object.
+// asJSONObject returns body as a plain map, round-tripping it through JSON so
+// structs and typed maps, nested ones included, become map[string]any that
+// setDotPath can extend. Numbers come back as float64.
 func asJSONObject(body any) (map[string]any, error) {
-	if m, ok := body.(map[string]any); ok {
-		return m, nil
+	if m, ok := body.(map[string]any); ok && m == nil {
+		return map[string]any{}, nil
 	}
 	data, err := json.Marshal(body)
 	if err != nil {

@@ -585,6 +585,8 @@ func validatePaging(command string, pg *spec.PagingSpec) error {
 		// valid, fall through to server-paging checks below
 	case spec.PagingStrategyFlatList:
 		return validatePageParamsIn(command, pg)
+	case spec.PagingStrategyCursor:
+		return validateCursorPaging(command, pg)
 	default:
 		return fmt.Errorf("command %q: unknown paging model %q", command, pg.PagingStrategy)
 	}
@@ -612,6 +614,22 @@ func validatePaging(command string, pg *spec.PagingSpec) error {
 		return fmt.Errorf("command %q: page_index paging requires total_expr", command)
 	}
 	return nil
+}
+
+func validateCursorPaging(command string, pg *spec.PagingSpec) error {
+	switch {
+	case pg.PageSizeMax <= 0:
+		return fmt.Errorf("command %q: cursor paging requires page_size_max > 0", command)
+	case pg.PageSizeParam == "":
+		return fmt.Errorf("command %q: cursor paging requires page_size_param", command)
+	case pg.CursorParam == "":
+		return fmt.Errorf("command %q: cursor paging requires cursor_param", command)
+	case pg.NextCursorExpr == "":
+		return fmt.Errorf("command %q: cursor paging requires next_cursor_expr", command)
+	case pg.Countable:
+		return fmt.Errorf("command %q: cursor paging cannot be countable", command)
+	}
+	return validatePageParamsIn(command, pg)
 }
 
 func validatePageParamsIn(command string, pg *spec.PagingSpec) error {
