@@ -371,7 +371,7 @@ func resolveWorkspaceAuth(ctx *cmdctx.Ctx, cfg *workspaceConfig) (*auth.Resolved
 		return nil, err
 	}
 	applyWorkspaceScope(a, cfg)
-	if err := requireWorkspaceScope(a); err != nil {
+	if err := requireWorkspaceScope(a, cfg != nil); err != nil {
 		return nil, err
 	}
 	if err := auth.Validate(a); err != nil {
@@ -380,7 +380,7 @@ func resolveWorkspaceAuth(ctx *cmdctx.Ctx, cfg *workspaceConfig) (*auth.Resolved
 	return a, nil
 }
 
-func requireWorkspaceScope(a *auth.ResolvedAuth) error {
+func requireWorkspaceScope(a *auth.ResolvedAuth, readWorkspaceFile bool) error {
 	var missing []string
 	if a.OrgID == "" {
 		missing = append(missing, "org")
@@ -391,8 +391,11 @@ func requireWorkspaceScope(a *auth.ResolvedAuth) error {
 	if len(missing) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s not set: set org_id/project_id in .harness/workspace.yaml, pass --org/--project, set %s/%s, or run 'harness auth setscope'",
-		strings.Join(missing, " and "), hbase.EnvOrg, hbase.EnvProject)
+	hint := fmt.Sprintf("pass --org/--project, set %s/%s, or run 'harness auth setscope'", hbase.EnvOrg, hbase.EnvProject)
+	if readWorkspaceFile {
+		hint = "set org_id/project_id in .harness/workspace.yaml, " + hint
+	}
+	return fmt.Errorf("%s not set: %s", strings.Join(missing, " and "), hint)
 }
 
 // applyWorkspaceScope copies org and project from the workspace file onto the

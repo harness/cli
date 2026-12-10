@@ -163,8 +163,8 @@ func TestResolveWorkspaceAuthScope(t *testing.T) {
 		{name: "flags alone", flags: map[string]any{"org": "flag-org", "project": "flag-project"}, wantOrg: "flag-org", wantPrj: "flag-project"},
 		{name: "workspace file fills env gap", envOrg: "env-org", cfg: &workspaceConfig{Project: "file-project"}, wantOrg: "env-org", wantPrj: "file-project"},
 		{name: "workspace file overrides flags", flags: map[string]any{"org": "flag-org", "project": "flag-project"}, cfg: &workspaceConfig{Org: "file-org"}, wantOrg: "file-org", wantPrj: "flag-project"},
-		{name: "nothing set", cfg: &workspaceConfig{}, wantErr: "org and project not set"},
-		{name: "project missing", envOrg: "env-org", wantErr: "project not set"},
+		{name: "nothing set", cfg: &workspaceConfig{}, wantErr: "org and project not set: set org_id/project_id in .harness/workspace.yaml"},
+		{name: "explicit id skips workspace file hint", envOrg: "env-org", wantErr: "project not set: pass --org/--project"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
