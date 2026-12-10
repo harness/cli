@@ -1075,7 +1075,7 @@ commands:
     verb: execute
     noun: pr
     noun_variant: merge
-    short: "Merge a pull request: harness execute pr:merge <repo_id>/<pr_number> [--method merge|squash|rebase|fast-forward]"
+    short: "Merge a pull request: harness execute pr:merge <repo_id>/<pr_number> [--method merge|squash|rebase|fast-forward] [--title ...] [--message ...]"
     handler_type: endpoint
     id_parts: 2
     completion_seq:
@@ -1093,6 +1093,10 @@ commands:
       - name: dry-run
         description: Simulate merge without executing
         is_bool: true
+      - name: title
+        description: "Commit title for the merge/squash commit (default: PR title (#n)); not allowed with rebase or fast-forward"
+      - name: message
+        description: "Commit body for the merge/squash commit (default: empty); not allowed with rebase or fast-forward"
     endpoint:
       method: POST
       path: /code/api/v1/repos/{{ctx.idParts[0]}}/pullreq/{{ctx.idParts[1]}}/merge
