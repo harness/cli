@@ -27,6 +27,7 @@ import (
 	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/console"
+	"github.com/harness/cli/v3/pkg/hbase"
 	"github.com/harness/cli/v3/pkg/logstream"
 )
 
@@ -90,24 +91,27 @@ func executeWorkspaceDiffHandler(ctx *cmdctx.Ctx) error {
 }
 
 func runWorkspaceExecution(ctx *cmdctx.Ctx, operation string) error {
-	a := ctx.Auth
-
 	workspaceID := ctx.Id
-	orgID := a.OrgID
-	projectID := a.ProjectID
-
+	var cfg *workspaceConfig
 	if workspaceID == "" {
-		cfg, err := loadWorkspaceConfig()
+		var err error
+		cfg, err = loadWorkspaceConfig()
 		if err != nil {
 			return err
 		}
 		workspaceID = cfg.Workspace
-		orgID, projectID = applyWorkspaceScope(a, cfg)
 		fmt.Printf("Using workspace from .harness/workspace.yaml: %s\n", workspaceID)
 	}
 	if workspaceID == "" {
 		return errors.New("workspace-id is required (pass as argument or set in .harness/workspace.yaml)")
 	}
+
+	a, err := resolveWorkspaceAuth(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	ctx.Auth = a
+	orgID, projectID := a.OrgID, a.ProjectID
 
 	// Fail before the source is zipped and uploaded.
 	if err := requireTTYForUI(ctx); err != nil {
@@ -353,6 +357,42 @@ func uploadRemoteExecution(ctx context.Context, hc *http.Client, a *auth.Resolve
 		return nil, err
 	}
 	return &exec, nil
+}
+
+// resolveWorkspaceAuth resolves auth itself (the commands are no_auth) so that
+// org and project from .harness/workspace.yaml count before scope is validated.
+func resolveWorkspaceAuth(ctx *cmdctx.Ctx, cfg *workspaceConfig) (*auth.ResolvedAuth, error) {
+	a, err := auth.LoadWithOverrides(
+		cmdctx.GetString(ctx.FlagValues, "profile"),
+		cmdctx.GetString(ctx.FlagValues, "org"),
+		cmdctx.GetString(ctx.FlagValues, "project"),
+	)
+	if err != nil {
+		return nil, err
+	}
+	applyWorkspaceScope(a, cfg)
+	if err := requireWorkspaceScope(a); err != nil {
+		return nil, err
+	}
+	if err := auth.Validate(a); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func requireWorkspaceScope(a *auth.ResolvedAuth) error {
+	var missing []string
+	if a.OrgID == "" {
+		missing = append(missing, "org")
+	}
+	if a.ProjectID == "" {
+		missing = append(missing, "project")
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s not set: set org_id/project_id in .harness/workspace.yaml, pass --org/--project, set %s/%s, or run 'harness auth setscope'",
+		strings.Join(missing, " and "), hbase.EnvOrg, hbase.EnvProject)
 }
 
 // applyWorkspaceScope copies org and project from the workspace file onto the

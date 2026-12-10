@@ -11,9 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/auth"
+	"github.com/harness/cli/v3/pkg/cmdctx"
+	"github.com/harness/cli/v3/pkg/hbase"
 )
 
 func TestIacmExecutionURL(t *testing.T) {
@@ -142,6 +145,46 @@ func TestApplyWorkspaceScopeUpdatesAuth(t *testing.T) {
 			orgID, projectID := applyWorkspaceScope(a, tt.cfg)
 			if orgID != tt.wantOrg || projectID != tt.wantPrj || a.OrgID != tt.wantOrg || a.ProjectID != tt.wantPrj {
 				t.Fatalf("scope org=%q project=%q auth org=%q project=%q", orgID, projectID, a.OrgID, a.ProjectID)
+			}
+		})
+	}
+}
+
+func TestResolveWorkspaceAuthScope(t *testing.T) {
+	tests := []struct {
+		name               string
+		envOrg, envProject string
+		flags              map[string]any
+		cfg                *workspaceConfig
+		wantOrg, wantPrj   string
+		wantErr            string
+	}{
+		{name: "workspace file alone", cfg: &workspaceConfig{Org: "file-org", Project: "file-project"}, wantOrg: "file-org", wantPrj: "file-project"},
+		{name: "flags alone", flags: map[string]any{"org": "flag-org", "project": "flag-project"}, wantOrg: "flag-org", wantPrj: "flag-project"},
+		{name: "workspace file fills env gap", envOrg: "env-org", cfg: &workspaceConfig{Project: "file-project"}, wantOrg: "env-org", wantPrj: "file-project"},
+		{name: "workspace file overrides flags", flags: map[string]any{"org": "flag-org", "project": "flag-project"}, cfg: &workspaceConfig{Org: "file-org"}, wantOrg: "file-org", wantPrj: "flag-project"},
+		{name: "nothing set", cfg: &workspaceConfig{}, wantErr: "org and project not set"},
+		{name: "project missing", envOrg: "env-org", wantErr: "project not set"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(hbase.EnvProfile, "")
+			t.Setenv(hbase.EnvAccount, "")
+			t.Setenv(hbase.EnvAPIKey, "pat.test-account.test-token.not-a-secret")
+			t.Setenv(hbase.EnvOrg, tt.envOrg)
+			t.Setenv(hbase.EnvProject, tt.envProject)
+			a, err := resolveWorkspaceAuth(&cmdctx.Ctx{FlagValues: tt.flags}, tt.cfg)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.OrgID != tt.wantOrg || a.ProjectID != tt.wantPrj {
+				t.Fatalf("org=%q project=%q, want org=%q project=%q", a.OrgID, a.ProjectID, tt.wantOrg, tt.wantPrj)
 			}
 		})
 	}
