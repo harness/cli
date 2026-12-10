@@ -211,10 +211,11 @@ func TestRecommendationTicketBody(t *testing.T) {
 
 func TestRecommendationIgnoreBody(t *testing.T) {
 	tests := []struct {
-		name    string
-		fv      map[string]any
-		want    map[string]any
-		wantErr bool
+		name     string
+		fv       map[string]any
+		want     map[string]any
+		wantErr  bool
+		provided []string
 	}{
 		{
 			name: "workload and azure vm with days and comment",
@@ -236,6 +237,7 @@ func TestRecommendationIgnoreBody(t *testing.T) {
 			fv:   map[string]any{"nodepool": []string{"prod/pool-a"}, "days": "", "comment": ""},
 			want: map[string]any{"nodepools": []map[string]string{{"clusterName": "prod", "nodepoolName": "pool-a"}}},
 		},
+		{name: "explicitly empty days", fv: map[string]any{"workload": []string{"prod/default/api"}, "days": ""}, provided: []string{"days"}, wantErr: true},
 		{name: "no resource", fv: map[string]any{"days": "7"}, wantErr: true},
 		{name: "too few parts", fv: map[string]any{"workload": []string{"prod/api"}}, wantErr: true},
 		{name: "too many parts", fv: map[string]any{"nodepool": []string{"prod/a/b"}}, wantErr: true},
@@ -245,7 +247,11 @@ func TestRecommendationIgnoreBody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := recommendationIgnoreBody(&cmdctx.Ctx{FlagValues: tt.fv})
+			ctx := &cmdctx.Ctx{FlagValues: tt.fv, ProvidedFlags: map[string]bool{}}
+			for _, f := range tt.provided {
+				ctx.ProvidedFlags[f] = true
+			}
+			got, err := recommendationIgnoreBody(ctx)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}

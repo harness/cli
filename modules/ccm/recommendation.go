@@ -291,7 +291,7 @@ func recommendationIgnoreBody(ctx *cmdctx.Ctx) (any, error) {
 	if v := cmdctx.GetString(fv, "comment"); v != "" {
 		body["comments"] = v
 	}
-	if v := cmdctx.GetString(fv, "days"); v != "" {
+	if v := cmdctx.GetString(fv, "days"); v != "" || ctx.ProvidedFlags["days"] {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
 			return nil, fmt.Errorf("--days %q: want a whole number of days, at least 1", v)

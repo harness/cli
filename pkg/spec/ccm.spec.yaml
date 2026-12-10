@@ -56,8 +56,8 @@ help_text: |
 
   The ignore list (`list ccm_recommendation_ignore`) holds resources left out of
   recommendations, unlike `update ccm_recommendation:state --state IGNORED`, which
-  ignores one recommendation. Add resources with `create ccm_recommendation_ignore`
-  and remove them with `delete ccm_recommendation_ignore`.
+  ignores one recommendation. Add resources with `update ccm_recommendation_ignore:add`
+  and remove them with `update ccm_recommendation_ignore:remove`.
 
   ### Nouns
 
@@ -3054,19 +3054,20 @@ commands:
         map(it.data.ecsServiceIgnoreList ?? [], {{"type": "ECS_SERVICE", "resource": #.clusterName + "/" + #.ecsServiceName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
         map(it.data.ec2InstanceIgnoreList ?? [], {{"type": "EC2_INSTANCE", "resource": #.awsAccountId + "/" + #.instanceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
         map(it.data.azureVmIgnoreList ?? [], {{"type": "AZURE_VM", "resource": #.subscriptionId + "/" + #.resourceGroupId + "/" + #.vmName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
-        map(it.data.governanceRuleIgnoreList ?? [], {{"type": "GOVERNANCE", "resource": #.ruleId + "/" + #.resourceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.governanceRuleIgnoreList ?? [], {{"type": "GOVERNANCE", "resource": #.ruleId + "/" + #.targetId + "/" + #.targetRegion + "/" + #.resourceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
         map(it.data.awsPassthroughV2IgnoreList ?? [], {{"type": "AWS_PASSTHROUGH", "resource": #.awsAccountId + "/" + #.resourceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}})
         )
       paging:
         paging_strategy: flat_list
       columns: [type, resource, until, by, comment]
 
-  - command: create ccm_recommendation_ignore
-    verb: create
+  - command: update ccm_recommendation_ignore:add
+    verb: update
     noun: ccm_recommendation_ignore
+    noun_variant: add
     no_id: true
     fields_noun: ccm_recommendation_ignore_total
-    short: "Leave resources out of recommendations: harness create ccm_recommendation_ignore --workload prod/default/api --days 30 --comment \"migrating\""
+    short: "Leave resources out of recommendations: harness update ccm_recommendation_ignore:add --workload prod/default/api --days 30 --comment \"migrating\""
     long: |
       Adds resources to the ignore list so they get no recommendations. This differs
       from harness update ccm_recommendation:state --state IGNORED, which ignores one
@@ -3103,16 +3104,16 @@ commands:
       item_expr: '{"total": len(it.data.workloadIgnoreList ?? []) + len(it.data.nodepoolIgnoreList ?? []) + len(it.data.ecsServiceIgnoreList ?? []) + len(it.data.ec2InstanceIgnoreList ?? []) + len(it.data.azureVmIgnoreList ?? []) + len(it.data.governanceRuleIgnoreList ?? []) + len(it.data.awsPassthroughV2IgnoreList ?? [])}'
       text_header: "\nAdded to the ignore list. List it with: harness list ccm_recommendation_ignore\n"
 
-  - command: delete ccm_recommendation_ignore
-    verb: delete
+  - command: update ccm_recommendation_ignore:remove
+    verb: update
     noun: ccm_recommendation_ignore
+    noun_variant: remove
     no_id: true
-    confirm_mode: prompt
     fields_noun: ccm_recommendation_ignore_total
-    short: "Stop ignoring resources: harness delete ccm_recommendation_ignore --workload prod/default/api"
+    short: "Stop ignoring resources: harness update ccm_recommendation_ignore:remove --workload prod/default/api"
     long: |
       Removes resources from the ignore list so they get recommendations again.
-      Give at least one resource flag, as for harness create ccm_recommendation_ignore.
+      Give at least one resource flag, as for harness update ccm_recommendation_ignore:add.
     handler_type: endpoint
     flags:
       - name: workload
