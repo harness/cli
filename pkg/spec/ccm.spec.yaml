@@ -47,6 +47,13 @@ help_text: |
   `get ccm_recommendation:count`, `:stats` and `list ccm_recommendation:type_stats`
   total the same set.
 
+  A recommendation can be linked to a Jira issue. `execute ccm_recommendation:jira`
+  creates a new issue in Jira through the account's Jira connector and links it;
+  it does not create a recommendation. `update ccm_recommendation:jira_attach`
+  links an existing issue and `:jira_detach` unlinks it without deleting the issue.
+  The `:servicenow`, `:servicenow_attach` and `:servicenow_detach` commands do the
+  same with a ServiceNow ticket.
+
   ### Nouns
 
   {{nouns}}
@@ -727,6 +734,17 @@ nouns:
       - id: servicenow
         label: ServiceNow
         expr: it.serviceNowDetails.ticketId
+
+  - noun: ccm_recommendation_ticket
+    short_desc: The Jira issue or ServiceNow ticket linked to a recommendation.
+    noun_aliases: [ccm_recommendation_tickets]
+    fields:
+      - id: id
+        expr: ctx.id
+      - id: key
+        expr: it.jiraIssue?.key ?? it.serviceNowTicket?.number
+      - id: url
+        expr: it.jiraIssue?.url ?? it.serviceNowTicket?.url
 
   - noun: ccm_recommendation_filter
     short_desc: A cost category or cost bucket usable in a recommendation filter.
@@ -2704,12 +2722,11 @@ commands:
     flags:
       - name: resource-type
         required: true
-        description: "WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE or AZURE_VM"
-        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM]
+        description: "WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2 or AZURE_VM"
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM]
     endpoint:
-      path: '/ccm/api/recommendation/details/{{ {"WORKLOAD": "workload", "NODE_POOL": "node-pool", "ECS_SERVICE": "ecs-service", "EC2_INSTANCE": "ec2-instance", "AZURE_VM": "azure-vm"}[flags["resource-type"]] ?? "unsupported" }}'
-      query_params:
-        id: ctx.id
+      path: /ccm/api/recommendation/details/{{lower(replace(replace(flags["resource-type"], "_V2", ""), "_", "-"))}}
+      query_params_fn: ccm_recommendation_detail_query
       item_expr: it.data
 
   - command: list ccm_recommendation:filter
@@ -2758,6 +2775,7 @@ commands:
     endpoint:
       method: POST
       path: /ccm/api/recommendation/overview/change-state
+      validators_endpoint: [ccm_recommendation_numbers]
       query_params:
         recommendationId: ctx.id
         state: flags.state
@@ -2779,9 +2797,160 @@ commands:
     endpoint:
       method: PUT
       path: /ccm/api/recommendation/overview/override-savings
+      validators_endpoint: [ccm_recommendation_numbers]
       query_params:
         recommendationId: ctx.id
         overriddenSavings: flags.savings
       item_expr: '{"id": ctx.id, "saved": it.data == true}'
       text_header: "\n{{it.saved ? \"Set\" : \"NOT set\"}} saving {{flags.savings}} on recommendation {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: execute ccm_recommendation:jira
+    verb: execute
+    noun: ccm_recommendation
+    noun_variant: jira
+    fields_noun: ccm_recommendation_ticket
+    requires_id: true
+    short: "Create a Jira issue for a recommendation: harness execute ccm_recommendation:jira <recommendation_id> --resource-type NODE_POOL --project-key OPS --issue-type Task --field summary=\"Resize pool\""
+    long: |
+      Creates a new issue in Jira, through the account's Jira connector, and links it
+      to the recommendation. It does not create a recommendation. Use
+      harness update ccm_recommendation:jira_attach to link an existing issue.
+
+      --resource-type is the type shown by harness list ccm_recommendation.
+      --field sets Jira issue fields (repeatable, key=value), for example summary
+      and description.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "Resource type of the recommendation, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE"
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: project-key
+        required: true
+        description: Jira project key
+      - name: issue-type
+        required: true
+        description: "Jira issue type, e.g. Task"
+      - name: field
+        is_multi: true
+        required: true
+        description: "Jira issue field as key=value (repeatable), e.g. summary=..."
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/create
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: it.data
+      text_header: "\nCreated Jira issue {{it.jiraIssue.key}} for recommendation {{ctx.id}}\n"
+
+  - command: update ccm_recommendation:jira_attach
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: jira_attach
+    fields_noun: ccm_recommendation_ticket
+    short: "Link an existing Jira issue to a recommendation: harness update ccm_recommendation:jira_attach <recommendation_id> --issue-key OPS-12"
+    handler_type: endpoint
+    flags:
+      - name: issue-key
+        required: true
+        description: "Key of the existing Jira issue, e.g. OPS-12"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/attach
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: it.data
+
+  - command: update ccm_recommendation:jira_detach
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: jira_detach
+    short: "Unlink the Jira issue from a recommendation: harness update ccm_recommendation:jira_detach <recommendation_id>"
+    long: |
+      Only removes the link; the Jira issue is not deleted.
+    handler_type: endpoint
+    flags:
+      - name: transition-id
+        description: Jira transition to apply to the issue when unlinking
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/detach
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: '{"id": ctx.id, "detached": it.data == true}'
+      text_header: "\n{{it.detached ? \"Unlinked\" : \"NOT unlinked\"}} the Jira issue from recommendation {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: execute ccm_recommendation:servicenow
+    verb: execute
+    noun: ccm_recommendation
+    noun_variant: servicenow
+    fields_noun: ccm_recommendation_ticket
+    requires_id: true
+    short: "Create a ServiceNow ticket for a recommendation: harness execute ccm_recommendation:servicenow <recommendation_id> --resource-type NODE_POOL --ticket-type incident --field short_description=\"Resize pool\""
+    long: |
+      Creates a new ticket in ServiceNow, through the account's ServiceNow connector,
+      and links it to the recommendation. It does not create a recommendation. Use
+      harness update ccm_recommendation:servicenow_attach to link an existing ticket.
+
+      --resource-type is the type shown by harness list ccm_recommendation.
+      --field sets ticket fields (repeatable, key=value), for example
+      short_description and description.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "Resource type of the recommendation, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE"
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: ticket-type
+        required: true
+        description: "ServiceNow ticket table, e.g. incident"
+      - name: field
+        is_multi: true
+        required: true
+        description: "ServiceNow ticket field as key=value (repeatable), e.g. short_description=..."
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/servicenow/create
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: it.data
+      text_header: "\nCreated ServiceNow ticket {{it.serviceNowTicket.number}} for recommendation {{ctx.id}}\n"
+
+  - command: update ccm_recommendation:servicenow_attach
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: servicenow_attach
+    fields_noun: ccm_recommendation_ticket
+    short: "Link an existing ServiceNow ticket to a recommendation: harness update ccm_recommendation:servicenow_attach <recommendation_id> --ticket-type incident --ticket-number INC0010001"
+    handler_type: endpoint
+    flags:
+      - name: ticket-type
+        required: true
+        description: "ServiceNow ticket table, e.g. incident"
+      - name: ticket-number
+        required: true
+        description: "Number of the existing ticket, e.g. INC0010001"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/servicenow/attach
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: it.data
+
+  - command: update ccm_recommendation:servicenow_detach
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: servicenow_detach
+    short: "Unlink the ServiceNow ticket from a recommendation: harness update ccm_recommendation:servicenow_detach <recommendation_id> [--field key=value]"
+    long: |
+      Only removes the link; the ServiceNow ticket is not deleted. --field sets ticket
+      fields to apply when unlinking (repeatable, key=value).
+    handler_type: endpoint
+    flags:
+      - name: field
+        is_multi: true
+        description: "Ticket field to set when unlinking, as key=value (repeatable)"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/servicenow/detach
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: '{"id": ctx.id, "detached": it.data == true}'
+      text_header: "\n{{it.detached ? \"Unlinked\" : \"NOT unlinked\"}} the ServiceNow ticket from recommendation {{ctx.id}}\n"
       fields_subset: [id]

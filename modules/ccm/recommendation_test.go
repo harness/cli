@@ -122,3 +122,89 @@ func TestRecommendationFilterBody(t *testing.T) {
 		})
 	}
 }
+
+func TestRecommendationNumbers(t *testing.T) {
+	tests := []struct {
+		name    string
+		flags   map[string]any
+		wantErr bool
+	}{
+		{name: "none", flags: map[string]any{}},
+		{name: "valid applied savings", flags: map[string]any{"applied-savings": "12.5"}},
+		{name: "zero savings", flags: map[string]any{"savings": "0"}},
+		{name: "comma decimal", flags: map[string]any{"applied-savings": "12,5"}, wantErr: true},
+		{name: "text savings", flags: map[string]any{"savings": "abc"}, wantErr: true},
+		{name: "negative savings", flags: map[string]any{"savings": "-1"}, wantErr: true},
+		{name: "infinite", flags: map[string]any{"applied-savings": "Inf"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := &cmdctx.Ctx{FlagValues: tt.flags}
+			if err := recommendationNumbers(ctx, cmdctx.EndpointRequest{}); (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestRecommendationTicketBody(t *testing.T) {
+	tests := []struct {
+		name    string
+		fv      map[string]any
+		want    map[string]any
+		wantErr bool
+	}{
+		{
+			name: "jira create",
+			fv: map[string]any{
+				"resource-type": "NODE_POOL", "project-key": "OPS", "issue-type": "Task",
+				"field": []string{"summary=Resize pool", "labels=a=b"},
+			},
+			want: map[string]any{
+				"recommendationId": "rec1", "resourceType": "NODE_POOL", "projectKey": "OPS", "issueType": "Task",
+				"fields": map[string]string{"summary": "Resize pool", "labels": "a=b"},
+			},
+		},
+		{
+			name: "attach has no fields",
+			fv:   map[string]any{"issue-key": "OPS-1"},
+			want: map[string]any{"recommendationId": "rec1", "issueKey": "OPS-1"},
+		},
+		{
+			name: "detach without transition",
+			fv:   map[string]any{"transition-id": ""},
+			want: map[string]any{"recommendationId": "rec1"},
+		},
+		{
+			name: "servicenow create",
+			fv:   map[string]any{"resource-type": "EC2_INSTANCE", "ticket-type": "incident", "field": []string{"short_description=Resize"}},
+			want: map[string]any{
+				"recommendationId": "rec1", "resourceType": "EC2_INSTANCE", "ticketType": "incident",
+				"fields": map[string]string{"short_description": "Resize"},
+			},
+		},
+		{
+			name: "servicenow attach",
+			fv:   map[string]any{"ticket-type": "incident", "ticket-number": "INC0010001"},
+			want: map[string]any{"recommendationId": "rec1", "ticketType": "incident", "ticketNumber": "INC0010001"},
+		},
+		{
+			name: "no --field sends no fields",
+			fv:   map[string]any{"resource-type": "AZURE_DISK", "field": []string(nil)},
+			want: map[string]any{"recommendationId": "rec1", "resourceType": "AZURE_DISK"},
+		},
+		{name: "field without =", fv: map[string]any{"field": []string{"summary"}}, wantErr: true},
+		{name: "field with empty key", fv: map[string]any{"field": []string{"=x"}}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := recommendationTicketBody(&cmdctx.Ctx{Id: "rec1", FlagValues: tt.fv})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr && !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}

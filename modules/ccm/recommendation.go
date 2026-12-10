@@ -14,7 +14,12 @@ import (
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
-const recommendationFilterBodyFnID = "ccm_recommendation_filter_body"
+const (
+	recommendationFilterBodyFnID  = "ccm_recommendation_filter_body"
+	recommendationDetailQueryFnID = "ccm_recommendation_detail_query"
+	recommendationNumbersValidID  = "ccm_recommendation_numbers"
+	recommendationTicketBodyFnID  = "ccm_recommendation_ticket_body"
+)
 
 var (
 	recommendationStates = []string{"OPEN", "APPLIED", "IGNORED", "TEMPORARILY_IGNORED"}
@@ -38,9 +43,9 @@ func recommendationFilterBody(ctx *cmdctx.Ctx) (any, error) {
 		minSaving = 0
 	}
 	if v := cmdctx.GetString(fv, "min-saving"); v != "" {
-		n, err := strconv.ParseFloat(v, 64)
-		if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
-			return nil, fmt.Errorf("--min-saving %q: want a non-negative number", v)
+		n, err := nonNegativeFlag("min-saving", v)
+		if err != nil {
+			return nil, err
 		}
 		minSaving = n
 	}
@@ -175,4 +180,71 @@ func appliedWindow(fv map[string]any, appliedOnly bool) (map[string]any, error) 
 		return nil, fmt.Errorf("--start-time is after --end-time")
 	}
 	return out, nil
+}
+
+var recommendationDetailTypes = []string{"WORKLOAD", "NODE_POOL", "ECS_SERVICE", "EC2_INSTANCE", "EC2_INSTANCE_V2", "AZURE_VM"}
+
+// recommendationDetailQuery rejects listed types the API has no detail endpoint for (EBS_VOLUME, RDS_DB_INSTANCE, ...).
+func recommendationDetailQuery(ctx *cmdctx.Ctx) (map[string]string, error) {
+	v := cmdctx.GetString(ctx.FlagValues, "resource-type")
+	if !slices.Contains(recommendationDetailTypes, v) {
+		return nil, fmt.Errorf("--resource-type %q: no detail for this type; want one of %s", v, strings.Join(recommendationDetailTypes, ", "))
+	}
+	return map[string]string{"id": ctx.Id}, nil
+}
+
+func nonNegativeFlag(flag, v string) (float64, error) {
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0, fmt.Errorf("--%s %q: want a non-negative number", flag, v)
+	}
+	return n, nil
+}
+
+// recommendationNumbers rejects what the write commands would otherwise drop or forward: an
+// unparseable --applied-savings is skipped from the body, with the request still sent.
+func recommendationNumbers(ctx *cmdctx.Ctx, _ cmdctx.EndpointRequest) error {
+	for _, flag := range []string{"applied-savings", "savings"} {
+		if v := cmdctx.GetString(ctx.FlagValues, flag); v != "" {
+			if _, err := nonNegativeFlag(flag, v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var ticketBodyFlags = []struct{ flag, key string }{
+	{"resource-type", "resourceType"},
+	{"project-key", "projectKey"},
+	{"issue-type", "issueType"},
+	{"issue-key", "issueKey"},
+	{"transition-id", "transitionId"},
+	{"ticket-type", "ticketType"},
+	{"ticket-number", "ticketNumber"},
+}
+
+// recommendationTicketBody builds the body of the Jira and ServiceNow commands. Only the flags a
+// command declares are set, so one function serves them all. The server judges the values, such as
+// an unknown resource type.
+func recommendationTicketBody(ctx *cmdctx.Ctx) (any, error) {
+	fv := ctx.FlagValues
+	body := map[string]any{"recommendationId": ctx.Id}
+	for _, f := range ticketBodyFlags {
+		if v := cmdctx.GetString(fv, f.flag); v != "" {
+			body[f.key] = v
+		}
+	}
+	if pairs := cmdctx.GetStringSlice(fv, "field"); len(pairs) > 0 {
+		fields := make(map[string]string, len(pairs))
+		for _, kv := range pairs {
+			k, v, found := strings.Cut(kv, "=")
+			if !found || strings.TrimSpace(k) == "" {
+				return nil, fmt.Errorf("--field %q: want key=value", kv)
+			}
+			fields[strings.TrimSpace(k)] = v
+		}
+		body["fields"] = fields
+	}
+	return body, nil
 }
