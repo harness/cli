@@ -783,6 +783,46 @@ nouns:
       - id: tags
         expr: it.tags
 
+  - noun: ccm_recommendation_jira_project
+    short_desc: A Jira project mapped to the account's CCM Jira connector.
+    noun_aliases: [ccm_recommendation_jira_projects]
+    fields:
+      - id: id
+        expr: it.projectId
+      - id: name
+        expr: it.projectName
+
+  - noun: ccm_recommendation_jira_transition
+    short_desc: A workflow transition available on a recommendation's linked Jira issue.
+    noun_aliases: [ccm_recommendation_jira_transitions]
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+      - id: to
+        expr: it.to
+      - id: available
+        expr: it.available
+
+  - noun: ccm_recommendation_jira_issue_type
+    short_desc: A Jira issue type shared by the given projects.
+    noun_aliases: [ccm_recommendation_jira_issue_types]
+    fields:
+      - id: name
+        expr: it
+
+  - noun: ccm_recommendation_jira_field
+    short_desc: A Jira field shared by the given projects and issue types.
+    noun_aliases: [ccm_recommendation_jira_fields]
+    fields:
+      - id: key
+        expr: it.key
+      - id: name
+        expr: it.name
+      - id: type
+        expr: it.type
+
   - noun: ccm_recommendation_tag_filter
     short_desc: A tag key, or a value of one tag key, found on recommendations.
     noun_aliases: [ccm_recommendation_tag_filters]
@@ -3142,3 +3182,101 @@ commands:
         page_size_default: 20
         page_size_max: 100
       columns: [name]
+
+  - command: list ccm_recommendation:jira_project
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_project
+    fields_noun: ccm_recommendation_jira_project
+    requires_parentid: true
+    short: "Jira projects mapped for a recommendation: harness list ccm_recommendation:jira_project <recommendation_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/jira/mapped-projects
+      query_params:
+        recommendationId: ctx.parentId
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name]
+
+  - command: list ccm_recommendation:jira_transition
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_transition
+    fields_noun: ccm_recommendation_jira_transition
+    requires_parentid: true
+    short: "Workflow transitions of the Jira issue linked to a recommendation: harness list ccm_recommendation:jira_transition <recommendation_id>"
+    long: |
+      Fails if no Jira issue is linked to the recommendation.
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/jira/transitions
+      query_params:
+        recommendationId: ctx.parentId
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, to, available]
+
+  - command: list ccm_recommendation:jira_issue_type
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_issue_type
+    fields_noun: ccm_recommendation_jira_issue_type
+    no_id: true
+    short: "Issue types common to Jira projects: harness list ccm_recommendation:jira_issue_type --connector <ref> --project-key OPS"
+    handler_type: endpoint
+    flags:
+      - name: connector
+        required: true
+        description: Jira connector reference
+      - name: project-key
+        is_multi: true
+        required: true
+        description: Jira project key (repeatable)
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/common-issue-types
+      body_params:
+        connectorRef: flags.connector
+        projectKeys: flags["project-key"]
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [name]
+
+  - command: list ccm_recommendation:jira_field
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_field
+    fields_noun: ccm_recommendation_jira_field
+    no_id: true
+    short: "Fields common to Jira projects and issue types: harness list ccm_recommendation:jira_field --connector <ref> --project-key OPS --issue-type Task"
+    handler_type: endpoint
+    flags:
+      - name: connector
+        required: true
+        description: Jira connector reference
+      - name: project-key
+        is_multi: true
+        required: true
+        description: Jira project key (repeatable)
+      - name: issue-type
+        is_multi: true
+        required: true
+        description: Jira issue type (repeatable)
+      - name: field-type
+        description: Only fields of this type
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/common-fields
+      body_params:
+        connectorRef: flags.connector
+        projectKeys: flags["project-key"]
+        issueTypes: flags["issue-type"]
+        fieldType: 'flags["field-type"] != "" ? flags["field-type"] : nil'
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [key, name, type]
