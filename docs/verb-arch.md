@@ -64,7 +64,7 @@ Operations that require client-side workflows and don't map to a single API call
 | Verb          | Noun       | Rationale                                                            |
 | ------------- | ---------- | -------------------------------------------------------------------- |
 | `push`        | `artifact` | Client-side file upload: parsing, streaming, progress                |
-| `pull`        | `artifact` | Download with streaming progress and destination resolution          |
+| `pull`        | `artifact` | Download to local disk with streaming and destination resolution    |
 | `configure`   | `registry` | Local file system writes (`.npmrc` etc.) — no API call               |
 
 ---

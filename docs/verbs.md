@@ -54,8 +54,8 @@ don't add `uninstall` to a spec file on the strength of this doc.
 | `update` | Write a resource's fields — reversible by writing the old value back. | implemented |
 | `delete` | Destroy a server-side Harness resource. | implemented |
 | `execute` | Initiate work that yields a run or result. | implemented |
-| `push` | Upload raw file bytes (archive, JUnit XML, coverage.out) to Harness. | implemented |
-| `pull` | Download an artifact from a Harness registry to disk. | implemented |
+| `push` | Upload raw file bytes to Harness; the CLI sends them as an opaque payload. | implemented |
+| `pull` | Download stored content to the local filesystem (artifacts, repositories, PR branches). | implemented |
 | `install` | Place a binary or component into local state. | implemented |
 | `configure` | Write durable local config pointing a third-party client at Harness. | implemented (registry only) |
 | `convert` | Translate one representation into another. **Takes a noun pair.** Both endpoints documents. | proposed |
@@ -168,25 +168,24 @@ release — it is `execute`, not `update`. See [`update`](#update) for the worke
 
 ## `push`
 
-Upload raw file bytes (an archive, a JUnit XML, a `coverage.out`) to Harness. A
-module-approved verb because it is a client-side workflow — parsing, streaming,
-progress — not one HTTP call.
+Upload raw file bytes to Harness. The CLI treats the file as an opaque payload, not as
+a definition it reads, and the noun says what the bytes become. A module-approved verb
+because it is a client-side workflow — parsing, streaming, progress — not one HTTP call.
 
-`push` is not the general verb for "send data to Harness." Sending a config
-*definition* is `create` or `update`; deriving resources from a live foreign system is
-`migrate`.
-
-Choose `push` when the input is a file, and `create` when the input is fields
-describing a resource. A `push` may or may not leave a new resource behind.
+`push` is not the general verb for "send data to Harness." `create -f` reads a
+definition from a file and creates a resource from its contents; sending a config
+*definition* is `create` or `update`. Deriving resources from a live foreign system is
+`migrate`. A `push` may or may not leave a new resource behind.
 
 ## `pull`
 
-Download an artifact from a Harness registry to the local filesystem, with streaming and
-destination resolution. Mirror of `push`.
+Download stored content to the local filesystem: registry artifacts, a Code repository
+(`pull repository`), a PR branch (`pull pr`), or a vibeapp. Artifact downloads mirror
+`push`, with streaming and destination resolution.
 
 The boundary against `get` is what lands where: `get` returns a resource's metadata or
 representation on stdout; `pull` writes bytes to a file on disk. The boundary against
-`migrate repository:scm_bundle` and friends: `pull` retrieves one stored blob unchanged, in one
+`migrate repository:scm_bundle` and friends: for artifacts, `pull` retrieves one stored blob unchanged, in one
 call — no enumeration, no checkpointing, no representation change.
 
 ## `install`
