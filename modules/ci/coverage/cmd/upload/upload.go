@@ -30,7 +30,7 @@ import (
 
 var errCoverageExecutionIDMandatory = errors.New("execution ID is mandatory")
 
-// uploadFlags holds the raw --flag values for `execute coverage:upload`.
+// uploadFlags holds the raw --flag values for `push coverage`.
 type uploadFlags struct {
 	accountID       string
 	provider        string
@@ -307,7 +307,7 @@ func loadUploadExcludePatterns(
 	return format.PatternsFromSettings(excludeText, cliPatterns)
 }
 
-// upload is the `execute coverage:upload` orchestration: resolve
+// upload is the `push coverage` orchestration: resolve
 // parameters, discover coverage files, load server-side excludes once, then
 // parse/encode/upload every file concurrently.
 func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
