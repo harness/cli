@@ -818,6 +818,95 @@ nouns:
         expr: it.lookBackPeriod
         mutable_path: lookBackPeriod
 
+  - noun: ccm_recommendation_preference
+    short_desc: The account's recommendation preferences, one record per account.
+    noun_aliases: [ccm_recommendation_preferences]
+    fields:
+      - id: workload_preset
+        label: Workload Preset
+        expr: it.appliedRecommendationPresets?.WORKLOAD?.name
+        mutable_path: appliedRecommendationPresets.WORKLOAD
+      - id: node_pool_preset
+        label: Node Pool Preset
+        expr: it.appliedRecommendationPresets?.NODE_POOL?.name
+        mutable_path: appliedRecommendationPresets.NODE_POOL
+      - id: ecs_service_preset
+        label: ECS Service Preset
+        expr: it.appliedRecommendationPresets?.ECS_SERVICE?.name
+        mutable_path: appliedRecommendationPresets.ECS_SERVICE
+      - id: ec2_instance_preset
+        label: EC2 Preset
+        expr: it.appliedRecommendationPresets?.EC2_INSTANCE?.name
+        mutable_path: appliedRecommendationPresets.EC2_INSTANCE
+      - id: ec2_instance_v2_preset
+        label: EC2 V2 Preset
+        expr: it.appliedRecommendationPresets?.EC2_INSTANCE_V2?.name
+        mutable_path: appliedRecommendationPresets.EC2_INSTANCE_V2
+      - id: workload_look_back_days
+        label: Workload Look Back (days)
+        expr: it.lookBackPeriod?.workloadPeriod
+        mutable_path: lookBackPeriod.workloadPeriod
+        field_type: int
+      - id: node_pool_look_back_days
+        label: Node Pool Look Back (days)
+        expr: it.lookBackPeriod?.nodepoolPeriod
+        mutable_path: lookBackPeriod.nodepoolPeriod
+        field_type: int
+      - id: ecs_service_look_back_days
+        label: ECS Service Look Back (days)
+        expr: it.lookBackPeriod?.ecsServicePeriod
+        mutable_path: lookBackPeriod.ecsServicePeriod
+        field_type: int
+      - id: ec2_instance_look_back_days
+        label: EC2 Look Back (days)
+        expr: it.lookBackPeriod?.ec2InstancePeriod
+        mutable_path: lookBackPeriod.ec2InstancePeriod
+        field_type: int
+      - id: include_ignored
+        label: Include Ignored
+        expr: it.includeIgnoredRecommendation
+        mutable_path: includeIgnoredRecommendation
+        field_type: bool
+      - id: parent_recommendation
+        label: Parent Recommendations
+        expr: it.parentRecommendation
+        mutable_path: parentRecommendation
+        field_type: bool
+      - id: child_recommendation
+        label: Child Recommendations
+        expr: it.childRecommendation
+        mutable_path: childRecommendation
+        field_type: bool
+      - id: inferences
+        label: Inferences
+        expr: it.enableRecommendationInferences
+        mutable_path: enableRecommendationInferences
+        field_type: bool
+
+  - noun: ccm_recommendation_cost_setting
+    short_desc: The cost basis the account's recommendations use for savings, one record per account.
+    noun_aliases: [ccm_recommendation_cost_settings]
+    fields:
+      - id: azure_cost_source
+        label: Azure Cost Source
+        expr: it.azurePreferences?.costSource
+        mutable_path: azurePreferences.costSource
+      - id: workload_aws_cost_type
+        label: Workload AWS Cost Type
+        expr: it.workloadPreferences?.awsPreferences?.costType
+        mutable_path: workloadPreferences.awsPreferences.costType
+      - id: workload_azure_cost_type
+        label: Workload Azure Cost Type
+        expr: it.workloadPreferences?.azurePreferences?.costType
+        mutable_path: workloadPreferences.azurePreferences.costType
+      - id: workload_gcp_cost_type
+        label: Workload GCP Cost Type
+        expr: it.workloadPreferences?.gcpPreferences?.costType
+        mutable_path: workloadPreferences.gcpPreferences.costType
+      - id: aws_account_overrides
+        label: AWS Account Overrides
+        expr: len(it.awsPreferences?.accountScopedPreferences ?? [])
+
   - noun: ccm_recommendation_tag
     short_desc: The tags of one recommendation's resource.
     noun_aliases: [ccm_recommendation_tags]
@@ -3402,3 +3491,91 @@ commands:
       path: /ccm/api/recommendation/preset/{{ctx.id}}
       item_expr: it
       text_header: "\nDeleted preset {{ctx.id}}\n"
+
+  - command: get ccm_recommendation_preference
+    verb: get
+    noun: ccm_recommendation_preference
+    no_id: true
+    short: "Show the recommendation preferences: harness get ccm_recommendation_preference"
+    long: |
+      Shows the preset applied to each resource type, the look-back periods and the
+      recommendation toggles. Jira and ServiceNow settings are kept as they are when
+      the preferences are updated, but cannot be edited here.
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/preference
+      item_expr: it.data
+
+  - command: update ccm_recommendation_preference
+    verb: update
+    noun: ccm_recommendation_preference
+    no_id: true
+    short: "Update the recommendation preferences: harness update ccm_recommendation_preference --set workload_preset=<preset_id> --set workload_look_back_days=14"
+    long: |
+      Changes the account's preferences; --list-fields shows what can be set. A
+      *_preset field takes a preset id from harness list ccm_recommendation_preset.
+      This changes the recommendations the whole account sees.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/preference
+      update_strategy: get-then-put
+      update_body_pick: it.data
+      body_transform: ccm_recommendation_preference_body
+      item_expr: it
+      text_header: "\nUpdated the recommendation preferences\n"
+
+  - command: get ccm_recommendation_cost_setting
+    verb: get
+    noun: ccm_recommendation_cost_setting
+    no_id: true
+    short: "Show the recommendation cost settings: harness get ccm_recommendation_cost_setting"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation-cost-settings
+      item_expr: it.data
+
+  - command: update ccm_recommendation_cost_setting
+    verb: update
+    noun: ccm_recommendation_cost_setting
+    no_id: true
+    short: "Update the recommendation cost settings: harness update ccm_recommendation_cost_setting --set workload_aws_cost_type=AMORTISED"
+    long: |
+      Changes the cost basis the account's savings estimates use; --list-fields shows
+      what can be set. Per-AWS-account overrides are kept as they are but cannot be
+      edited here. This changes the savings the whole account sees.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation-cost-settings
+      update_strategy: get-then-put
+      update_body_pick: it.data
+      item_expr: it
+      text_header: "\nUpdated the recommendation cost settings\n"
+
+  - command: get ccm_recommendation_preset:ec2
+    verb: get
+    noun: ccm_recommendation_preset
+    noun_variant: ec2
+    no_id: true
+    short: "EC2 preference for one instance: harness get ccm_recommendation_preset:ec2 --resource-id <instance_id> --aws-account <account_id>"
+    long: |
+      Shows the EC2 preset settings that apply to one instance in one AWS account.
+    handler_type: endpoint
+    flags:
+      - name: resource-id
+        required: true
+        description: EC2 instance id
+      - name: aws-account
+        required: true
+        description: AWS account id the instance belongs to
+    endpoint:
+      path: /ccm/api/recommendation/preference/ec2
+      query_params:
+        resourceId: 'flags["resource-id"]'
+        awsAccountId: 'flags["aws-account"]'
+      item_expr: it.data

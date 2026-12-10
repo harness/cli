@@ -261,3 +261,28 @@ func TestRecommendationIgnoreBody(t *testing.T) {
 		})
 	}
 }
+
+func TestRecommendationPreferenceBody(t *testing.T) {
+	body := map[string]any{
+		"childRecommendation": true,
+		"appliedRecommendationPresets": map[string]any{
+			"WORKLOAD":    map[string]any{"uuid": "p1", "name": "Default"},
+			"NODE_POOL":   "p2",
+			"ECS_SERVICE": map[string]any{"uuid": "p3"},
+		},
+	}
+	got, err := recommendationPreferenceBody(nil, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"childRecommendation":   true,
+		"recommendationPresets": map[string]any{"WORKLOAD": "p1", "NODE_POOL": "p2", "ECS_SERVICE": "p3"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %#v, want %#v", got, want)
+	}
+	if _, err := recommendationPreferenceBody(nil, []any{}); err == nil {
+		t.Error("want an error for a non-object body")
+	}
+}

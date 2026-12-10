@@ -300,3 +300,25 @@ func recommendationIgnoreBody(ctx *cmdctx.Ctx) (any, error) {
 	}
 	return body, nil
 }
+
+// The preference GET returns applied presets as full objects under appliedRecommendationPresets,
+// but PUT takes recommendationPresets as a type -> preset id map and ignores the former.
+func recommendationPreferenceBody(_ *cmdctx.Ctx, body any) (any, error) {
+	m, ok := body.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("preference body is %T, want an object", body)
+	}
+	applied, _ := m["appliedRecommendationPresets"].(map[string]any)
+	ids := make(map[string]any, len(applied))
+	for resourceType, v := range applied {
+		switch p := v.(type) {
+		case map[string]any:
+			ids[resourceType] = p["uuid"]
+		case string:
+			ids[resourceType] = p
+		}
+	}
+	delete(m, "appliedRecommendationPresets")
+	m["recommendationPresets"] = ids
+	return m, nil
+}
