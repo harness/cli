@@ -34,6 +34,8 @@ harness <verb> <noun> --help   # flags for a specific command
 | `update` | Write a resource's fields — reversible by writing the old value back. |
 | `delete` | Destroy a server-side Harness resource. |
 | `execute` | Initiate work that yields a run or result. |
+| `push` | Upload raw file bytes to Harness; the CLI sends them as an opaque payload. |
+| `pull` | Download stored content to the local filesystem (artifacts, repositories, PR branches). |
 
 Unsure which verb an operation belongs to (e.g. `import` vs `create`, `execute` vs `update`)? See [docs/verbs.md](docs/verbs.md) for the full classification rules.
 
