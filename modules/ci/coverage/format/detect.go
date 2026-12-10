@@ -105,6 +105,7 @@ func detectXML(r io.Reader) (string, bool) {
 // JSON object, done on the token stream so nested values are never decoded.
 func hasTopLevelSourceFiles(r io.Reader) bool {
 	dec := json.NewDecoder(r)
+	dec.UseNumber()
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return false
 	}

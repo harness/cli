@@ -26,6 +26,7 @@ func TestCoverageDetect(t *testing.T) {
 		{"go mode header", "mode: set\nfoo.go:1.1,2.2 1 1\n", FormatGo},
 		{"go mode header without space", "mode:atomic\nfoo.go:1.1,2.2 1 1\n", FormatGo},
 		{"json object", `{"source_files":[]}`, FormatCoveralls},
+		{"json number out of float64 range before source_files", `{"m":1e400,"source_files":[]}`, FormatCoveralls},
 		{"json object after leading space", "\n {\"meta\":{\"a\":[1,{\"b\":null}]},\"source_files\":[]}", FormatCoveralls},
 		{"lcov end_of_record", "SF:a.go\nDA:1,1\nend_of_record\n", FormatLCOV},
 		{"lcov end_of_record with crlf", "SF:a.go\r\nDA:1,1\r\nend_of_record\r\n", FormatLCOV},
@@ -100,7 +101,7 @@ func (r repeatByteReader) Read(p []byte) (int, error) {
 }
 
 func TestCoverageDetect_MarkerAfterLargeContent(t *testing.T) {
-	const pad = 2 * detectChunkSize
+	const pad = 2 << 20
 	for name, tt := range map[string]struct {
 		prefix, suffix, want string
 	}{
