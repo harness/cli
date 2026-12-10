@@ -86,6 +86,9 @@ func (p *inputParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	p.src = &readErrRecorder{r: reader}
 	seq, err := p.Parser.Parse(skipBOM(p.src))
 	if err != nil {
+		if p.src.err != nil {
+			return nil, fmt.Errorf("reading coverage report: %w", p.src.err)
+		}
 		return nil, err
 	}
 	return func(yield func(LineRecord) bool) {

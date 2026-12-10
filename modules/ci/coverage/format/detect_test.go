@@ -6,7 +6,6 @@ package format
 import (
 	"errors"
 	"io"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -27,7 +26,7 @@ func TestCoverageDetect(t *testing.T) {
 		{"go mode header", "mode: set\nfoo.go:1.1,2.2 1 1\n", FormatGo},
 		{"go mode header without space", "mode:atomic\nfoo.go:1.1,2.2 1 1\n", FormatGo},
 		{"json object", `{"source_files":[]}`, FormatCoveralls},
-		{"json object after leading space", "\n {\"files\":[]}", FormatCoveralls},
+		{"json object after leading space", "\n {\"meta\":{\"a\":[1,{\"b\":null}]},\"source_files\":[]}", FormatCoveralls},
 		{"lcov end_of_record", "SF:a.go\nDA:1,1\nend_of_record\n", FormatLCOV},
 		{"lcov end_of_record with crlf", "SF:a.go\r\nDA:1,1\r\nend_of_record\r\n", FormatLCOV},
 		{"lcov end_of_record after leading newline", "\nend_of_record\n", FormatLCOV},
@@ -51,6 +50,10 @@ func TestCoverageDetect_Unrecognized(t *testing.T) {
 		"   ",
 		"not-a-report",
 		`[{"source_files":[]}]`,
+		`{"files":[]}`,
+		`{"a":{"source_files":[]}}`,
+		`{"a":"source_files"}`,
+		`{"a":`,
 		`<root></root>`,
 		"SF:a.go\nDA:1,1\n",
 		"end_of_record\n",
@@ -96,26 +99,22 @@ func (r repeatByteReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// TotalAlloc is process-wide, so this test is only reliable while no test
-// in this package calls t.Parallel.
-func TestCoverageDetect_HugeXMLCommentBeforeRootIsBounded(t *testing.T) {
-	const padBytes = 64 << 20
-	report := io.MultiReader(
-		strings.NewReader("<!--"),
-		io.LimitReader(repeatByteReader('x'), padBytes),
-		strings.NewReader(`--><report name="p"></report>`),
-	)
-
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	_, err := Detect(report)
-	runtime.ReadMemStats(&after)
-
-	if !errors.Is(err, ErrUnrecognizedFormat) {
-		t.Fatalf("Detect() error = %v, want ErrUnrecognizedFormat past the XML head limit", err)
-	}
-	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 8*xmlHeadLimit {
-		t.Fatalf("Detect() allocated %d bytes for a %d byte comment, want under %d", allocated, padBytes, 8*xmlHeadLimit)
+func TestCoverageDetect_MarkerAfterLargeContent(t *testing.T) {
+	const pad = 2 * detectChunkSize
+	for name, tt := range map[string]struct {
+		prefix, suffix, want string
+	}{
+		"xml root after a large comment":    {"<!--", `--><report name="p"></report>`, FormatJacoco},
+		"source_files after a large string": {`{"meta":"`, `","source_files":[]}`, FormatCoveralls},
+	} {
+		report := io.MultiReader(
+			strings.NewReader(tt.prefix),
+			io.LimitReader(repeatByteReader('x'), pad),
+			strings.NewReader(tt.suffix),
+		)
+		if got, err := Detect(report); err != nil || got != tt.want {
+			t.Errorf("%s: Detect() = %q, %v; want %q", name, got, err, tt.want)
+		}
 	}
 }
 

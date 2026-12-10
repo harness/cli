@@ -6,6 +6,7 @@ package format
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -13,11 +14,6 @@ import (
 )
 
 const detectChunkSize = 64 << 10
-
-// xmlHeadLimit bounds how far into an XML report the root element may start.
-// xml.Decoder buffers each whole token, so without a bound a huge comment
-// before the root would be held in memory.
-const xmlHeadLimit = 1 << 20
 
 // ErrUnrecognizedFormat means the report was read but matched no supported
 // format; other Detect errors are read failures.
@@ -33,10 +29,13 @@ var (
 // Detect picks the parser for a report from its contents, following the
 // Codecov worker's matching rules with two differences: a Go profile needs
 // a leading mode: line (Codecov also accepts ".go:" in the first line), and
-// any JSON object goes to the Coveralls parser, which applies the rest of
-// Codecov's JSON rule. Detect only chooses a parser and does not validate the
+// a JSON report is matched by streaming its top-level keys instead of
+// decoding it whole. Detect only chooses a parser and does not validate the
 // report; a malformed report fails when it is parsed. The filename is never
-// used, and memory stays bounded regardless of the report's size.
+// used. Memory does not grow with the report's size, except that the XML
+// decoder and the JSON tokenizer each buffer one token whole, so a single
+// huge comment before the XML root, or a huge JSON string before
+// source_files, is held in memory (Codecov reads the whole report).
 func Detect(r io.Reader) (string, error) {
 	src := &readErrRecorder{r: r}
 	format, ok := detect(bufio.NewReaderSize(skipBOM(src), detectChunkSize))
@@ -64,9 +63,7 @@ func detect(br *bufio.Reader) (string, bool) {
 	case '<':
 		return detectXML(br)
 	case '{':
-		// Coveralls is the only supported JSON format; its parser rejects
-		// anything but a single object with source_files.
-		return FormatCoveralls, true
+		return FormatCoveralls, hasTopLevelSourceFiles(br)
 	case '[':
 		return "", false
 	default:
@@ -78,7 +75,7 @@ func detect(br *bufio.Reader) (string, bool) {
 // <coverage generated=...>, JaCoCo is <report>, Cobertura is any other
 // <coverage> or <scoverage>.
 func detectXML(r io.Reader) (string, bool) {
-	dec := xml.NewDecoder(io.LimitReader(r, xmlHeadLimit))
+	dec := xml.NewDecoder(r)
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -100,6 +97,49 @@ func detectXML(r io.Reader) (string, bool) {
 			return FormatCobertura, true
 		default:
 			return "", false
+		}
+	}
+}
+
+// hasTopLevelSourceFiles is Codecov's `"source_files" in content` check on a
+// JSON object, done on the token stream so nested values are never decoded.
+func hasTopLevelSourceFiles(r io.Reader) bool {
+	dec := json.NewDecoder(r)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if key == "source_files" {
+			return true
+		}
+		if !skipJSONValue(dec) {
+			return false
+		}
+	}
+	return false
+}
+
+func skipJSONValue(dec *json.Decoder) bool {
+	depth := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if delim, ok := tok.(json.Delim); ok {
+			switch delim {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+		}
+		if depth == 0 {
+			return true
 		}
 	}
 }

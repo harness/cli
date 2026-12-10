@@ -70,6 +70,18 @@ func TestCoverageNewParser_ReadErrorFailsParse(t *testing.T) {
 	}
 }
 
+func TestCoverageNewParser_ReadErrorBeatsParserError(t *testing.T) {
+	errDisk := errors.New("input/output error")
+	p, err := NewParser(FormatGo)
+	if err != nil {
+		t.Fatalf("NewParser() error = %v", err)
+	}
+	steps := scriptedReader{{data: "mod", err: errDisk}}
+	if _, err := parseAll(p, &steps); !errors.Is(err, errDisk) {
+		t.Errorf("Parse() error = %v, want the read error, not the missing mode: header", err)
+	}
+}
+
 func TestCoverageNewParser_BOMPrefixedReportsDetectAndParse(t *testing.T) {
 	for wantFormat, report := range oneRecordReports {
 		content := "\uFEFF" + report
