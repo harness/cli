@@ -907,6 +907,32 @@ nouns:
         label: AWS Account Overrides
         expr: len(it.awsPreferences?.accountScopedPreferences ?? [])
 
+  - noun: ccm_recommendation_account_override
+    short_desc: A preset applied to specific cloud accounts instead of the account-wide preset.
+    noun_aliases: [ccm_recommendation_account_overrides]
+    fields:
+      - id: id
+        label: Id
+        expr: it.uuid
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+      - id: preset
+        label: Preset
+        expr: it.preset?.name
+      - id: accounts
+        label: Accounts
+        expr: 'join(map(it.cloudAccounts ?? [], {#.id}), ", ")'
+      - id: total_accounts
+        label: Total Accounts
+        expr: it.totalCloudAccounts
+      - id: default_preset
+        label: Default Preset
+        expr: it.defaultPreset?.name
+      - id: accounts_with_overrides
+        label: Accounts With Overrides
+        expr: it.accountsWithOverrides
+
   - noun: ccm_recommendation_tag
     short_desc: The tags of one recommendation's resource.
     noun_aliases: [ccm_recommendation_tags]
@@ -3579,3 +3605,101 @@ commands:
         resourceId: 'flags["resource-id"]'
         awsAccountId: 'flags["aws-account"]'
       item_expr: it.data
+
+  - command: list ccm_recommendation_account_override
+    verb: list
+    noun: ccm_recommendation_account_override
+    no_id: true
+    short: "Cloud account overrides: harness list ccm_recommendation_account_override --resource-type WORKLOAD"
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "Resource type, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE_V2"
+    endpoint:
+      path: /ccm/api/recommendation/preference/cloud-account-override
+      query_params:
+        resourceType: 'flags["resource-type"]'
+      items_expr: it.data
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: flat_list
+      columns: [id, resource_type, preset, accounts]
+
+  - command: list ccm_recommendation_account_override:overview
+    verb: list
+    noun: ccm_recommendation_account_override
+    noun_variant: overview
+    no_id: true
+    short: "Overrides per resource type: harness list ccm_recommendation_account_override:overview"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/preference/cloud-account-override/overview
+      items_expr: it.data
+      get_id_expr: it.resourceType
+      paging:
+        paging_strategy: flat_list
+      columns: [resource_type, default_preset, total_accounts, accounts_with_overrides]
+
+  - command: create ccm_recommendation_account_override
+    verb: create
+    noun: ccm_recommendation_account_override
+    no_id: true
+    short: "Apply a preset to cloud accounts: harness create ccm_recommendation_account_override --resource-type WORKLOAD --preset <preset_id> --account <id>=<name>"
+    long: |
+      Applies a preset to the given cloud accounts instead of the account-wide one.
+      If an override for the same resource type and preset exists, the accounts are
+      merged into it. --account is repeatable and takes <id> or <id>=<name>.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "Resource type, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE_V2"
+      - name: preset
+        required: true
+        description: Preset id from harness list ccm_recommendation_preset
+      - name: account
+        is_multi: true
+        description: "Cloud account as <id> or <id>=<name> (repeatable)"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/preference/cloud-account-override
+      body_fn: ccm_recommendation_account_override_create_body
+      item_expr: '{}'
+      fields_subset: []
+      text_header: "\nCreated the override. List it with: harness list ccm_recommendation_account_override --resource-type <type>\n"
+
+  - command: update ccm_recommendation_account_override
+    verb: update
+    noun: ccm_recommendation_account_override
+    requires_id: true
+    short: "Replace the accounts of an override: harness update ccm_recommendation_account_override <override_id> --account <id>=<name>"
+    long: |
+      Replaces the whole set of cloud accounts on the override, so repeat --account for
+      every account that should remain.
+    handler_type: endpoint
+    flags:
+      - name: account
+        is_multi: true
+        description: "Cloud account as <id> or <id>=<name> (repeatable)"
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/preference/cloud-account-override/{{ctx.id}}
+      body_fn: ccm_recommendation_account_override_update_body
+      item_expr: '{"uuid": ctx.id}'
+      fields_subset: [id]
+      text_header: "\nUpdated override {{ctx.id}}\n"
+
+  - command: delete ccm_recommendation_account_override
+    verb: delete
+    noun: ccm_recommendation_account_override
+    requires_id: true
+    confirm_mode: prompt
+    short: "Remove an override: harness delete ccm_recommendation_account_override <override_id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/recommendation/preference/cloud-account-override/{{ctx.id}}
+      item_expr: '{}'
+      fields_subset: []
+      text_header: "\nDeleted override {{ctx.id}}\n"

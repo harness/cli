@@ -286,3 +286,19 @@ func TestRecommendationPreferenceBody(t *testing.T) {
 		t.Error("want an error for a non-object body")
 	}
 }
+
+func TestParseCloudAccounts(t *testing.T) {
+	got, err := parseCloudAccounts([]string{"111=prod", "222"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]string{{"id": "111", "name": "prod"}, {"id": "222", "name": "222"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	for _, bad := range [][]string{nil, {"=name"}} {
+		if _, err := parseCloudAccounts(bad); err == nil {
+			t.Errorf("want an error for %v", bad)
+		}
+	}
+}
