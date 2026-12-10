@@ -2027,13 +2027,13 @@ commands:
     handler_type: endpoint
     fields_noun: experiment_summary
     endpoint:
-      path: /fme/api/v4/experiments/{{ctx.id}}/summary
+      path: /fme/api/v4/experiments/{{ctx.id}}
       query_params:
         account_id: auth.account
         organization_identifier: auth.org
         project_identifier: auth.project
-      item_expr: it
-      yaml_pick_expr: it
+      item_expr: it.summary
+      yaml_pick_expr: it.summary
 
   # ── change_request ───────────────────────────────────────────────────────────
 
