@@ -470,7 +470,17 @@ nouns:
       - id: submitter
         expr: it.createdBy?.name ?? it.createdBy?.email ?? it.createdBy?.id ?? ""
       - id: approvers
-        expr: 'join(map(it.approvalConfig?.approvers ?? [], {#.name ?? #.email ?? #.id}), ", ")'
+        expr: 'join(map(it.approvalConfig?.approvers ?? [], {(#.name ?? #.email ?? #.id) + (#.status != nil ? " (" + #.status + ")" : "")}), ", ")'
+      - id: reviewed_by
+        label: Reviewed By
+        expr: it.approvalConfig?.reviewedBy?.name ?? it.approvalConfig?.reviewedBy?.email ?? it.approvalConfig?.reviewedBy?.id ?? ""
+      - id: reviewed_at
+        label: Reviewed At
+        expr: it.approvalConfig?.reviewedAt ?? ""
+      - id: review_comment
+        label: Review Comment
+        expr: it.approvalConfig?.comment ?? ""
+        width_max: 60
       - id: comment
         expr: it.comment ?? ""
         width_max: 60
@@ -482,6 +492,15 @@ nouns:
         expr: it.createdAt ?? ""
       - id: modified
         expr: it.modifiedAt ?? ""
+      - id: published_at
+        label: Published At
+        expr: it.publishedAt ?? ""
+      - id: applied_by
+        label: Applied By
+        expr: it.publishedMetadata?.appliedBy?.name ?? it.publishedMetadata?.appliedBy?.email ?? it.publishedMetadata?.appliedBy?.id ?? ""
+      - id: changes
+        expr: 'join(map(it.diff?.changes ?? [], {#.type + " " + #.path}), ", ")'
+        width_max: 80
 
 commands:
   # ── feature_flag ─────────────────────────────────────────────────────────────
@@ -2065,7 +2084,7 @@ commands:
         page_size_max: 100
         total_expr: it.totalCount
         countable: true
-      columns: [id, resource, resource_type, status, environment, submitter, created]
+      columns: [id, resource, resource_type, operation_type, status, environment, submitter, created]
 
   - command: get change_request
     verb: get
@@ -2111,7 +2130,7 @@ commands:
     fields_noun: change_request
     flags:
       - name: comment
-        description: Comment recorded with the approval
+        description: Comment recorded with the approval (max 480 characters)
     endpoint:
       method: POST
       path: /fme/api/v4/change-requests/{{ctx.id}}/approve
@@ -2133,7 +2152,7 @@ commands:
     fields_noun: change_request
     flags:
       - name: comment
-        description: Comment recorded with the rejection
+        description: Comment recorded with the rejection (max 480 characters)
     endpoint:
       method: POST
       path: /fme/api/v4/change-requests/{{ctx.id}}/reject
@@ -2144,7 +2163,7 @@ commands:
       body_params:
         comment: 'flags.comment != "" ? flags.comment : nil'
       item_expr: it
-      text_header: "\nRejected change request {{ctx.id}}\n"
+      text_header: "\nRejected change request {{ctx.id}} ({{it.status}})\n"
 
   - command: execute change_request:withdraw
     verb: execute
@@ -2155,7 +2174,7 @@ commands:
     fields_noun: change_request
     flags:
       - name: comment
-        description: Comment recorded with the withdrawal
+        description: Comment recorded with the withdrawal (max 480 characters)
     endpoint:
       method: POST
       path: /fme/api/v4/change-requests/{{ctx.id}}/withdraw
