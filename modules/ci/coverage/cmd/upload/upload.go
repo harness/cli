@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -330,6 +331,7 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 	pathResolver := env.NewLazyTreeFromGit()
 	repoRef := path.Join(params.owner, params.identifier)
 
+	var uploaded atomic.Int64
 	var errGroup errgroup.Group
 	for _, file := range lookupFiles {
 		errGroup.Go(func() error {
@@ -337,10 +339,13 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 				hlog.Error("failed to upload coverage file", "path", file.Path, "err", err)
 				return fmt.Errorf("failed to upload coverage file %s: %w", file.Path, err)
 			}
+			uploaded.Add(1)
 			return nil
 		})
 	}
-	return errGroup.Wait()
+	err = errGroup.Wait()
+	writeTelemetryMarker(params, int(uploaded.Load()))
+	return err
 }
 
 // logUploadContext prints the identity of this upload. commit_before is the CI
