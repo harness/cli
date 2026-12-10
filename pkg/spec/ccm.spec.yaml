@@ -774,6 +774,22 @@ nouns:
         label: Ignored resources
         expr: it.total
 
+  - noun: ccm_recommendation_tag
+    short_desc: The tags of one recommendation's resource.
+    noun_aliases: [ccm_recommendation_tags]
+    fields:
+      - id: id
+        expr: it.recommendationId
+      - id: tags
+        expr: it.tags
+
+  - noun: ccm_recommendation_tag_filter
+    short_desc: A tag key, or a value of one tag key, found on recommendations.
+    noun_aliases: [ccm_recommendation_tag_filters]
+    fields:
+      - id: name
+        expr: it
+
   - noun: ccm_recommendation_filter
     short_desc: A cost category or cost bucket usable in a recommendation filter.
     noun_aliases: [ccm_recommendation_filters]
@@ -3083,3 +3099,46 @@ commands:
       body_fn: ccm_recommendation_ignore_body
       item_expr: '{"total": len(it.data.workloadIgnoreList ?? []) + len(it.data.nodepoolIgnoreList ?? []) + len(it.data.ecsServiceIgnoreList ?? []) + len(it.data.ec2InstanceIgnoreList ?? []) + len(it.data.azureVmIgnoreList ?? []) + len(it.data.governanceRuleIgnoreList ?? []) + len(it.data.awsPassthroughV2IgnoreList ?? [])}'
       text_header: "\nRemoved from the ignore list\n"
+
+  - command: get ccm_recommendation:tags
+    verb: get
+    noun: ccm_recommendation
+    noun_variant: tags
+    fields_noun: ccm_recommendation_tag
+    short: "Tags of a recommendation's resource: harness get ccm_recommendation:tags <recommendation_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/tags
+      query_params:
+        recommendationId: ctx.id
+      item_expr: it.data
+
+  - command: list ccm_recommendation:tag
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: tag
+    fields_noun: ccm_recommendation_tag_filter
+    no_id: true
+    short: "Tag keys (or the values of one key) found on recommendations: harness list ccm_recommendation:tag [--tag-key <key>]"
+    long: |
+      Without --tag-key, lists tag keys. With it, lists that key's values.
+    handler_type: endpoint
+    flags:
+      - name: tag-key
+        description: Tag key; lists its values
+      - name: search
+        description: Only names containing this text
+    endpoint:
+      path: /ccm/api/recommendation/tags/filter-panel
+      query_params:
+        tagKey: 'flags["tag-key"] != "" ? flags["tag-key"] : nil'
+        search: 'flags.search != "" ? flags.search : nil'
+      items_expr: it.data
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: query
+        page_index_param: offset
+        page_size_param: limit
+        page_size_default: 20
+        page_size_max: 100
+      columns: [name]
