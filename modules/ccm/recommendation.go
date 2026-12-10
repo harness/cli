@@ -14,7 +14,10 @@ import (
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
-const recommendationFilterBodyFnID = "ccm_recommendation_filter_body"
+const (
+	recommendationFilterBodyFnID  = "ccm_recommendation_filter_body"
+	recommendationDetailQueryFnID = "ccm_recommendation_detail_query"
+)
 
 var (
 	recommendationStates = []string{"OPEN", "APPLIED", "IGNORED", "TEMPORARILY_IGNORED"}
@@ -175,4 +178,15 @@ func appliedWindow(fv map[string]any, appliedOnly bool) (map[string]any, error) 
 		return nil, fmt.Errorf("--start-time is after --end-time")
 	}
 	return out, nil
+}
+
+var recommendationDetailTypes = []string{"WORKLOAD", "NODE_POOL", "ECS_SERVICE", "EC2_INSTANCE", "AZURE_VM"}
+
+// recommendationDetailQuery rejects listed types the API has no detail endpoint for (EC2_INSTANCE_V2, EBS_VOLUME, ...).
+func recommendationDetailQuery(ctx *cmdctx.Ctx) (map[string]string, error) {
+	v := cmdctx.GetString(ctx.FlagValues, "resource-type")
+	if !slices.Contains(recommendationDetailTypes, v) {
+		return nil, fmt.Errorf("--resource-type %q: no detail for this type; want one of %s", v, strings.Join(recommendationDetailTypes, ", "))
+	}
+	return map[string]string{"id": ctx.Id}, nil
 }

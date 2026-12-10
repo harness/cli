@@ -37,6 +37,7 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterBodyFn(detailsBodyFnID, detailsBody)
 	reg.RegisterBodyFn(filterValueBodyFnID, filterValueBody)
 	reg.RegisterBodyFn(recommendationFilterBodyFnID, recommendationFilterBody)
+	reg.RegisterQueryParamsFn(recommendationDetailQueryFnID, recommendationDetailQuery)
 	reg.RegisterWorkflow(detailsWorkflowID, detailsWorkflow)
 }
 

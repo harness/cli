@@ -2707,9 +2707,8 @@ commands:
         description: "WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE or AZURE_VM"
         completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM]
     endpoint:
-      path: '/ccm/api/recommendation/details/{{ {"WORKLOAD": "workload", "NODE_POOL": "node-pool", "ECS_SERVICE": "ecs-service", "EC2_INSTANCE": "ec2-instance", "AZURE_VM": "azure-vm"}[flags["resource-type"]] ?? "unsupported" }}'
-      query_params:
-        id: ctx.id
+      path: /ccm/api/recommendation/details/{{lower(replace(flags["resource-type"], "_", "-"))}}
+      query_params_fn: ccm_recommendation_detail_query
       item_expr: it.data
 
   - command: list ccm_recommendation:filter
