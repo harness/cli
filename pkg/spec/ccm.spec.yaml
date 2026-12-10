@@ -817,6 +817,9 @@ nouns:
         label: Look Back
         expr: it.lookBackPeriod
         mutable_path: lookBackPeriod
+      - id: preferred_instance_types
+        label: Preferred Instance Types
+        expr: 'join(it.preferredInstanceTypes ?? [], ", ")'
 
   - noun: ccm_recommendation_preference
     short_desc: The account's recommendation preferences, one record per account.
@@ -861,6 +864,11 @@ nouns:
         label: EC2 Look Back (days)
         expr: it.lookBackPeriod?.ec2InstancePeriod
         mutable_path: lookBackPeriod.ec2InstancePeriod
+        field_type: int
+      - id: ec2_instance_v2_look_back_days
+        label: EC2 V2 Look Back (days)
+        expr: it.lookBackPeriod?.ec2InstanceV2Period
+        mutable_path: lookBackPeriod.ec2InstanceV2Period
         field_type: int
       - id: include_ignored
         label: Include Ignored
@@ -923,12 +931,20 @@ nouns:
       - id: accounts
         label: Accounts
         expr: 'join(map(it.cloudAccounts ?? [], {#.id}), ", ")'
-      - id: total_accounts
-        label: Total Accounts
-        expr: it.totalCloudAccounts
+
+  - noun: ccm_recommendation_account_override_overview
+    short_desc: Per resource type, the default preset and how many cloud accounts override it.
+    noun_aliases: [ccm_recommendation_account_override_overviews]
+    fields:
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
       - id: default_preset
         label: Default Preset
         expr: it.defaultPreset?.name
+      - id: total_accounts
+        label: Total Accounts
+        expr: it.totalCloudAccounts
       - id: accounts_with_overrides
         label: Accounts With Overrides
         expr: it.accountsWithOverrides
@@ -3498,7 +3514,7 @@ commands:
       del: true
     endpoint:
       method: PUT
-      path: /ccm/api/recommendation/preset/{{ctx.id}}
+      path: /ccm/api/recommendation/preset/{{pathEscape(ctx.id)}}
       get_path: /ccm/api/recommendation/preset
       update_strategy: get-then-put
       update_body_pick: 'first(filter(it.data ?? [], #.uuid == ctx.id))'
@@ -3514,7 +3530,7 @@ commands:
     handler_type: endpoint
     endpoint:
       method: DELETE
-      path: /ccm/api/recommendation/preset/{{ctx.id}}
+      path: /ccm/api/recommendation/preset/{{pathEscape(ctx.id)}}
       item_expr: it
       text_header: "\nDeleted preset {{ctx.id}}\n"
 
@@ -3580,30 +3596,24 @@ commands:
       path: /ccm/api/recommendation-cost-settings
       update_strategy: get-then-put
       update_body_pick: it.data
-      item_expr: it
+      item_expr: it.data
       text_header: "\nUpdated the recommendation cost settings\n"
 
   - command: get ccm_recommendation_preset:ec2
     verb: get
     noun: ccm_recommendation_preset
     noun_variant: ec2
-    no_id: true
-    short: "EC2 preference for one instance: harness get ccm_recommendation_preset:ec2 --resource-id <instance_id> --aws-account <account_id>"
+    requires_id: true
+    id_formats: ["<aws_account>/<instance_id>"]
+    short: "EC2 preference for one instance: harness get ccm_recommendation_preset:ec2 <aws_account>/<instance_id>"
     long: |
-      Shows the EC2 preset settings that apply to one instance in one AWS account.
+      Shows the preset settings that apply to one EC2 instance in one AWS account.
     handler_type: endpoint
-    flags:
-      - name: resource-id
-        required: true
-        description: EC2 instance id
-      - name: aws-account
-        required: true
-        description: AWS account id the instance belongs to
     endpoint:
       path: /ccm/api/recommendation/preference/ec2
       query_params:
-        resourceId: 'flags["resource-id"]'
-        awsAccountId: 'flags["aws-account"]'
+        resourceId: 'ctx.ids.instance_id'
+        awsAccountId: 'ctx.ids.aws_account'
       item_expr: it.data
 
   - command: list ccm_recommendation_account_override
@@ -3631,6 +3641,7 @@ commands:
     noun: ccm_recommendation_account_override
     noun_variant: overview
     no_id: true
+    fields_noun: ccm_recommendation_account_override_overview
     short: "Overrides per resource type: harness list ccm_recommendation_account_override:overview"
     handler_type: endpoint
     endpoint:
@@ -3660,6 +3671,7 @@ commands:
         description: Preset id from harness list ccm_recommendation_preset
       - name: account
         is_multi: true
+        required: true
         description: "Cloud account as <id> or <id>=<name> (repeatable)"
     endpoint:
       method: POST
@@ -3681,10 +3693,11 @@ commands:
     flags:
       - name: account
         is_multi: true
+        required: true
         description: "Cloud account as <id> or <id>=<name> (repeatable)"
     endpoint:
       method: PUT
-      path: /ccm/api/recommendation/preference/cloud-account-override/{{ctx.id}}
+      path: /ccm/api/recommendation/preference/cloud-account-override/{{pathEscape(ctx.id)}}
       body_fn: ccm_recommendation_account_override_update_body
       item_expr: '{"uuid": ctx.id}'
       fields_subset: [id]
@@ -3699,7 +3712,7 @@ commands:
     handler_type: endpoint
     endpoint:
       method: DELETE
-      path: /ccm/api/recommendation/preference/cloud-account-override/{{ctx.id}}
+      path: /ccm/api/recommendation/preference/cloud-account-override/{{pathEscape(ctx.id)}}
       item_expr: '{}'
       fields_subset: []
       text_header: "\nDeleted override {{ctx.id}}\n"

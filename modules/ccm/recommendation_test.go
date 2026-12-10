@@ -266,9 +266,10 @@ func TestRecommendationPreferenceBody(t *testing.T) {
 	body := map[string]any{
 		"childRecommendation": true,
 		"appliedRecommendationPresets": map[string]any{
-			"WORKLOAD":    map[string]any{"uuid": "p1", "name": "Default"},
-			"NODE_POOL":   "p2",
-			"ECS_SERVICE": map[string]any{"uuid": "p3"},
+			"WORKLOAD":     map[string]any{"uuid": "p1", "name": "Default"},
+			"NODE_POOL":    "p2",
+			"ECS_SERVICE":  map[string]any{"uuid": "p3"},
+			"EC2_INSTANCE": map[string]any{"name": "no id"},
 		},
 	}
 	got, err := recommendationPreferenceBody(nil, body)

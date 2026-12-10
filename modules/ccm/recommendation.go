@@ -313,7 +313,9 @@ func recommendationPreferenceBody(_ *cmdctx.Ctx, body any) (any, error) {
 	for resourceType, v := range applied {
 		switch p := v.(type) {
 		case map[string]any:
-			ids[resourceType] = p["uuid"]
+			if id, ok := p["uuid"].(string); ok && id != "" {
+				ids[resourceType] = id
+			}
 		case string:
 			ids[resourceType] = p
 		}
