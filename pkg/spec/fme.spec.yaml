@@ -2103,7 +2103,7 @@ commands:
   - command: create change_request
     verb: create
     noun: change_request
-    short: "Submit a change request: harness create change_request --env <env-id> -f cr.json (resourceType, operationType CREATE/UPDATE/DELETE/KILL/RESTORE, resourceName, title, comment, approvers, change)"
+    short: "Submit a change request: harness create change_request --env <env-id> -f cr.json (resourceType, operationType, resourceName, title, comment, approvers; change is required for CREATE/UPDATE and omitted for DELETE/KILL/RESTORE). With no approval gate, the change applies immediately."
     handler_type: endpoint
     flags:
       - name: env
@@ -2125,7 +2125,8 @@ commands:
     verb: execute
     noun: change_request
     noun_variant: approve
-    short: "Approve a change request: harness execute cr:approve <id> [--comment <text>]"
+    confirm_mode: prompt
+    short: "Approve a change request and apply its change, including a DELETE: harness execute cr:approve <id> [--comment <text>]"
     handler_type: endpoint
     fields_noun: change_request
     flags:
@@ -2169,7 +2170,7 @@ commands:
     verb: execute
     noun: change_request
     noun_variant: withdraw
-    short: "Withdraw a change request you submitted: harness execute cr:withdraw <id> [--comment <text>]"
+    short: "Withdraw a change request: harness execute cr:withdraw <id> [--comment <text>]"
     handler_type: endpoint
     fields_noun: change_request
     flags:
