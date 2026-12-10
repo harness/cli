@@ -11,9 +11,12 @@ import (
 )
 
 const (
-	budgetUpdateBodyFnID          = "ccm_budget_update_body"
-	groupAmountBodyFnID           = "ccm_budget_group_amount_body"
-	costCategoryParentIdsBodyFnID = "ccm_cost_category_parent_ids_body"
+	budgetUpdateBodyFnID             = "ccm_budget_update_body"
+	accountOverrideCreateBodyFnID    = "ccm_recommendation_account_override_create_body"
+	accountOverrideUpdateBodyFnID    = "ccm_recommendation_account_override_update_body"
+	recommendationPreferenceBodyFnID = "ccm_recommendation_preference_body"
+	groupAmountBodyFnID              = "ccm_budget_group_amount_body"
+	costCategoryParentIdsBodyFnID    = "ccm_cost_category_parent_ids_body"
 )
 
 // PUT /budgets/{id} answers 500 when the derived scope keys that GET returns are sent back.
@@ -22,6 +25,9 @@ var budgetScopeDerivedKeys = []string{"entityIds", "entityNames", "budgetScopeTy
 // ModuleInit registers CCM body transforms and validators. Commands are declared in ccm.spec.yaml.
 func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterBodyTransformFn(budgetUpdateBodyFnID, budgetUpdateBody)
+	reg.RegisterBodyFn(accountOverrideCreateBodyFnID, accountOverrideCreateBody)
+	reg.RegisterBodyFn(accountOverrideUpdateBodyFnID, accountOverrideUpdateBody)
+	reg.RegisterBodyTransformFn(recommendationPreferenceBodyFnID, recommendationPreferenceBody)
 	reg.RegisterBodyFn(groupAmountBodyFnID, groupAmountBody)
 	reg.RegisterBodyFn(costCategoryParentIdsBodyFnID, costCategoryParentIdsBody)
 	reg.RegisterEndpointValidatorFn(anomalyWindowValidatorID, anomalyWindow)

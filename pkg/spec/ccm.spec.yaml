@@ -774,6 +774,198 @@ nouns:
         label: Ignored resources
         expr: it.total
 
+  - noun: ccm_recommendation_preset
+    short_desc: A recommendation preset, the sizing rules applied to one resource type.
+    noun_aliases: [ccm_recommendation_presets]
+    fields:
+      - id: id
+        expr: it.uuid
+      - id: name
+        expr: it.name
+        width_max: 40
+        mutable_path: name
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+        mutable_path: resourceType
+        mutable_on: create
+      - id: owner
+        expr: 'it.accountId == "__GLOBAL_ACCOUNT_ID__" ? "default" : "custom"'
+      - id: description
+        expr: it.description
+        width_max: 50
+        mutable_path: description
+      - id: qos
+        label: QoS
+        expr: it.qos
+        mutable_path: qos
+      - id: buffer_percentage
+        label: Buffer %
+        expr: it.bufferPercentage
+        mutable_path: bufferPercentage
+        field_type: int
+      - id: min_node_count
+        label: Min Nodes
+        expr: it.minNodeCount
+        mutable_path: minNodeCount
+        field_type: int
+      - id: family_preference
+        label: Family Preference
+        expr: it.familyPreference
+        mutable_path: familyPreference
+      - id: look_back_period
+        label: Look Back
+        expr: it.lookBackPeriod
+        mutable_path: lookBackPeriod
+      - id: preferred_instance_types
+        label: Preferred Instance Types
+        expr: 'join(it.preferredInstanceTypes ?? [], ", ")'
+
+  - noun: ccm_recommendation_preference
+    short_desc: The account's recommendation preferences, one record per account.
+    noun_aliases: [ccm_recommendation_preferences]
+    fields:
+      - id: workload_preset
+        label: Workload Preset
+        expr: it.appliedRecommendationPresets?.WORKLOAD?.name
+        mutable_path: appliedRecommendationPresets.WORKLOAD
+      - id: node_pool_preset
+        label: Node Pool Preset
+        expr: it.appliedRecommendationPresets?.NODE_POOL?.name
+        mutable_path: appliedRecommendationPresets.NODE_POOL
+      - id: ecs_service_preset
+        label: ECS Service Preset
+        expr: it.appliedRecommendationPresets?.ECS_SERVICE?.name
+        mutable_path: appliedRecommendationPresets.ECS_SERVICE
+      - id: ec2_instance_preset
+        label: EC2 Preset
+        expr: it.appliedRecommendationPresets?.EC2_INSTANCE?.name
+        mutable_path: appliedRecommendationPresets.EC2_INSTANCE
+      - id: ec2_instance_v2_preset
+        label: EC2 V2 Preset
+        expr: it.appliedRecommendationPresets?.EC2_INSTANCE_V2?.name
+        mutable_path: appliedRecommendationPresets.EC2_INSTANCE_V2
+      - id: workload_look_back_days
+        label: Workload Look Back (days)
+        expr: it.lookBackPeriod?.workloadPeriod
+        mutable_path: lookBackPeriod.workloadPeriod
+        field_type: int
+      - id: node_pool_look_back_days
+        label: Node Pool Look Back (days)
+        expr: it.lookBackPeriod?.nodepoolPeriod
+        mutable_path: lookBackPeriod.nodepoolPeriod
+        field_type: int
+      - id: ecs_service_look_back_days
+        label: ECS Service Look Back (days)
+        expr: it.lookBackPeriod?.ecsServicePeriod
+        mutable_path: lookBackPeriod.ecsServicePeriod
+        field_type: int
+      - id: ec2_instance_look_back_days
+        label: EC2 Look Back (days)
+        expr: it.lookBackPeriod?.ec2InstancePeriod
+        mutable_path: lookBackPeriod.ec2InstancePeriod
+        field_type: int
+      - id: ec2_instance_v2_look_back_days
+        label: EC2 V2 Look Back (days)
+        expr: it.lookBackPeriod?.ec2InstanceV2Period
+        mutable_path: lookBackPeriod.ec2InstanceV2Period
+        field_type: int
+      - id: include_ignored
+        label: Include Ignored
+        expr: it.includeIgnoredRecommendation
+        mutable_path: includeIgnoredRecommendation
+        field_type: bool
+      - id: parent_recommendation
+        label: Parent Recommendations
+        expr: it.parentRecommendation
+        mutable_path: parentRecommendation
+        field_type: bool
+      - id: child_recommendation
+        label: Child Recommendations
+        expr: it.childRecommendation
+        mutable_path: childRecommendation
+        field_type: bool
+      - id: inferences
+        label: Inferences
+        expr: it.enableRecommendationInferences
+        mutable_path: enableRecommendationInferences
+        field_type: bool
+
+  - noun: ccm_recommendation_ec2_preference
+    short_desc: The preset settings that apply to one EC2 instance.
+    noun_aliases: [ccm_recommendation_ec2_preferences]
+    fields:
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+      - id: look_back_period
+        label: Look Back
+        expr: it.lookBackPeriod
+      - id: family_preference
+        label: Family Preference
+        expr: it.familyPreference
+      - id: preferred_instance_types
+        label: Preferred Instance Types
+        expr: 'join(it.preferredInstanceTypes ?? [], ", ")'
+
+  - noun: ccm_recommendation_cost_setting
+    short_desc: The cost basis the account's recommendations use for savings, one record per account.
+    noun_aliases: [ccm_recommendation_cost_settings]
+    fields:
+      - id: azure_cost_source
+        label: Azure Cost Source
+        expr: it.azurePreferences?.costSource
+        mutable_path: azurePreferences.costSource
+      - id: workload_aws_cost_type
+        label: Workload AWS Cost Type
+        expr: it.workloadPreferences?.awsPreferences?.costType
+        mutable_path: workloadPreferences.awsPreferences.costType
+      - id: workload_azure_cost_type
+        label: Workload Azure Cost Type
+        expr: it.workloadPreferences?.azurePreferences?.costType
+        mutable_path: workloadPreferences.azurePreferences.costType
+      - id: workload_gcp_cost_type
+        label: Workload GCP Cost Type
+        expr: it.workloadPreferences?.gcpPreferences?.costType
+        mutable_path: workloadPreferences.gcpPreferences.costType
+      - id: aws_account_overrides
+        label: AWS Account Overrides
+        expr: len(it.awsPreferences?.accountScopedPreferences ?? [])
+
+  - noun: ccm_recommendation_account_override
+    short_desc: A preset applied to specific cloud accounts instead of the account-wide preset.
+    noun_aliases: [ccm_recommendation_account_overrides]
+    fields:
+      - id: id
+        label: Id
+        expr: it.uuid
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+      - id: preset
+        label: Preset
+        expr: it.preset?.name
+      - id: accounts
+        label: Accounts
+        expr: 'join(map(it.cloudAccounts ?? [], {#.id}), ", ")'
+
+  - noun: ccm_recommendation_account_override_overview
+    short_desc: Per resource type, the default preset and how many cloud accounts override it.
+    noun_aliases: [ccm_recommendation_account_override_overviews]
+    fields:
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+      - id: default_preset
+        label: Default Preset
+        expr: it.defaultPreset?.name
+      - id: total_accounts
+        label: Total Accounts
+        expr: it.totalCloudAccounts
+      - id: accounts_with_overrides
+        label: Accounts With Overrides
+        expr: it.accountsWithOverrides
+
   - noun: ccm_recommendation_tag
     short_desc: The tags of one recommendation's resource.
     noun_aliases: [ccm_recommendation_tags]
@@ -3281,3 +3473,264 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [key, name, type]
+
+  - command: list ccm_recommendation_preset
+    verb: list
+    noun: ccm_recommendation_preset
+    no_id: true
+    short: "Recommendation presets: harness list ccm_recommendation_preset [--resource-type WORKLOAD]"
+    long: |
+      Lists the account's presets and the built-in default for each resource type.
+      The owner column is "default" for built-in presets, which are shared and
+      should not be changed.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        description: "Only presets for this resource type, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2"
+    endpoint:
+      path: /ccm/api/recommendation/preset
+      query_params:
+        resourceType: 'flags["resource-type"] != "" ? flags["resource-type"] : nil'
+      items_expr: it.data
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, resource_type, owner, description]
+
+  - command: create ccm_recommendation_preset
+    verb: create
+    noun: ccm_recommendation_preset
+    short: "Create a preset: harness create ccm_recommendation_preset --set resource_type=WORKLOAD --set name=<n> --set qos=BURSTABLE --set buffer_percentage=10"
+    long: |
+      Fields are given with --set (see --list-fields). resource_type and name are
+      required. Which other fields apply depends on the resource type: WORKLOAD
+      needs qos (BURSTABLE or GUARANTEED) and buffer_percentage, NODE_POOL buffer_percentage and
+      min_node_count, ECS_SERVICE buffer_percentage, EC2_INSTANCE
+      family_preference, EC2_INSTANCE_V2 look_back_period. The server ignores a
+      field its resource type does not use. Presets only take effect once applied
+      through the account preferences.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/preset
+      create_strategy: set-fields
+      create_body_init:
+        accountId: auth.account
+      item_expr: it
+      text_header: "\nCreated preset. Find it with: harness list ccm_recommendation_preset\n"
+
+  - command: update ccm_recommendation_preset
+    verb: update
+    noun: ccm_recommendation_preset
+    short: "Update a preset: harness update ccm_recommendation_preset <preset_id> --set buffer_percentage=20"
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+      del: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/preset/{{pathEscape(ctx.id)}}
+      get_path: /ccm/api/recommendation/preset
+      update_strategy: get-then-put
+      update_body_pick: 'first(filter(it.data ?? [], #.uuid == ctx.id))'
+      item_expr: '{"uuid": ctx.id}'
+      text_header: "\nUpdated preset {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: delete ccm_recommendation_preset
+    verb: delete
+    noun: ccm_recommendation_preset
+    confirm_mode: prompt
+    short: "Delete a preset: harness delete ccm_recommendation_preset <preset_id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/recommendation/preset/{{pathEscape(ctx.id)}}
+      item_expr: it
+      text_header: "\nDeleted preset {{ctx.id}}\n"
+
+  - command: get ccm_recommendation_preference
+    verb: get
+    noun: ccm_recommendation_preference
+    no_id: true
+    short: "Show the recommendation preferences: harness get ccm_recommendation_preference"
+    long: |
+      Shows the preset applied to each resource type, the look-back periods and the
+      recommendation toggles. Jira and ServiceNow settings are kept as they are when
+      the preferences are updated, but cannot be edited here.
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/preference
+      item_expr: it.data
+
+  - command: update ccm_recommendation_preference
+    verb: update
+    noun: ccm_recommendation_preference
+    no_id: true
+    short: "Update the recommendation preferences: harness update ccm_recommendation_preference --set workload_preset=<preset_id> --set workload_look_back_days=14"
+    long: |
+      Changes the account's preferences; --list-fields shows what can be set. A
+      *_preset field takes a preset id from harness list ccm_recommendation_preset.
+      This changes the recommendations the whole account sees.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/preference
+      update_strategy: get-then-put
+      update_body_pick: it.data
+      body_transform: ccm_recommendation_preference_body
+      item_expr: it
+      text_header: "\nUpdated the recommendation preferences\n"
+
+  - command: get ccm_recommendation_cost_setting
+    verb: get
+    noun: ccm_recommendation_cost_setting
+    no_id: true
+    short: "Show the recommendation cost settings: harness get ccm_recommendation_cost_setting"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation-cost-settings
+      item_expr: it.data
+
+  - command: update ccm_recommendation_cost_setting
+    verb: update
+    noun: ccm_recommendation_cost_setting
+    no_id: true
+    short: "Update the recommendation cost settings: harness update ccm_recommendation_cost_setting --set workload_aws_cost_type=AMORTISED"
+    long: |
+      Changes the cost basis the account's savings estimates use; --list-fields shows
+      what can be set. Per-AWS-account overrides are kept as they are but cannot be
+      edited here. This changes the savings the whole account sees.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation-cost-settings
+      update_strategy: get-then-put
+      update_body_pick: it.data
+      item_expr: it.data
+      text_header: "\nUpdated the recommendation cost settings\n"
+
+  - command: get ccm_recommendation_preference:ec2
+    verb: get
+    noun: ccm_recommendation_preference
+    noun_variant: ec2
+    fields_noun: ccm_recommendation_ec2_preference
+    requires_id: true
+    id_formats: ["<aws_account>/<instance_id>"]
+    short: "EC2 preference for one instance: harness get ccm_recommendation_preference:ec2 <aws_account>/<instance_id>"
+    long: |
+      Shows the preset settings that apply to one EC2 instance in one AWS account.
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/preference/ec2
+      query_params:
+        resourceId: 'ctx.ids.instance_id'
+        awsAccountId: 'ctx.ids.aws_account'
+      item_expr: it.data
+
+  - command: list ccm_recommendation_account_override
+    verb: list
+    noun: ccm_recommendation_account_override
+    no_id: true
+    short: "Cloud account overrides: harness list ccm_recommendation_account_override --resource-type WORKLOAD"
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "Resource type, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE_V2"
+    endpoint:
+      path: /ccm/api/recommendation/preference/cloud-account-override
+      query_params:
+        resourceType: 'flags["resource-type"]'
+      items_expr: it.data
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: flat_list
+      columns: [id, resource_type, preset, accounts]
+
+  - command: list ccm_recommendation_account_override:overview
+    verb: list
+    noun: ccm_recommendation_account_override
+    noun_variant: overview
+    no_id: true
+    fields_noun: ccm_recommendation_account_override_overview
+    short: "Overrides per resource type: harness list ccm_recommendation_account_override:overview"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/preference/cloud-account-override/overview
+      items_expr: it.data
+      get_id_expr: it.resourceType
+      paging:
+        paging_strategy: flat_list
+      columns: [resource_type, default_preset, total_accounts, accounts_with_overrides]
+
+  - command: create ccm_recommendation_account_override
+    verb: create
+    noun: ccm_recommendation_account_override
+    no_id: true
+    short: "Apply a preset to cloud accounts: harness create ccm_recommendation_account_override --resource-type WORKLOAD --preset <preset_id> --account <id>=<name>"
+    long: |
+      Applies a preset to the given cloud accounts instead of the account-wide one.
+      If an override for the same resource type and preset exists, the accounts are
+      merged into it. --account is repeatable and takes <id> or <id>=<name>.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "Resource type, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE_V2"
+      - name: preset
+        required: true
+        description: Preset id from harness list ccm_recommendation_preset
+      - name: account
+        is_multi: true
+        required: true
+        description: "Cloud account as <id> or <id>=<name> (repeatable)"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/preference/cloud-account-override
+      body_fn: ccm_recommendation_account_override_create_body
+      item_expr: '{}'
+      fields_subset: []
+      text_header: "\nCreated the override. List it with: harness list ccm_recommendation_account_override --resource-type <type>\n"
+
+  - command: update ccm_recommendation_account_override
+    verb: update
+    noun: ccm_recommendation_account_override
+    requires_id: true
+    short: "Replace the accounts of an override: harness update ccm_recommendation_account_override <override_id> --account <id>=<name>"
+    long: |
+      Replaces the whole set of cloud accounts on the override, so repeat --account for
+      every account that should remain.
+    handler_type: endpoint
+    flags:
+      - name: account
+        is_multi: true
+        required: true
+        description: "Cloud account as <id> or <id>=<name> (repeatable)"
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/preference/cloud-account-override/{{pathEscape(ctx.id)}}
+      body_fn: ccm_recommendation_account_override_update_body
+      item_expr: '{"uuid": ctx.id}'
+      fields_subset: [id]
+      text_header: "\nUpdated override {{ctx.id}}\n"
+
+  - command: delete ccm_recommendation_account_override
+    verb: delete
+    noun: ccm_recommendation_account_override
+    requires_id: true
+    confirm_mode: prompt
+    short: "Remove an override: harness delete ccm_recommendation_account_override <override_id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/recommendation/preference/cloud-account-override/{{pathEscape(ctx.id)}}
+      item_expr: '{}'
+      fields_subset: []
+      text_header: "\nDeleted override {{ctx.id}}\n"
