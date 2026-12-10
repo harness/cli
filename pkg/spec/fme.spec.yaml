@@ -1628,6 +1628,9 @@ commands:
     flags:
       - name: env
         description: Filter to one environment identifier
+      - name: type
+        description: Filter by key type (SERVER_SIDE or CLIENT_SIDE; omit for both)
+        completion_values: [SERVER_SIDE, CLIENT_SIDE]
     endpoint:
       path: /fme/api/v4/sdk-api-keys
       items_expr: it.data
@@ -1639,6 +1642,7 @@ commands:
         organization_identifier: auth.org
         project_identifier: auth.project
         environment_id: flags.env
+        type: flags.type
       paging:
         paging_strategy: offset_limit
         page_index_param: offset
@@ -1652,12 +1656,12 @@ commands:
   - command: create sdk_api_key
     verb: create
     noun: sdk_api_key
-    short: "Create an SDK API key: harness create sdk_api_key <name> --type server_side --env <env-id> (or -f sdk-key.json)"
+    short: "Create an SDK API key: harness create sdk_api_key <name> --type SERVER_SIDE --env <env-id> (or -f sdk-key.json)"
     handler_type: endpoint
     flags:
       - name: type
         description: Key type (required unless supplied via -f)
-        completion_values: [server_side, client_side]
+        completion_values: [SERVER_SIDE, CLIENT_SIDE]
       - name: env
         description: Environment identifier (required)
         required: true

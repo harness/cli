@@ -559,7 +559,7 @@ func TestCallEndpointFull_CreateBodyInitRejectsNullFile(t *testing.T) {
 	ctx := testCtx(srv.URL, map[string]any{"file": tempFile(t, "null", ".json")})
 	ep := &spec.EndpointSpec{
 		Path: "/x", Method: "POST", FileBody: spec.FileBodyOptional,
-		CreateBodyInit: map[string]string{"type": `"client_side"`},
+		CreateBodyInit: map[string]string{"type": `"CLIENT_SIDE"`},
 	}
 	_, _, err := callEndpointFull(ctx, ep, nil)
 	if err == nil || !strings.Contains(err.Error(), "expected a JSON object") {
