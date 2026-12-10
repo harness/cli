@@ -774,6 +774,50 @@ nouns:
         label: Ignored resources
         expr: it.total
 
+  - noun: ccm_recommendation_preset
+    short_desc: A recommendation preset, the sizing rules applied to one resource type.
+    noun_aliases: [ccm_recommendation_presets]
+    fields:
+      - id: id
+        expr: it.uuid
+      - id: name
+        expr: it.name
+        width_max: 40
+        mutable_path: name
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+        mutable_path: resourceType
+        mutable_on: create
+      - id: owner
+        expr: 'it.accountId == "__GLOBAL_ACCOUNT_ID__" ? "default" : "custom"'
+      - id: description
+        expr: it.description
+        width_max: 50
+        mutable_path: description
+      - id: qos
+        label: QoS
+        expr: it.qos
+        mutable_path: qos
+      - id: buffer_percentage
+        label: Buffer %
+        expr: it.bufferPercentage
+        mutable_path: bufferPercentage
+        field_type: int
+      - id: min_node_count
+        label: Min Nodes
+        expr: it.minNodeCount
+        mutable_path: minNodeCount
+        field_type: int
+      - id: family_preference
+        label: Family Preference
+        expr: it.familyPreference
+        mutable_path: familyPreference
+      - id: look_back_period
+        label: Look Back
+        expr: it.lookBackPeriod
+        mutable_path: lookBackPeriod
+
   - noun: ccm_recommendation_tag
     short_desc: The tags of one recommendation's resource.
     noun_aliases: [ccm_recommendation_tags]
@@ -3281,3 +3325,80 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [key, name, type]
+
+  - command: list ccm_recommendation_preset
+    verb: list
+    noun: ccm_recommendation_preset
+    no_id: true
+    short: "Recommendation presets: harness list ccm_recommendation_preset [--resource-type WORKLOAD]"
+    long: |
+      Lists the account's presets and the built-in default for each resource type.
+      The owner column is "default" for built-in presets, which are shared and
+      should not be changed.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        description: "Only presets for this resource type, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2"
+    endpoint:
+      path: /ccm/api/recommendation/preset
+      query_params:
+        resourceType: 'flags["resource-type"] != "" ? flags["resource-type"] : nil'
+      items_expr: it.data
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, resource_type, owner, description]
+
+  - command: create ccm_recommendation_preset
+    verb: create
+    noun: ccm_recommendation_preset
+    short: "Create a preset: harness create ccm_recommendation_preset --set resource_type=WORKLOAD --set name=<n> --set qos=BURSTABLE --set buffer_percentage=10"
+    long: |
+      Fields are given with --set (see --list-fields). resource_type and name are
+      required. Which other fields apply depends on the resource type: WORKLOAD
+      needs qos (BURSTABLE or GUARANTEED) and buffer_percentage, NODE_POOL buffer_percentage and
+      min_node_count, ECS_SERVICE buffer_percentage, EC2_INSTANCE
+      family_preference, EC2_INSTANCE_V2 look_back_period. The server ignores a
+      field its resource type does not use. Presets only take effect once applied
+      through the account preferences.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/preset
+      create_strategy: set-fields
+      create_body_init:
+        accountId: auth.account
+      item_expr: it
+      text_header: "\nCreated preset. Find it with: harness list ccm_recommendation_preset\n"
+
+  - command: update ccm_recommendation_preset
+    verb: update
+    noun: ccm_recommendation_preset
+    short: "Update a preset: harness update ccm_recommendation_preset <preset_id> --set buffer_percentage=20"
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+      del: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/preset/{{ctx.id}}
+      get_path: /ccm/api/recommendation/preset
+      update_strategy: get-then-put
+      update_body_pick: 'first(filter(it.data ?? [], #.uuid == ctx.id))'
+      item_expr: '{"uuid": ctx.id}'
+      text_header: "\nUpdated preset {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: delete ccm_recommendation_preset
+    verb: delete
+    noun: ccm_recommendation_preset
+    confirm_mode: prompt
+    short: "Delete a preset: harness delete ccm_recommendation_preset <preset_id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/recommendation/preset/{{ctx.id}}
+      item_expr: it
+      text_header: "\nDeleted preset {{ctx.id}}\n"
