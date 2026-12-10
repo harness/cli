@@ -19,6 +19,7 @@ const (
 	recommendationDetailQueryFnID = "ccm_recommendation_detail_query"
 	recommendationNumbersValidID  = "ccm_recommendation_numbers"
 	recommendationTicketBodyFnID  = "ccm_recommendation_ticket_body"
+	recommendationIgnoreBodyFnID  = "ccm_recommendation_ignore_body"
 )
 
 var (
@@ -245,6 +246,57 @@ func recommendationTicketBody(ctx *cmdctx.Ctx) (any, error) {
 			fields[strings.TrimSpace(k)] = v
 		}
 		body["fields"] = fields
+	}
+	return body, nil
+}
+
+// ignoreResourceFlags maps each resource flag of the ignore list to its body array and the
+// fields of one entry, in the order of the flag's `/`-separated parts.
+var ignoreResourceFlags = []struct {
+	flag, key string
+	parts     []string
+}{
+	{"workload", "workloads", []string{"clusterName", "namespace", "workloadName"}},
+	{"nodepool", "nodepools", []string{"clusterName", "nodepoolName"}},
+	{"ecs-service", "ecsServices", []string{"clusterName", "ecsServiceName"}},
+	{"ec2-instance", "ec2Instances", []string{"awsAccountId", "instanceId"}},
+	{"azure-vm", "azureVmIds", []string{"subscriptionId", "resourceGroupId", "vmName"}},
+	{"aws-passthrough", "awsPassthroughResources", []string{"awsAccountId", "resourceId"}},
+}
+
+// recommendationIgnoreBody builds the body of the ignore list add and remove calls.
+func recommendationIgnoreBody(ctx *cmdctx.Ctx) (any, error) {
+	fv := ctx.FlagValues
+	body := map[string]any{}
+	for _, r := range ignoreResourceFlags {
+		var entries []map[string]string
+		for _, v := range cmdctx.GetStringSlice(fv, r.flag) {
+			values := strings.Split(v, "/")
+			if len(values) != len(r.parts) || slices.Contains(values, "") {
+				return nil, fmt.Errorf("--%s %q: want %s", r.flag, v, strings.Join(r.parts, "/"))
+			}
+			entry := make(map[string]string, len(values))
+			for i, part := range r.parts {
+				entry[part] = values[i]
+			}
+			entries = append(entries, entry)
+		}
+		if entries != nil {
+			body[r.key] = entries
+		}
+	}
+	if len(body) == 0 {
+		return nil, fmt.Errorf("give at least one resource: --workload, --nodepool, --ecs-service, --ec2-instance, --azure-vm or --aws-passthrough")
+	}
+	if v := cmdctx.GetString(fv, "comment"); v != "" {
+		body["comments"] = v
+	}
+	if v := cmdctx.GetString(fv, "days"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("--days %q: want a whole number of days, at least 1", v)
+		}
+		body["durationInDays"] = n
 	}
 	return body, nil
 }

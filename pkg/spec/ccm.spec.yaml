@@ -54,6 +54,11 @@ help_text: |
   The `:servicenow`, `:servicenow_attach` and `:servicenow_detach` commands do the
   same with a ServiceNow ticket.
 
+  The ignore list (`list ccm_recommendation_ignore`) holds resources left out of
+  recommendations, unlike `update ccm_recommendation:state --state IGNORED`, which
+  ignores one recommendation. Add resources with `create ccm_recommendation_ignore`
+  and remove them with `delete ccm_recommendation_ignore`.
+
   ### Nouns
 
   {{nouns}}
@@ -745,6 +750,29 @@ nouns:
         expr: it.jiraIssue?.key ?? it.serviceNowTicket?.number
       - id: url
         expr: it.jiraIssue?.url ?? it.serviceNowTicket?.url
+
+  - noun: ccm_recommendation_ignore
+    short_desc: A resource whose recommendations are ignored.
+    noun_aliases: [ccm_recommendation_ignores]
+    fields:
+      - id: type
+        expr: it.type
+      - id: resource
+        expr: it.resource
+      - id: until
+        expr: 'it.until > 0 ? epochMs(it.until) : "forever"'
+      - id: by
+        expr: it.by
+      - id: comment
+        expr: it.comment
+
+  - noun: ccm_recommendation_ignore_total
+    short_desc: Size of the ignore list after a change.
+    noun_aliases: [ccm_recommendation_ignore_totals]
+    fields:
+      - id: total
+        label: Ignored resources
+        expr: it.total
 
   - noun: ccm_recommendation_filter
     short_desc: A cost category or cost bucket usable in a recommendation filter.
@@ -2954,3 +2982,104 @@ commands:
       item_expr: '{"id": ctx.id, "detached": it.data == true}'
       text_header: "\n{{it.detached ? \"Unlinked\" : \"NOT unlinked\"}} the ServiceNow ticket from recommendation {{ctx.id}}\n"
       fields_subset: [id]
+
+  - command: list ccm_recommendation_ignore
+    verb: list
+    noun: ccm_recommendation_ignore
+    no_id: true
+    short: "Resources left out of recommendations: harness list ccm_recommendation_ignore"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/ignore-list
+      items_expr: >-
+        concat(
+        map(it.data.workloadIgnoreList ?? [], {{"type": "WORKLOAD", "resource": #.clusterName + "/" + #.namespace + "/" + #.workloadName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.nodepoolIgnoreList ?? [], {{"type": "NODE_POOL", "resource": #.clusterName + "/" + #.nodepoolName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.ecsServiceIgnoreList ?? [], {{"type": "ECS_SERVICE", "resource": #.clusterName + "/" + #.ecsServiceName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.ec2InstanceIgnoreList ?? [], {{"type": "EC2_INSTANCE", "resource": #.awsAccountId + "/" + #.instanceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.azureVmIgnoreList ?? [], {{"type": "AZURE_VM", "resource": #.subscriptionId + "/" + #.resourceGroupId + "/" + #.vmName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.governanceRuleIgnoreList ?? [], {{"type": "GOVERNANCE", "resource": #.ruleId + "/" + #.resourceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.awsPassthroughV2IgnoreList ?? [], {{"type": "AWS_PASSTHROUGH", "resource": #.awsAccountId + "/" + #.resourceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}})
+        )
+      paging:
+        paging_strategy: flat_list
+      columns: [type, resource, until, by, comment]
+
+  - command: create ccm_recommendation_ignore
+    verb: create
+    noun: ccm_recommendation_ignore
+    no_id: true
+    fields_noun: ccm_recommendation_ignore_total
+    short: "Leave resources out of recommendations: harness create ccm_recommendation_ignore --workload prod/default/api --days 30 --comment \"migrating\""
+    long: |
+      Adds resources to the ignore list so they get no recommendations. This differs
+      from harness update ccm_recommendation:state --state IGNORED, which ignores one
+      recommendation. Give at least one resource flag; each takes a /-separated id and
+      can be repeated. Without --days the resources are ignored until removed.
+    handler_type: endpoint
+    flags:
+      - name: workload
+        is_multi: true
+        description: "Workload as <cluster>/<namespace>/<name> (repeatable)"
+      - name: nodepool
+        is_multi: true
+        description: "Node pool as <cluster>/<name> (repeatable)"
+      - name: ecs-service
+        is_multi: true
+        description: "ECS service as <cluster>/<name> (repeatable)"
+      - name: ec2-instance
+        is_multi: true
+        description: "EC2 instance as <aws-account>/<instance> (repeatable)"
+      - name: azure-vm
+        is_multi: true
+        description: "Azure VM as <subscription>/<resource-group>/<vm> (repeatable)"
+      - name: aws-passthrough
+        is_multi: true
+        description: "AWS passthrough resource as <aws-account>/<resource> (repeatable)"
+      - name: days
+        description: Ignore for this many days; default until removed
+      - name: comment
+        description: Why the resources are ignored
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/ignore-list/add
+      body_fn: ccm_recommendation_ignore_body
+      item_expr: '{"total": len(it.data.workloadIgnoreList ?? []) + len(it.data.nodepoolIgnoreList ?? []) + len(it.data.ecsServiceIgnoreList ?? []) + len(it.data.ec2InstanceIgnoreList ?? []) + len(it.data.azureVmIgnoreList ?? []) + len(it.data.governanceRuleIgnoreList ?? []) + len(it.data.awsPassthroughV2IgnoreList ?? [])}'
+      text_header: "\nAdded to the ignore list. List it with: harness list ccm_recommendation_ignore\n"
+
+  - command: delete ccm_recommendation_ignore
+    verb: delete
+    noun: ccm_recommendation_ignore
+    no_id: true
+    confirm_mode: prompt
+    fields_noun: ccm_recommendation_ignore_total
+    short: "Stop ignoring resources: harness delete ccm_recommendation_ignore --workload prod/default/api"
+    long: |
+      Removes resources from the ignore list so they get recommendations again.
+      Give at least one resource flag, as for harness create ccm_recommendation_ignore.
+    handler_type: endpoint
+    flags:
+      - name: workload
+        is_multi: true
+        description: "Workload as <cluster>/<namespace>/<name> (repeatable)"
+      - name: nodepool
+        is_multi: true
+        description: "Node pool as <cluster>/<name> (repeatable)"
+      - name: ecs-service
+        is_multi: true
+        description: "ECS service as <cluster>/<name> (repeatable)"
+      - name: ec2-instance
+        is_multi: true
+        description: "EC2 instance as <aws-account>/<instance> (repeatable)"
+      - name: azure-vm
+        is_multi: true
+        description: "Azure VM as <subscription>/<resource-group>/<vm> (repeatable)"
+      - name: aws-passthrough
+        is_multi: true
+        description: "AWS passthrough resource as <aws-account>/<resource> (repeatable)"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/ignore-list/remove
+      body_fn: ccm_recommendation_ignore_body
+      item_expr: '{"total": len(it.data.workloadIgnoreList ?? []) + len(it.data.nodepoolIgnoreList ?? []) + len(it.data.ecsServiceIgnoreList ?? []) + len(it.data.ec2InstanceIgnoreList ?? []) + len(it.data.azureVmIgnoreList ?? []) + len(it.data.governanceRuleIgnoreList ?? []) + len(it.data.awsPassthroughV2IgnoreList ?? [])}'
+      text_header: "\nRemoved from the ignore list\n"

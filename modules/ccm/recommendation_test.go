@@ -208,3 +208,50 @@ func TestRecommendationTicketBody(t *testing.T) {
 		})
 	}
 }
+
+func TestRecommendationIgnoreBody(t *testing.T) {
+	tests := []struct {
+		name    string
+		fv      map[string]any
+		want    map[string]any
+		wantErr bool
+	}{
+		{
+			name: "workload and azure vm with days and comment",
+			fv: map[string]any{
+				"workload": []string{"prod/default/api"}, "azure-vm": []string{"sub/rg/vm1", "sub/rg/vm2"},
+				"days": "30", "comment": "planned migration",
+			},
+			want: map[string]any{
+				"workloads": []map[string]string{{"clusterName": "prod", "namespace": "default", "workloadName": "api"}},
+				"azureVmIds": []map[string]string{
+					{"subscriptionId": "sub", "resourceGroupId": "rg", "vmName": "vm1"},
+					{"subscriptionId": "sub", "resourceGroupId": "rg", "vmName": "vm2"},
+				},
+				"durationInDays": 30, "comments": "planned migration",
+			},
+		},
+		{
+			name: "remove sends no days or comment",
+			fv:   map[string]any{"nodepool": []string{"prod/pool-a"}, "days": "", "comment": ""},
+			want: map[string]any{"nodepools": []map[string]string{{"clusterName": "prod", "nodepoolName": "pool-a"}}},
+		},
+		{name: "no resource", fv: map[string]any{"days": "7"}, wantErr: true},
+		{name: "too few parts", fv: map[string]any{"workload": []string{"prod/api"}}, wantErr: true},
+		{name: "too many parts", fv: map[string]any{"nodepool": []string{"prod/a/b"}}, wantErr: true},
+		{name: "empty part", fv: map[string]any{"ec2-instance": []string{"123/"}}, wantErr: true},
+		{name: "zero days", fv: map[string]any{"nodepool": []string{"c/p"}, "days": "0"}, wantErr: true},
+		{name: "text days", fv: map[string]any{"nodepool": []string{"c/p"}, "days": "soon"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := recommendationIgnoreBody(&cmdctx.Ctx{FlagValues: tt.fv})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr && !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
