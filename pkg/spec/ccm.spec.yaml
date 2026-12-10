@@ -2498,7 +2498,7 @@ commands:
       recommendations were last processed longer ago lists nothing until you widen
       --days-back (and lower --min-saving).
 
-      --state APPLIED lists the Applied tab instead; --applied-from and --applied-to
+      --state APPLIED lists the Applied tab instead; --start-time and --end-time
       then bound when they were applied. Team or business-unit views use
       --cost-category with --cost-bucket.
 
@@ -2528,9 +2528,9 @@ commands:
         comma_separated: true
         description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
         completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
-      - name: applied-from
+      - name: start-time
         description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
-      - name: applied-to
+      - name: end-time
         description: "With --state APPLIED: applied until this time; a date includes the whole day"
       - name: sort
         default: MONTHLY_SAVING
@@ -2589,9 +2589,9 @@ commands:
         comma_separated: true
         description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
         completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
-      - name: applied-from
+      - name: start-time
         description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
-      - name: applied-to
+      - name: end-time
         description: "With --state APPLIED: applied until this time; a date includes the whole day"
     endpoint:
       method: POST
@@ -2633,9 +2633,9 @@ commands:
         comma_separated: true
         description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
         completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
-      - name: applied-from
+      - name: start-time
         description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
-      - name: applied-to
+      - name: end-time
         description: "With --state APPLIED: applied until this time; a date includes the whole day"
     endpoint:
       method: POST
@@ -2677,9 +2677,9 @@ commands:
         comma_separated: true
         description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
         completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
-      - name: applied-from
+      - name: start-time
         description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
-      - name: applied-to
+      - name: end-time
         description: "With --state APPLIED: applied until this time; a date includes the whole day"
     endpoint:
       method: POST
@@ -2695,18 +2695,21 @@ commands:
     noun: ccm_recommendation
     noun_variant: detail
     fields_noun: ccm_recommendation_detail
-    id_formats: ["<type>/<id>"]
-    short: "Full detail of one recommendation: harness get ccm_recommendation:detail node-pool/<id> --format json"
+    short: "Full detail of one recommendation: harness get ccm_recommendation:detail <id> --resource-type NODE_POOL --format json"
     long: |
-      <type> is one of ec2-instance, azure-vm, ecs-service, node-pool, workload, and
-      must match the resource type shown by harness list ccm_recommendation. The
-      detail differs per type, so use --format json or yaml to see all of it.
+      --resource-type must match the type shown by harness list ccm_recommendation.
+      The detail differs per type, so use --format json or yaml to see all of it.
       An id the server does not know can come back as an empty detail, not an error.
     handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE or AZURE_VM"
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM]
     endpoint:
-      path: /ccm/api/recommendation/details/{{ctx.ids.type}}
+      path: '/ccm/api/recommendation/details/{{ {"WORKLOAD": "workload", "NODE_POOL": "node-pool", "ECS_SERVICE": "ecs-service", "EC2_INSTANCE": "ec2-instance", "AZURE_VM": "azure-vm"}[flags["resource-type"]] ?? "unsupported" }}'
       query_params:
-        id: ctx.ids.id
+        id: ctx.id
       item_expr: it.data
 
   - command: list ccm_recommendation:filter

@@ -58,7 +58,7 @@ func recommendationFilterBody(ctx *cmdctx.Ctx) (any, error) {
 		}
 		body["daysBack"] = daysBack
 	} else if cmdctx.GetString(fv, "days-back") != "" {
-		return nil, fmt.Errorf("--days-back does not apply with --state APPLIED; use --applied-from and --applied-to")
+		return nil, fmt.Errorf("--days-back does not apply with --state APPLIED; use --start-time and --end-time")
 	}
 
 	k8s := map[string]any{"recommendationStates": states}
@@ -114,6 +114,13 @@ func recommendationStatesFlag(fv map[string]any) ([]string, error) {
 			return nil, fmt.Errorf("--state %q: want one of %s", s, strings.Join(recommendationStates, ", "))
 		}
 	}
+	var unique []string
+	for _, s := range states {
+		if !slices.Contains(unique, s) {
+			unique = append(unique, s)
+		}
+	}
+	states = unique
 	if slices.Contains(states, "IGNORED") && !slices.Contains(states, "TEMPORARILY_IGNORED") {
 		states = append(slices.Clone(states), "TEMPORARILY_IGNORED")
 	}
@@ -138,19 +145,19 @@ func costCategoryFilters(category string, buckets []string) ([]any, error) {
 
 // appliedWindow is the applied-at range of the Applied tab; the API only honours it for APPLIED.
 func appliedWindow(fv map[string]any, appliedOnly bool) (map[string]any, error) {
-	from, to := cmdctx.GetString(fv, "applied-from"), cmdctx.GetString(fv, "applied-to")
+	from, to := cmdctx.GetString(fv, "start-time"), cmdctx.GetString(fv, "end-time")
 	if from == "" && to == "" {
 		return nil, nil
 	}
 	if !appliedOnly {
-		return nil, fmt.Errorf("--applied-from and --applied-to need --state APPLIED")
+		return nil, fmt.Errorf("--start-time and --end-time need --state APPLIED")
 	}
 	out := map[string]any{}
 	var start, end time.Time
 	for _, f := range []struct {
 		flag, val, key string
 		out            *time.Time
-	}{{"applied-from", from, "appliedAtStartTime", &start}, {"applied-to", to, "appliedAtEndTime", &end}} {
+	}{{"start-time", from, "appliedAtStartTime", &start}, {"end-time", to, "appliedAtEndTime", &end}} {
 		if f.val == "" {
 			continue
 		}
@@ -158,14 +165,14 @@ func appliedWindow(fv map[string]any, appliedOnly bool) (map[string]any, error) 
 		if err != nil {
 			return nil, fmt.Errorf("--%s %q: want a date (2026-12-01), an RFC 3339 time or epoch milliseconds", f.flag, f.val)
 		}
-		if f.flag == "applied-to" && dateOnly {
+		if f.flag == "end-time" && dateOnly {
 			t = endOfDay(t)
 		}
 		*f.out = t
 		out[f.key] = t.UnixMilli()
 	}
 	if !start.IsZero() && !end.IsZero() && start.After(end) {
-		return nil, fmt.Errorf("--applied-from is after --applied-to")
+		return nil, fmt.Errorf("--start-time is after --end-time")
 	}
 	return out, nil
 }

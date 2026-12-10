@@ -49,6 +49,14 @@ func TestRecommendationFilterBody(t *testing.T) {
 			},
 		},
 		{
+			name:  "repeated applied is still applied only",
+			flags: map[string]any{"state": []string{"APPLIED", "APPLIED"}},
+			want: map[string]any{
+				"filterType": "CCMRecommendation", "minSaving": 0.0,
+				"k8sRecommendationFilterPropertiesDTO": k8s([]string{"APPLIED"}, nil),
+			},
+		},
+		{
 			name:  "applied with open keeps the open defaults",
 			flags: map[string]any{"state": []string{"OPEN", "APPLIED"}},
 			want: map[string]any{
@@ -66,7 +74,7 @@ func TestRecommendationFilterBody(t *testing.T) {
 		},
 		{
 			name:  "applied window, date-only end includes the day",
-			flags: map[string]any{"state": []string{"APPLIED"}, "applied-from": "2026-12-01", "applied-to": "2026-12-02"},
+			flags: map[string]any{"state": []string{"APPLIED"}, "start-time": "2026-12-01", "end-time": "2026-12-02"},
 			want: map[string]any{
 				"filterType": "CCMRecommendation", "minSaving": 0.0,
 				"k8sRecommendationFilterPropertiesDTO": k8s([]string{"APPLIED"}, nil),
@@ -97,10 +105,10 @@ func TestRecommendationFilterBody(t *testing.T) {
 		{name: "negative saving", flags: map[string]any{"min-saving": "-1"}, wantErr: true},
 		{name: "days-back zero", flags: map[string]any{"days-back": "0"}, wantErr: true},
 		{name: "days-back with applied only", flags: map[string]any{"state": []string{"APPLIED"}, "days-back": "7"}, wantErr: true},
-		{name: "applied window without APPLIED", flags: map[string]any{"applied-from": "2026-12-01"}, wantErr: true},
-		{name: "applied window with open and applied", flags: map[string]any{"state": []string{"OPEN", "APPLIED"}, "applied-to": "2026-12-01"}, wantErr: true},
-		{name: "reversed applied window", flags: map[string]any{"state": []string{"APPLIED"}, "applied-from": "2026-12-02", "applied-to": "2026-12-01"}, wantErr: true},
-		{name: "garbage applied time", flags: map[string]any{"state": []string{"APPLIED"}, "applied-from": "soon"}, wantErr: true},
+		{name: "applied window without APPLIED", flags: map[string]any{"start-time": "2026-12-01"}, wantErr: true},
+		{name: "applied window with open and applied", flags: map[string]any{"state": []string{"OPEN", "APPLIED"}, "end-time": "2026-12-01"}, wantErr: true},
+		{name: "reversed applied window", flags: map[string]any{"state": []string{"APPLIED"}, "start-time": "2026-12-02", "end-time": "2026-12-01"}, wantErr: true},
+		{name: "garbage applied time", flags: map[string]any{"state": []string{"APPLIED"}, "start-time": "soon"}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
