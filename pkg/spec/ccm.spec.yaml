@@ -54,6 +54,11 @@ help_text: |
   The `:servicenow`, `:servicenow_attach` and `:servicenow_detach` commands do the
   same with a ServiceNow ticket.
 
+  The ignore list (`list ccm_recommendation_ignore`) holds resources left out of
+  recommendations, unlike `update ccm_recommendation:state --state IGNORED`, which
+  ignores one recommendation. Add resources with `update ccm_recommendation_ignore:add`
+  and remove them with `update ccm_recommendation_ignore:remove`.
+
   ### Nouns
 
   {{nouns}}
@@ -745,6 +750,85 @@ nouns:
         expr: it.jiraIssue?.key ?? it.serviceNowTicket?.number
       - id: url
         expr: it.jiraIssue?.url ?? it.serviceNowTicket?.url
+
+  - noun: ccm_recommendation_ignore
+    short_desc: A resource whose recommendations are ignored.
+    noun_aliases: [ccm_recommendation_ignores]
+    fields:
+      - id: type
+        expr: it.type
+      - id: resource
+        expr: it.resource
+      - id: until
+        expr: 'it.until > 0 ? epochMs(it.until) : "forever"'
+      - id: by
+        expr: it.by
+      - id: comment
+        expr: it.comment
+
+  - noun: ccm_recommendation_ignore_total
+    short_desc: Size of the ignore list after a change.
+    noun_aliases: [ccm_recommendation_ignore_totals]
+    fields:
+      - id: total
+        label: Ignored resources
+        expr: it.total
+
+  - noun: ccm_recommendation_tag
+    short_desc: The tags of one recommendation's resource.
+    noun_aliases: [ccm_recommendation_tags]
+    fields:
+      - id: id
+        expr: it.recommendationId
+      - id: tags
+        expr: it.tags
+
+  - noun: ccm_recommendation_jira_project
+    short_desc: A Jira project mapped to the account's CCM Jira connector.
+    noun_aliases: [ccm_recommendation_jira_projects]
+    fields:
+      - id: id
+        expr: it.projectId
+      - id: name
+        expr: it.projectName
+
+  - noun: ccm_recommendation_jira_transition
+    short_desc: A workflow transition available on a recommendation's linked Jira issue.
+    noun_aliases: [ccm_recommendation_jira_transitions]
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+      - id: to
+        expr: it.to
+      - id: available
+        expr: it.available
+
+  - noun: ccm_recommendation_jira_issue_type
+    short_desc: A Jira issue type shared by the given projects.
+    noun_aliases: [ccm_recommendation_jira_issue_types]
+    fields:
+      - id: name
+        expr: it
+
+  - noun: ccm_recommendation_jira_field
+    short_desc: A Jira field shared by the given projects and issue types.
+    noun_aliases: [ccm_recommendation_jira_fields]
+    fields:
+      - id: key
+        expr: it.key
+      - id: name
+        expr: it.name
+      - id: type
+        expr: it.type
+
+  - noun: ccm_recommendation_tag_filter
+    short_desc: A tag key, or a value of one tag key, found on recommendations.
+    noun_aliases: [ccm_recommendation_tag_filters]
+    fields:
+      - id: name
+        expr: it
 
   - noun: ccm_recommendation_filter
     short_desc: A cost category or cost bucket usable in a recommendation filter.
@@ -2954,3 +3038,246 @@ commands:
       item_expr: '{"id": ctx.id, "detached": it.data == true}'
       text_header: "\n{{it.detached ? \"Unlinked\" : \"NOT unlinked\"}} the ServiceNow ticket from recommendation {{ctx.id}}\n"
       fields_subset: [id]
+
+  - command: list ccm_recommendation_ignore
+    verb: list
+    noun: ccm_recommendation_ignore
+    no_id: true
+    short: "Resources left out of recommendations: harness list ccm_recommendation_ignore"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/ignore-list
+      items_expr: >-
+        concat(
+        map(it.data.workloadIgnoreList ?? [], {{"type": "WORKLOAD", "resource": #.clusterName + "/" + #.namespace + "/" + #.workloadName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.nodepoolIgnoreList ?? [], {{"type": "NODE_POOL", "resource": #.clusterName + "/" + #.nodepoolName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.ecsServiceIgnoreList ?? [], {{"type": "ECS_SERVICE", "resource": #.clusterName + "/" + #.ecsServiceName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.ec2InstanceIgnoreList ?? [], {{"type": "EC2_INSTANCE", "resource": #.awsAccountId + "/" + #.instanceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.azureVmIgnoreList ?? [], {{"type": "AZURE_VM", "resource": #.subscriptionId + "/" + #.resourceGroupId + "/" + #.vmName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.governanceRuleIgnoreList ?? [], {{"type": "GOVERNANCE", "resource": #.ruleId + "/" + #.targetId + "/" + #.targetRegion + "/" + #.resourceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.awsPassthroughV2IgnoreList ?? [], {{"type": "AWS_PASSTHROUGH", "resource": #.awsAccountId + "/" + #.resourceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}})
+        )
+      paging:
+        paging_strategy: flat_list
+      columns: [type, resource, until, by, comment]
+
+  - command: update ccm_recommendation_ignore:add
+    verb: update
+    noun: ccm_recommendation_ignore
+    noun_variant: add
+    no_id: true
+    fields_noun: ccm_recommendation_ignore_total
+    short: "Leave resources out of recommendations: harness update ccm_recommendation_ignore:add --workload prod/default/api --days 30 --comment \"migrating\""
+    long: |
+      Adds resources to the ignore list so they get no recommendations. This differs
+      from harness update ccm_recommendation:state --state IGNORED, which ignores one
+      recommendation. Give at least one resource flag; each takes a /-separated id and
+      can be repeated. Without --days the resources are ignored until removed.
+    handler_type: endpoint
+    flags:
+      - name: workload
+        is_multi: true
+        description: "Workload as <cluster>/<namespace>/<name> (repeatable)"
+      - name: nodepool
+        is_multi: true
+        description: "Node pool as <cluster>/<name> (repeatable)"
+      - name: ecs-service
+        is_multi: true
+        description: "ECS service as <cluster>/<name> (repeatable)"
+      - name: ec2-instance
+        is_multi: true
+        description: "EC2 instance as <aws-account>/<instance> (repeatable)"
+      - name: azure-vm
+        is_multi: true
+        description: "Azure VM as <subscription>/<resource-group>/<vm> (repeatable)"
+      - name: aws-passthrough
+        is_multi: true
+        description: "AWS passthrough resource as <aws-account>/<resource> (repeatable)"
+      - name: days
+        description: Ignore for this many days; default until removed
+      - name: comment
+        description: Why the resources are ignored
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/ignore-list/add
+      body_fn: ccm_recommendation_ignore_body
+      item_expr: '{"total": len(it.data.workloadIgnoreList ?? []) + len(it.data.nodepoolIgnoreList ?? []) + len(it.data.ecsServiceIgnoreList ?? []) + len(it.data.ec2InstanceIgnoreList ?? []) + len(it.data.azureVmIgnoreList ?? []) + len(it.data.governanceRuleIgnoreList ?? []) + len(it.data.awsPassthroughV2IgnoreList ?? [])}'
+      text_header: "\nAdded to the ignore list. List it with: harness list ccm_recommendation_ignore\n"
+
+  - command: update ccm_recommendation_ignore:remove
+    verb: update
+    noun: ccm_recommendation_ignore
+    noun_variant: remove
+    no_id: true
+    fields_noun: ccm_recommendation_ignore_total
+    short: "Stop ignoring resources: harness update ccm_recommendation_ignore:remove --workload prod/default/api"
+    long: |
+      Removes resources from the ignore list so they get recommendations again.
+      Give at least one resource flag, as for harness update ccm_recommendation_ignore:add.
+    handler_type: endpoint
+    flags:
+      - name: workload
+        is_multi: true
+        description: "Workload as <cluster>/<namespace>/<name> (repeatable)"
+      - name: nodepool
+        is_multi: true
+        description: "Node pool as <cluster>/<name> (repeatable)"
+      - name: ecs-service
+        is_multi: true
+        description: "ECS service as <cluster>/<name> (repeatable)"
+      - name: ec2-instance
+        is_multi: true
+        description: "EC2 instance as <aws-account>/<instance> (repeatable)"
+      - name: azure-vm
+        is_multi: true
+        description: "Azure VM as <subscription>/<resource-group>/<vm> (repeatable)"
+      - name: aws-passthrough
+        is_multi: true
+        description: "AWS passthrough resource as <aws-account>/<resource> (repeatable)"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/ignore-list/remove
+      body_fn: ccm_recommendation_ignore_body
+      item_expr: '{"total": len(it.data.workloadIgnoreList ?? []) + len(it.data.nodepoolIgnoreList ?? []) + len(it.data.ecsServiceIgnoreList ?? []) + len(it.data.ec2InstanceIgnoreList ?? []) + len(it.data.azureVmIgnoreList ?? []) + len(it.data.governanceRuleIgnoreList ?? []) + len(it.data.awsPassthroughV2IgnoreList ?? [])}'
+      text_header: "\nRemoved from the ignore list\n"
+
+  - command: get ccm_recommendation:tags
+    verb: get
+    noun: ccm_recommendation
+    noun_variant: tags
+    fields_noun: ccm_recommendation_tag
+    short: "Tags of a recommendation's resource: harness get ccm_recommendation:tags <recommendation_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/tags
+      query_params:
+        recommendationId: ctx.id
+      item_expr: it.data
+
+  - command: list ccm_recommendation:tag
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: tag
+    fields_noun: ccm_recommendation_tag_filter
+    no_id: true
+    short: "Tag keys (or the values of one key) found on recommendations: harness list ccm_recommendation:tag [--tag-key <key>]"
+    long: |
+      Without --tag-key, lists tag keys. With it, lists that key's values.
+    handler_type: endpoint
+    flags:
+      - name: tag-key
+        description: Tag key; lists its values
+      - name: search
+        description: Only names containing this text
+    endpoint:
+      path: /ccm/api/recommendation/tags/filter-panel
+      query_params:
+        tagKey: 'flags["tag-key"] != "" ? flags["tag-key"] : nil'
+        search: 'flags.search != "" ? flags.search : nil'
+      items_expr: it.data
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: query
+        page_index_param: offset
+        page_size_param: limit
+        page_size_default: 20
+        page_size_max: 100
+      columns: [name]
+
+  - command: list ccm_recommendation:jira_project
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_project
+    fields_noun: ccm_recommendation_jira_project
+    requires_parentid: true
+    short: "Jira projects mapped for a recommendation: harness list ccm_recommendation:jira_project <recommendation_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/jira/mapped-projects
+      query_params:
+        recommendationId: ctx.parentId
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name]
+
+  - command: list ccm_recommendation:jira_transition
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_transition
+    fields_noun: ccm_recommendation_jira_transition
+    requires_parentid: true
+    short: "Workflow transitions of the Jira issue linked to a recommendation: harness list ccm_recommendation:jira_transition <recommendation_id>"
+    long: |
+      Fails if no Jira issue is linked to the recommendation.
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/jira/transitions
+      query_params:
+        recommendationId: ctx.parentId
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, to, available]
+
+  - command: list ccm_recommendation:jira_issue_type
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_issue_type
+    fields_noun: ccm_recommendation_jira_issue_type
+    no_id: true
+    short: "Issue types common to Jira projects: harness list ccm_recommendation:jira_issue_type --connector <ref> --project-key OPS"
+    handler_type: endpoint
+    flags:
+      - name: connector
+        required: true
+        description: Jira connector reference
+      - name: project-key
+        is_multi: true
+        required: true
+        description: Jira project key (repeatable)
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/common-issue-types
+      body_params:
+        connectorRef: flags.connector
+        projectKeys: flags["project-key"]
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [name]
+
+  - command: list ccm_recommendation:jira_field
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_field
+    fields_noun: ccm_recommendation_jira_field
+    no_id: true
+    short: "Fields common to Jira projects and issue types: harness list ccm_recommendation:jira_field --connector <ref> --project-key OPS --issue-type Task"
+    handler_type: endpoint
+    flags:
+      - name: connector
+        required: true
+        description: Jira connector reference
+      - name: project-key
+        is_multi: true
+        required: true
+        description: Jira project key (repeatable)
+      - name: issue-type
+        is_multi: true
+        required: true
+        description: Jira issue type (repeatable)
+      - name: field-type
+        description: Only fields of this type
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/common-fields
+      body_params:
+        connectorRef: flags.connector
+        projectKeys: flags["project-key"]
+        issueTypes: flags["issue-type"]
+        fieldType: 'flags["field-type"] != "" ? flags["field-type"] : nil'
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [key, name, type]
