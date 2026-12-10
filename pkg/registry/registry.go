@@ -1333,16 +1333,17 @@ func authTelemetryFields(a *auth.ResolvedAuth) (accountID, userDomain, userID, u
 	return
 }
 
-// telemetryAuth returns ctx.Auth, best-effort-resolving it first when the
+// telemetryAuth returns ctx.Auth, best-effort-loading it first when the
 // command declared no_auth: true and skipped auth resolution. Errors are
 // ignored — this is telemetry only, and no_auth commands must keep working
-// when the user isn't logged in.
+// when the user isn't logged in. Scope isn't validated because attribution
+// doesn't use it and no_auth commands may resolve org/project themselves.
 func telemetryAuth(cs *spec.CommandSpec, ctx *cmdctx.Ctx) *auth.ResolvedAuth {
 	if ctx.Auth != nil || !cs.NoAuth {
 		return ctx.Auth
 	}
 	profileFlag, _ := ctx.FlagValues["profile"].(string)
-	resolved, err := auth.Resolve(profileFlag)
+	resolved, err := auth.Load(profileFlag)
 	if err != nil {
 		return nil
 	}

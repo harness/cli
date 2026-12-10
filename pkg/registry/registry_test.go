@@ -1064,6 +1064,17 @@ func TestTelemetryAuth(t *testing.T) {
 			t.Fatalf("expected nil, got %v", got)
 		}
 	})
+	t.Run("no_auth_attributes_without_scope", func(t *testing.T) {
+		t.Setenv(hbase.EnvProfile, "")
+		t.Setenv(hbase.EnvAccount, "")
+		t.Setenv(hbase.EnvOrg, "")
+		t.Setenv(hbase.EnvProject, "")
+		t.Setenv(hbase.EnvAPIKey, "pat.test-account.test-token.not-a-secret")
+		got := telemetryAuth(&spec.CommandSpec{NoAuth: true}, &cmdctx.Ctx{})
+		if got == nil || got.AccountID != "test-account" {
+			t.Fatalf("expected account attribution, got %+v", got)
+		}
+	})
 }
 
 // ---------------------------------------------------------------------------
