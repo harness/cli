@@ -46,6 +46,19 @@ func TestRecommendationTicketBody(t *testing.T) {
 			fv:   map[string]any{"transition-id": ""},
 			want: map[string]any{"recommendationId": "rec1"},
 		},
+		{
+			name: "servicenow create",
+			fv:   map[string]any{"resource-type": "EC2_INSTANCE", "ticket-type": "incident", "field": []string{"short_description=Resize"}},
+			want: map[string]any{
+				"recommendationId": "rec1", "resourceType": "EC2_INSTANCE", "ticketType": "incident",
+				"fields": map[string]string{"short_description": "Resize"},
+			},
+		},
+		{
+			name: "servicenow attach",
+			fv:   map[string]any{"ticket-type": "incident", "ticket-number": "INC0010001"},
+			want: map[string]any{"recommendationId": "rec1", "ticketType": "incident", "ticketNumber": "INC0010001"},
+		},
 		{name: "unknown resource type", fv: map[string]any{"resource-type": "VM"}, wantErr: true},
 		{name: "field without =", fv: map[string]any{"field": []string{"summary"}}, wantErr: true},
 		{name: "field with empty key", fv: map[string]any{"field": []string{"=x"}}, wantErr: true},

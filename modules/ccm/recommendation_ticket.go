@@ -25,6 +25,8 @@ var ticketBodyFlags = []struct{ flag, key string }{
 	{"issue-type", "issueType"},
 	{"issue-key", "issueKey"},
 	{"transition-id", "transitionId"},
+	{"ticket-type", "ticketType"},
+	{"ticket-number", "ticketNumber"},
 }
 
 // recommendationTicketBody builds the body of the Jira and ServiceNow commands. Only the flags a
