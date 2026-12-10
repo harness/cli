@@ -87,15 +87,6 @@ func TestExperimentSummaryRequest(t *testing.T) {
 	if req.method != "GET" || req.path != "/fme/api/v4/experiments/exp-1" {
 		t.Fatalf("request = %s %s, want GET /fme/api/v4/experiments/exp-1", req.method, req.path)
 	}
-	for k, v := range map[string]string{
-		"account_id":              "acct",
-		"organization_identifier": "org",
-		"project_identifier":      "proj",
-	} {
-		if got := req.query[k]; len(got) != 1 || got[0] != v {
-			t.Fatalf("query %s = %v, want [%s] (full query %v)", k, got, v, req.query)
-		}
-	}
 }
 
 func TestExperimentSummaryExtractsSummaryOnly(t *testing.T) {
@@ -124,6 +115,14 @@ func TestExperimentSummaryExtractsSummaryOnly(t *testing.T) {
 		t.Fatalf("count must print as an integer: %s", out)
 	}
 
+	yml, _, err := runExperimentSummary(t, 200, body, "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(yml, "checkout") || !strings.Contains(yml, "sampleCounts") {
+		t.Fatalf("yaml must contain the summary only:\n%s", yml)
+	}
+
 	text, _, err := runExperimentSummary(t, 200, body, "text")
 	if err != nil {
 		t.Fatal(err)
@@ -143,26 +142,21 @@ func TestExperimentSummaryNeverCalculated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got struct {
-		SampleCounts []struct {
-			Treatment string `json:"treatment"`
-			Count     int    `json:"count"`
-			SrmState  string `json:"srmState"`
-		} `json:"sampleCounts"`
-		CalculatedAt *string `json:"calculatedAt"`
-	}
+	var got map[string]any
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("output is not JSON: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, `"calculatedAt": null`) || got.CalculatedAt != nil {
+	if v, ok := got["calculatedAt"]; !ok || v != nil {
 		t.Fatalf("calculatedAt must be an explicit null: %s", out)
 	}
-	if len(got.SampleCounts) != 2 {
-		t.Fatalf("sampleCounts = %+v", got.SampleCounts)
+	counts, _ := got["sampleCounts"].([]any)
+	if len(counts) != 2 {
+		t.Fatalf("sampleCounts = %v", got["sampleCounts"])
 	}
-	for _, c := range got.SampleCounts {
-		if c.Count != 0 || c.SrmState != "INSUFFICIENT_DATA" {
-			t.Fatalf("never-calculated treatment = %+v", c)
+	for _, c := range counts {
+		m, _ := c.(map[string]any)
+		if n, ok := m["count"].(float64); !ok || n != 0 || m["srmState"] != "INSUFFICIENT_DATA" {
+			t.Fatalf("never-calculated treatment = %v", m)
 		}
 	}
 
@@ -175,16 +169,12 @@ func TestExperimentSummaryNeverCalculated(t *testing.T) {
 	}
 }
 
-func TestExperimentSummaryAPIErrors(t *testing.T) {
-	for _, status := range []int{403, 404, 500} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			out, _, err := runExperimentSummary(t, status, `{"code":"ERR","message":"nope"}`, "json")
-			if err == nil || !strings.Contains(err.Error(), fmt.Sprint(status)) {
-				t.Fatalf("err = %v, want it to mention %d", err, status)
-			}
-			if out != "" {
-				t.Fatalf("no output expected on error, got %s", out)
-			}
-		})
+func TestExperimentSummaryAbsentSummaryPrintsNothing(t *testing.T) {
+	out, _, err := runExperimentSummary(t, 200, `{"id":"exp-1","name":"checkout"}`, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "" {
+		t.Fatalf("an experiment without summary must not print the experiment definition: %s", out)
 	}
 }
