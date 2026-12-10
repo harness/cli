@@ -2185,4 +2185,4 @@ commands:
       body_params:
         comment: 'flags.comment != "" ? flags.comment : nil'
       item_expr: it
-      text_header: "\nWithdrew change request {{ctx.id}}\n"
+      text_header: "\nWithdrew change request {{ctx.id}} ({{it.status}})\n"
