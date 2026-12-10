@@ -240,7 +240,7 @@ harness <verb> <noun> [identifier] [flags]
 | `update`       | Update a resource — `--set key=value`, `--del key`.                  |
 | `delete`       | Delete a resource by ID.                                             |
 | `execute`      | Run, trigger, or invoke a resource (pipelines, scans, HQL, etc.).    |
-| `push` / `pull`| Push/pull artifacts in HAR; clone a Code repo (`pull repository`).   |
+| `push` / `pull`| Push raw files (artifacts, reports, coverage); pull artifacts or clone a Code repo (`pull repository`). |
 | `configure`    | Configure a local client to use a Harness resource (e.g. a registry).|
 | `install`      | Install or upgrade the CLI and its modules.                          |
 | `auth`         | Manage authentication profiles.                                      |

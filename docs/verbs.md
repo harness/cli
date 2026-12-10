@@ -54,8 +54,8 @@ don't add `uninstall` to a spec file on the strength of this doc.
 | `update` | Write a resource's fields — reversible by writing the old value back. | implemented |
 | `delete` | Destroy a server-side Harness resource. | implemented |
 | `execute` | Initiate work that yields a run or result. | implemented |
-| `push` | Upload a local artifact to a Harness registry. | implemented (artifact only) |
-| `pull` | Download an artifact from a Harness registry to disk. | implemented (artifact only) |
+| `push` | Upload raw file bytes (archive, JUnit XML, coverage.out) to Harness. | implemented |
+| `pull` | Download an artifact from a Harness registry to disk. | implemented |
 | `install` | Place a binary or component into local state. | implemented |
 | `configure` | Write durable local config pointing a third-party client at Harness. | implemented (registry only) |
 | `convert` | Translate one representation into another. **Takes a noun pair.** Both endpoints documents. | proposed |
@@ -168,13 +168,16 @@ release — it is `execute`, not `update`. See [`update`](#update) for the worke
 
 ## `push`
 
-Upload a local artifact to a Harness registry. A module-approved verb because it is a
-client-side workflow — local archive parsing, streaming, progress — not one HTTP call.
+Upload raw file bytes (an archive, a JUnit XML, a `coverage.out`) to Harness. A
+module-approved verb because it is a client-side workflow — parsing, streaming,
+progress — not one HTTP call.
 
-`push` is not the general verb for "send data to Harness." It is specifically the
-local-file-to-registry transfer half of the `push`/`pull` couplet. Sending a config
+`push` is not the general verb for "send data to Harness." Sending a config
 *definition* is `create` or `update`; deriving resources from a live foreign system is
 `migrate`.
+
+Choose `push` when the input is a file, and `create` when the input is fields
+describing a resource. A `push` may or may not leave a new resource behind.
 
 ## `pull`
 
