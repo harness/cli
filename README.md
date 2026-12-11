@@ -4,7 +4,7 @@
 
 **A unified, spec-driven CLI for the entire Harness platform. Built for Humans and Agents, supercharging the Developer Experience across Harness ecosystem.**
 
-Manage pipelines, artifacts, code, GitOps, load testing, infrastructure, feature flags, governance, and platform resources
+Manage pipelines, artifacts, code, GitOps, load testing, infrastructure, feature flags, cloud costs, supply chain and security testing, test intelligence, governance, and platform resources
 with a single consistent grammar.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
@@ -49,7 +49,7 @@ with a single consistent grammar.
 
 ## ✨ Why Harness CLI?
 
-- **One grammar, every resource** — `harness <verb> <noun>` works identically across pipelines, code, artifacts, GitOps, load testing, IaC, feature flags, governance, and platform.
+- **One grammar, every resource** — `harness <verb> <noun>` works identically across pipelines, code, artifacts, GitOps, load testing, IaC, feature flags, cloud costs, supply chain and security testing, governance, and platform.
 - **Spec-driven** — commands are declared in YAML specs and wired at startup, so new resources arrive without waiting on custom code paths.
 - **Self-describing** — every module, noun, field, and verb is queryable at runtime with `list module`, `get module`, `list noun --matrix`, and `get noun`.
 - **Human and machine friendly** — the same command outputs a colored table for you, or JSON / JSONL / YAML / CSV / TSV / Markdown for scripts and agents. See [docs/format.md](docs/format.md) for when to pick each format.
@@ -58,6 +58,8 @@ with a single consistent grammar.
 - **Interactive TUI (`--ui`)** — browse paginated lists, drill into PRs (details → AI review → conversation → checks → logs), and pick resources without memorizing IDs. Browser-like back navigation and link replay.
 - **Harness Code, end to end** — clone repos (`pull repository`), review PRs (`list pr:review_pending`, `execute pr:review`), merge/label/comment, configure AI Code Review (`repo_settings:aicr`), and read AI review insights (`get pr:insight`, `get pr:conversation`).
 - **GitOps & load testing** — manage Argo CD agents, applications, clusters, and ApplicationSets; run JMeter/Locust/k6 load tests with `--follow` streaming.
+- **Cost, supply chain & security** — explore cost perspectives, budgets, anomalies and savings recommendations (`ccm`), SBOMs and component risk (`scs`), and security issues and exemptions (`sto`).
+- **CI step helpers & Test Intelligence** — annotations, coverage gates, and pipeline artifacts (`ci`), plus the `ti` plugin for smart test execution, flaky/quarantine management, and test reports — the `harness` replacement for `hcli`.
 - **SSO login** — `harness auth login --sso` (or the in-wizard "Login with SSO" option) drives a browser-based OAuth2 PKCE flow, no PAT/SAT required.
 - **Tab completion that talks to the API** — completions for IDs return live `id<tab>Name` suggestions.
 - **Multi-account, multi-profile** — named profiles let you jump between accounts, orgs, and projects on the same shell.
@@ -163,7 +165,7 @@ harness install cli --core-only      # skip module updates
 > [!NOTE]
 > If you installed with Homebrew, upgrade with Homebrew: `brew upgrade --cask harness/tap/harness-cli`.
 
-External modules are managed the same way:
+External modules are managed the same way (plugins today: `har`, `migrate`, and the Test Intelligence plugin `ti`):
 
 ```sh
 harness install module har           # install the Artifact Registry plugin
@@ -383,6 +385,7 @@ Legend used in the tables below:
 
 > [!NOTE]
 > All `list` commands support paging (`--limit`, `--offset`, `--all`, `--count`).
+> The full per-command list with descriptions lives in the [Command Reference wiki](https://github.com/harness/cli/wiki/Command-Reference). Run `harness list noun --matrix` for the live noun × verb matrix.
 
 <details open>
 <summary><b>Core & Discovery</b></summary>
@@ -462,14 +465,14 @@ Legend used in the tables below:
 | `template`                |  ✓   |  ✓  |   S    |        |        |         |
 | `template_version`        |  ✓   |  ✓  |        |  GTP   |   ✓    |         |
 | `approval_instance`       |  ✓   |  ✓  |        |        |        |    ✓    |
-| `freeze_window`           |  L   |  ✓  |        |        |        |         |
-| `global_freeze`           |      |  ✓  |        |        |        |         |
+| `freeze_window`           |  L   |  ✓  |   ✓    |   ✓    |   ✓    |         |
+| `global_freeze`           |      |  ✓  |        |   ✓    |        |         |
 
 `execute pipeline` supports `--branch`, `--input-set`, `--input key=value` (repeatable), `--input-file`, and `--follow` (live log streaming that exits when the execution reaches a terminal state and inherits the execution's exit status).
 
 `get execution_log <pipeline>/<exec-id> --ui` opens a live log viewer with step navigation, graph, and save-to-file. `create template` / `update template_version` round-trip YAML bodies with `-f`.
 
-`execute approval_instance:approve` / `:reject` action a manual approval; `execute execution:abort` / `:retry` control a running execution; `update template_version:set_stable` promotes a template version.
+`update trigger:enable` / `:disable` toggle a trigger; `update trigger` edits its YAML in place (`--set` / `--del`, or `-f`). `execute approval_instance:approve` / `:reject` action a manual approval; `execute execution:abort` / `:retry` control a running execution; `update template_version:set_stable` promotes a template version.
 
 </details>
 
@@ -482,6 +485,8 @@ Legend used in the tables below:
 | `environment`      |  L   |  ✓  |   S    |  GTP   |   ✓    |
 | `infrastructure`   |  L   |  ✓  |   S    |  GTP   |   ✓    |
 | `service_override` |  L   |  ✓  |   S    |  GTP   |   ✓    |
+
+`execute environment:move_config` and `execute infrastructure:move_config` move a Git-backed definition's config between inline and remote storage.
 
 CD nouns are multi-level: pass `--level account|org|project` (with `--org` / `--project` as needed) to target a scope other than the profile default.
 
@@ -709,6 +714,120 @@ harness create segment:definition my-seg --env <env-id> --description "initial"
 | `audit_event` |  ✓   |  ✓  |
 
 Filter with `--from` and `--to` for a specific time window.
+
+</details>
+
+<details>
+<summary><b>CI pipeline-step helpers (<code>ci</code>)</b></summary>
+
+Commands meant to run inside a Harness pipeline step.
+
+| Command | Purpose |
+| ------- | ------- |
+| `execute annotate` | Write or merge a pipeline-step annotation (`--context`, `--style`, `--summary`, `--mode`, `--priority`) |
+| `execute error:validate` | Validate an `errors.yaml` rule file |
+| `execute error:evaluate` | Evaluate `errors.yaml` rules against a step's logs and exit code |
+| `execute coverage:analyze` | Summarize a local coverage report (Go, LCOV, JaCoCo, Clover, Cobertura, Coveralls) |
+| `push coverage` | Upload a coverage report to Harness |
+| `execute coverage:wait_until` | Wait for coverage processing and gate on thresholds (`--gt`, `--gte`, `--patch-gt`, `--patch-gte`) |
+| `push pipeline_artifact <source>...` | Push files to the pipeline's artifact version in Harness Artifact Registry |
+| `pull pipeline_artifact <path-in-version>` | Pull one artifact file back out of Harness Artifact Registry |
+
+</details>
+
+<details>
+<summary><b>Test Intelligence (<code>ti</code>) — plugin</b></summary>
+
+Test Intelligence ships as the separate `harness-ti` plugin (repo `cli-plugin-hcli`). Install it with `harness install plugin` (see `harness install plugin --help`). Most commands run inside a Harness CI step, which injects the TI endpoint and token.
+
+| Command | Purpose | Replaces |
+| ------- | ------- | -------- |
+| `execute tests -- <cmd>` | Run tests with TI: skip unaffected tests, upload reports, honor quarantine | `hcli htx -- <cmd>` |
+| `push test_report --files <glob>` | Upload JUnit XML reports | `hcli test-reports upload` |
+| `get flaky-tests` | List tests marked flaky | `hcli test-management flaky get` |
+| `get quarantined-tests` | List tests marked quarantined | `hcli test-management quarantine get` |
+| `get test-policies` | Show the repository's TI policies | `hcli test-management policy get` |
+| `update test-policies --file <json>` | Replace all policies (max 10) | `hcli test-management policy set` |
+| `update test-marking --class-name <c> --test-name <t>` | Set `--flaky` / `--quarantine` to `true`, `false` or `unmark` | `hcli test-management set` |
+| `create test-agent` | Download TI agents (Java, Scala, Kotlin, Python, Ruby, .NET, JavaScript); works anywhere | `hcli agents download` |
+| `update test-agent` | Set up downloaded TI agents; works anywhere | `hcli agents setup` |
+| `create identity-token --name <identity>` | Mint a short-lived OIDC token for a pipeline workload identity | `hcli identity token` |
+
+```sh
+harness execute tests --language java --instr-packages com.acme -- mvn test
+harness push test_report --files "target/surefire-reports/*.xml"
+harness update test-marking --class-name com.acme.FooTest --test-name testBar --quarantine true
+```
+
+</details>
+
+<details>
+<summary><b>Cloud Cost Management (<code>ccm</code>)</b></summary>
+
+Perspectives, reports, budgets, cost categories, unit metrics, anomalies, savings recommendations (with Jira / ServiceNow tickets), commitment analysis, and AI budgets.
+
+| Noun | list | get | create | update | delete | execute | Variants |
+| ---- | :--: | :-: | :----: | :----: | :----: | :-----: | -------- |
+| `perspective` | ✓ | ✓ | ✓ | ✓ | ✓ |  | `execute perspective:clone`, `list perspective:in_folder`, `update perspective:move`, `get perspective:last_period_cost`, `list perspective:cost_history`, `list perspective:breakdown`, `list perspective:timeseries`, `get perspective:summary`, `list perspective:grid`, `get perspective:details` |
+| `perspective_folder` | ✓ |  | ✓ | ✓ | ✓ |  |  |
+| `ccm_account_overview` |  | ✓ |  |  |  |  |  |
+| `ccm_graphql` |  |  |  |  |  | ✓ |  |
+| `ccm_filter_value` | ✓ |  |  |  |  |  |  |
+| `perspective_report` | ✓ | ✓ | ✓ | ✓ | ✓ |  | `execute perspective_report:send` |
+| `ccm_budget` | ✓ | ✓ | ✓ | ✓ | ✓ |  | `list ccm_budget:variance`, `get ccm_budget:metrics`, `list ccm_budget:by_perspective`, `list ccm_budget:alert`, `update ccm_budget:alert`, `update ccm_budget:move`, `execute ccm_budget:bulk_delete`, `execute ccm_budget:clone` |
+| `ccm_cost_category` | ✓ | ✓ | ✓ | ✓ | ✓ |  | `list ccm_cost_category:linked_perspective`, `list ccm_cost_category:linked` |
+| `ccm_budget_group` | ✓ | ✓ | ✓ | ✓ | ✓ |  | `list ccm_budget_group:summary`, `list ccm_budget_group:aggregated_amount` |
+| `ccm_unit_metric` | ✓ | ✓ | ✓ | ✓ | ✓ |  | `list ccm_unit_metric:record`, `delete ccm_unit_metric:record` |
+| `ccm_anomaly` | ✓ | ✓ |  |  |  |  | `get ccm_anomaly:summary`, `list ccm_anomaly:resource`, `list ccm_anomaly:cost_series`, `update ccm_anomaly:feedback` |
+| `ccm_recommendation` | ✓ |  |  |  |  |  | `get ccm_recommendation:count`, `get ccm_recommendation:stats`, `list ccm_recommendation:type_stats`, `get ccm_recommendation:detail`, `list ccm_recommendation:filter`, `update ccm_recommendation:state`, `update ccm_recommendation:savings`, `execute ccm_recommendation:jira`, `update ccm_recommendation:jira_attach`, `update ccm_recommendation:jira_detach`, `execute ccm_recommendation:servicenow`, `update ccm_recommendation:servicenow_attach`, `update ccm_recommendation:servicenow_detach`, `get ccm_recommendation:tags`, `list ccm_recommendation:tag`, `list ccm_recommendation:jira_project`, `list ccm_recommendation:jira_transition`, `list ccm_recommendation:jira_issue_type`, `list ccm_recommendation:jira_field` |
+| `ccm_recommendation_ignore` | ✓ |  |  |  |  |  | `update ccm_recommendation_ignore:add`, `update ccm_recommendation_ignore:remove` |
+| `ccm_recommendation_preset` | ✓ |  | ✓ | ✓ | ✓ |  |  |
+| `ccm_recommendation_preference` |  | ✓ |  | ✓ |  |  | `get ccm_recommendation_preference:ec2` |
+| `ccm_recommendation_cost_setting` |  | ✓ |  | ✓ |  |  |  |
+| `ccm_recommendation_account_override` | ✓ |  | ✓ | ✓ | ✓ |  | `list ccm_recommendation_account_override:overview` |
+| `ccm_commitment` |  |  |  |  |  |  | `get ccm_commitment:coverage`, `get ccm_commitment:savings`, `get ccm_commitment:utilisation`, `get ccm_commitment:analysis`, `get ccm_commitment:estimated_savings` |
+| `ai_budget` | ✓ | ✓ | ✓ | ✓ | ✓ |  | `get ai_budget:overview`, `list ai_budget:mine` |
+| `ai_budget_override_request` | ✓ | ✓ | ✓ |  |  |  | `list ai_budget_override_request:inbox`, `execute ai_budget_override_request:approve`, `execute ai_budget_override_request:reject` |
+
+</details>
+
+<details>
+<summary><b>Supply Chain Security (<code>scs</code>)</b></summary>
+
+Scanned artifacts, custody events, OSS risk, SBOMs (download, score, drift), components, remediation PRs, and BOM enforcement.
+
+| Noun | list | get | create | update | delete | execute | Variants |
+| ---- | :--: | :-: | :----: | :----: | :----: | :-----: | -------- |
+| `scs_artifact_source` | ✓ |  |  |  |  |  |  |
+| `scs_artifact` | ✓ | ✓ |  |  |  |  |  |
+| `scs_custody_event` | ✓ |  |  |  |  |  |  |
+| `scs_oss_risk` |  | ✓ |  |  |  |  | `list scs_oss_risk:artifact` |
+| `scs_security_overview` |  | ✓ |  |  |  |  |  |
+| `scs_compliance_result` | ✓ |  |  |  |  |  |  |
+| `bom_violation` | ✓ |  |  |  |  |  |  |
+| `bom_enforcement` |  |  |  |  |  |  | `get bom_enforcement:summary` |
+| `scs_code_repo` | ✓ | ✓ |  |  |  |  |  |
+| `scs_component` | ✓ |  |  |  |  |  | `list scs_component:search`, `list scs_component:dependencies`, `get scs_component:risk`, `get scs_component:remediation`, `list scs_component:vulnerability` |
+| `scs_remediation_pr` | ✓ |  | ✓ |  |  |  |  |
+| `sbom` |  | ✓ |  |  |  |  | `execute sbom:drift`, `execute sbom:download` |
+| `sbom_drift` |  |  |  |  |  |  | `list sbom_drift:component` |
+| `sbom_score` |  | ✓ |  |  |  |  |  |
+| `scs_auto_pr_config` |  | ✓ |  | ✓ |  |  |  |
+
+</details>
+
+<details>
+<summary><b>Security Testing Orchestration (<code>sto</code>)</b></summary>
+
+Security issues, issue filters, exemptions (create, bulk create, approve, reject, promote), remediation diffs, and per-execution scan results.
+
+| Noun | list | get | create | update | delete | execute | Variants |
+| ---- | :--: | :-: | :----: | :----: | :----: | :-----: | -------- |
+| `issue` | ✓ |  |  |  |  |  | `list issue:execution` |
+| `issue_filter` | ✓ |  |  |  |  |  |  |
+| `exemption` | ✓ |  | ✓ |  | ✓ |  | `execute exemption:approve`, `execute exemption:promote`, `execute exemption:reject`, `create exemption:bulk` |
+| `remediation_diff` | ✓ |  |  |  |  |  |  |
+| `execution_step` |  |  |  |  |  |  | `list execution_step:scan` |
 
 </details>
 
