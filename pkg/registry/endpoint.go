@@ -339,6 +339,10 @@ func RunEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (any, error) {
 
 	exprEnv := exprenv.Make(ctx)
 
+	if err := checkNotFound(ctx, ep, result, exprEnv); err != nil {
+		return nil, err
+	}
+
 	// list_transform_fn is checked before the nil-result guard: a command that declares it
 	// is unconditionally list-shaped, so even a nil/empty response must
 	// go through the transform fn (to render as an empty list) rather than fall into the
@@ -421,6 +425,27 @@ func RunEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (any, error) {
 	}
 
 	return result, RenderSingleItem(ctx, ep, result)
+}
+
+func checkNotFound(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, result any, exprEnv map[string]any) error {
+	if ep.NotFoundExpr == "" {
+		return nil
+	}
+	v, err := exprenv.EvalExprAnyErr(exprenv.WithIt(exprEnv, result), ep.NotFoundExpr)
+	if err != nil {
+		return fmt.Errorf("not_found_expr: %w", err)
+	}
+	notFound, ok := v.(bool)
+	if !ok {
+		return fmt.Errorf("not_found_expr: expression returned %T, want bool", v)
+	}
+	if !notFound {
+		return nil
+	}
+	if ctx.Id == "" {
+		return fmt.Errorf("%s not found", ctx.Noun)
+	}
+	return fmt.Errorf("%s %s not found", ctx.Noun, ctx.Id)
 }
 
 // RenderSingleItem renders a single "get"-shaped result according to ep's field/text-formatter
