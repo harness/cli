@@ -786,6 +786,33 @@ func TestCallEndpointFull_GetThenPutYAMLString_UnparseableYAMLSendsNoPut(t *test
 	}
 }
 
+func TestCallEndpointFull_GetThenPut_FailingBodyParamSendsNoPut(t *testing.T) {
+	reg := New()
+	if err := reg.RegisterNoun(spec.NounDef{
+		Noun:   "widget",
+		Fields: []spec.FieldDef{{ID: "name", Expr: "it.name", MutablePath: "name"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv, caps := sequenceServer(t, []string{`{"name":"old"}`, `{}`})
+	ctx := testCtx(srv.URL, nil)
+	ctx.Noun = "widget"
+	ctx.Id = "w1"
+	ctx.SetArgs = map[string]string{"name": "new"}
+	ctx.FlagValues = map[string]any{"savings": "abc"}
+	ctx.Resolver = reg
+	ep := &spec.EndpointSpec{
+		Path: "/widgets/w1", Method: "PUT", UpdateStrategy: spec.UpdateStrategyGetThenPut,
+		BodyParams: map[string]string{"savings": `float(flags.savings)`},
+	}
+	if _, _, err := callEndpointFull(ctx, ep, nil); err == nil || !strings.Contains(err.Error(), `body_params["savings"]`) {
+		t.Fatalf("expected body_params error, got: %v", err)
+	}
+	if len(*caps) != 1 {
+		t.Fatalf("expected only the GET, got %d calls", len(*caps))
+	}
+}
+
 func TestCallEndpointFull_GetThenPutYamlEnvelope(t *testing.T) {
 	getResp := `{"data":{"yaml":"service:\n  name: old\n  identifier: s1\n  description: d\n  pollInterval: 1000000\n"}}`
 	reg := New()
@@ -1041,6 +1068,46 @@ func TestCallEndpointFull_Priority2_SetFields(t *testing.T) {
 				t.Fatalf("method = %q, want POST", cap.method)
 			}
 			tc.checkBody(t, bodyMap(t, cap.body))
+		})
+	}
+}
+
+func TestCallEndpointFull_FailingCreateBodyInitSendsNothing(t *testing.T) {
+	failing := map[string]string{"savings": `float("abc")`}
+	tests := []struct {
+		name string
+		ep   *spec.EndpointSpec
+		file string
+	}{
+		{
+			name: "set_fields",
+			ep:   &spec.EndpointSpec{Path: "/widgets", Method: "POST", CreateStrategy: spec.CreateStrategySetFields, CreateBodyInit: failing},
+		},
+		{
+			name: "file_body",
+			ep:   &spec.EndpointSpec{Path: "/widgets", Method: "POST", FileBody: spec.FileBodyOptional, CreateBodyInit: failing},
+			file: `{"name":"svc"}`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, cap := captureServer(t, `{}`)
+			flags := map[string]any(nil)
+			if tc.file != "" {
+				flags = map[string]any{"file": tempFile(t, tc.file, ".json")}
+			}
+			ctx := testCtx(srv.URL, flags)
+			ctx.Noun = "widget"
+			ctx.SetArgs = map[string]string{"name": "w"}
+			ctx.Resolver = testNounRegistry(t)
+
+			_, _, err := callEndpointFull(ctx, tc.ep, nil)
+			if err == nil || !strings.Contains(err.Error(), `create_body_init["savings"]`) {
+				t.Fatalf("err = %v, want create_body_init error naming savings", err)
+			}
+			if cap.method != "" {
+				t.Errorf("request was sent (%s) despite the failing create_body_init", cap.method)
+			}
 		})
 	}
 }
