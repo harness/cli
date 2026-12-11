@@ -17,6 +17,7 @@ with a single consistent grammar.
 [Grammar](#-grammar) ·
 [Discovery](#-discovery) ·
 [Commands](#-commands) ·
+[Command Reference](https://github.com/harness/cli/wiki/Command-Reference) ·
 [Output](#-output-formats) ·
 [Configuration](#-configuration) ·
 [Contributing](#-contributing)
@@ -385,10 +386,36 @@ Legend used in the tables below:
 
 > [!NOTE]
 > All `list` commands support paging (`--limit`, `--offset`, `--all`, `--count`).
-> The full per-command list with descriptions lives in the [Command Reference wiki](https://github.com/harness/cli/wiki/Command-Reference). Run `harness list noun --matrix` for the live noun × verb matrix.
+> The full per-command list with descriptions lives in the [Command Reference](https://github.com/harness/cli/wiki/Command-Reference). Run `harness list noun --matrix` for the live noun × verb matrix.
 
-<details open>
-<summary><b>Core & Discovery</b></summary>
+### Modules
+
+Jump straight to a module reference:
+
+| Module |
+| ------ |
+| [Core & Discovery](#module-core) |
+| [Platform / Access Control](#module-platform) |
+| [Pipelines / CI · CD](#module-pipeline) |
+| [CD (Deployment)](#module-cd) |
+| [Code (Repositories & Pull Requests)](#module-code) |
+| [Artifact Registry (`har`) — external module](#module-har) |
+| [Infrastructure as Code Management (`iacm`)](#module-iacm) |
+| [GitOps (`gitops`)](#module-gitops) |
+| [Resilience Testing (`rt`)](#module-rt) |
+| [Feature Management & Experimentation (`fme`)](#module-fme) |
+| [Governance (OPA policies)](#module-governance) |
+| [Audit Trail](#module-audit) |
+| [CI pipeline-step helpers (`ci`)](#module-ci) |
+| [Test Intelligence (`ti`) — plugin](#module-ti) |
+| [Cloud Cost Management (`ccm`)](#module-ccm) |
+| [Supply Chain Security (`scs`)](#module-scs) |
+| [Security Testing Orchestration (`sto`)](#module-sto) |
+| [Knowledge Graph & HQL](#module-kg) |
+
+<a id="module-core"></a>
+
+### Core & Discovery
 
 | Command              | Purpose                                                     |
 | -------------------- | ----------------------------------------------------------- |
@@ -413,10 +440,10 @@ Legend used in the tables below:
 | `list noun`          | Show all registered nouns (supports `--matrix`)             |
 | `get noun <noun>`    | Fields and commands for a specific noun                     |
 
-</details>
 
-<details open>
-<summary><b>Platform / Access Control</b></summary>
+<a id="module-platform"></a>
+
+### Platform / Access Control
 
 | Noun              | list | get | create | update | delete | execute |
 | ----------------- | :--: | :-: | :----: | :----: | :----: | :-----: |
@@ -440,10 +467,10 @@ Legend used in the tables below:
 
 `execute connector:test` runs a connectivity test against a configured connector.
 
-</details>
 
-<details open>
-<summary><b>Pipelines / CI · CD</b></summary>
+<a id="module-pipeline"></a>
+
+### Pipelines / CI · CD
 
 | Noun                      | list | get | create | update | delete | execute |
 | ------------------------- | :--: | :-: | :----: | :----: | :----: | :-----: |
@@ -474,10 +501,10 @@ Legend used in the tables below:
 
 `update trigger:enable` / `:disable` toggle a trigger; `update trigger` edits its YAML in place (`--set` / `--del`, or `-f`). `execute approval_instance:approve` / `:reject` action a manual approval; `execute execution:abort` / `:retry` control a running execution; `update template_version:set_stable` promotes a template version.
 
-</details>
 
-<details open>
-<summary><b>CD (Deployment)</b></summary>
+<a id="module-cd"></a>
+
+### CD (Deployment)
 
 | Noun               | list | get | create | update | delete |
 | ------------------ | :--: | :-: | :----: | :----: | :----: |
@@ -490,10 +517,10 @@ Legend used in the tables below:
 
 CD nouns are multi-level: pass `--level account|org|project` (with `--org` / `--project` as needed) to target a scope other than the profile default.
 
-</details>
 
-<details open>
-<summary><b>Code (Repositories & Pull Requests)</b></summary>
+<a id="module-code"></a>
+
+### Code (Repositories & Pull Requests)
 
 | Noun                    | list | get | create | update | delete | execute | pull |
 | ----------------------- | :--: | :-: | :----: | :----: | :----: | :-----: | :--: |
@@ -555,10 +582,10 @@ harness list pr_suggested_label <repo>/<pr>     # AI-suggested labels
 harness list pr_success_criterion <repo>/<pr>   # AI review success-criteria checks
 ```
 
-</details>
 
-<details open>
-<summary><b>Artifact Registry (<code>har</code>) — external module</b></summary>
+<a id="module-har"></a>
+
+### Artifact Registry (`har`) — external module
 
 The `har` binary ships alongside `harness` in the default bundle. It manages registries, artifacts, and versions across every major package format.
 
@@ -593,10 +620,10 @@ push artifact:cargo       push artifact:go
 
 `execute artifact:download --registry <reg> --regex <pattern> --dest <dir>` downloads matching artifact paths (supports `--dry-run`, `--flatten`, `--overwrite`).
 
-</details>
 
-<details open>
-<summary><b>Infrastructure as Code Management (<code>iacm</code>)</b></summary>
+<a id="module-iacm"></a>
+
+### Infrastructure as Code Management (`iacm`)
 
 | Noun              | list | get | execute |
 | ----------------- | :--: | :-: | :-----: |
@@ -609,10 +636,10 @@ push artifact:cargo       push artifact:go
 
 `execute workspace` runs plans/applies/destroys against a Terraform/OpenTofu workspace.
 
-</details>
 
-<details open>
-<summary><b>GitOps (<code>gitops</code>)</b></summary>
+<a id="module-gitops"></a>
+
+### GitOps (`gitops`)
 
 Argo CD–backed GitOps: agents, applications, destination clusters, source repositories, and ApplicationSets. Compound IDs use `<agent>/<name>` or `<agent>/<uuid>` for ApplicationSets.
 
@@ -629,10 +656,10 @@ Argo CD–backed GitOps: agents, applications, destination clusters, source repo
 
 `create gitops_agent` registers the agent in Harness only — run `execute gitops_agent:install <id>` afterward to fetch Helm values or a kubectl manifest (the CLI does not install into your cluster). `execute gitops_application:sync` / `:refresh` reconcile application state from Git.
 
-</details>
 
-<details open>
-<summary><b>Resilience Testing (<code>rt</code>)</b></summary>
+<a id="module-rt"></a>
+
+### Resilience Testing (`rt`)
 
 Run JMeter, Locust, and k6 load tests against your services. A **loadtest** is a reusable definition; `execute loadtest <id> --follow` starts a run and streams until it finishes.
 
@@ -664,10 +691,10 @@ Run JMeter, Locust, and k6 load tests against your services. A **loadtest** is a
 
 `create loadtest <id> -f test.yaml` is the usual path — every tool type requires a `toolConfig` block. Override runtime variables per run with `--set targetUsers=50` on `execute loadtest`.
 
-</details>
 
-<details open>
-<summary><b>Feature Management & Experimentation (<code>fme</code>)</b></summary>
+<a id="module-fme"></a>
+
+### Feature Management & Experimentation (`fme`)
 
 Manage feature flags, segments, metrics, and their per-environment definitions. Segments require `--segment-type STANDARD|LARGE|RULE_BASED`, and `--env` takes the environment ID (not the name) shown by `list fme_environment`. `create feature_flag:definition` takes its body from `-f`, and `create segment:definition` takes `--description`; neither supports `--set`.
 
@@ -693,10 +720,10 @@ harness create segment my-seg --segment-type STANDARD --traffic-type user
 harness create segment:definition my-seg --env <env-id> --description "initial"
 ```
 
-</details>
 
-<details open>
-<summary><b>Governance (OPA policies)</b></summary>
+<a id="module-governance"></a>
+
+### Governance (OPA policies)
 
 | Noun                | list | get | create | update | delete |
 | ------------------- | :--: | :-: | :----: | :----: | :----: |
@@ -704,10 +731,10 @@ harness create segment:definition my-seg --env <env-id> --description "initial"
 | `policy_set`        |  ✓   |  ✓  |   S    |  GTP   |   ✓    |
 | `policy_evaluation` |  ✓   |     |        |        |        |
 
-</details>
 
-<details open>
-<summary><b>Audit Trail</b></summary>
+<a id="module-audit"></a>
+
+### Audit Trail
 
 | Noun          | list | get |
 | ------------- | :--: | :-: |
@@ -715,12 +742,12 @@ harness create segment:definition my-seg --env <env-id> --description "initial"
 
 Filter with `--from` and `--to` for a specific time window.
 
-</details>
 
-<details>
-<summary><b>CI pipeline-step helpers (<code>ci</code>)</b></summary>
+<a id="module-ci"></a>
 
-Commands meant to run inside a Harness pipeline step.
+### CI pipeline-step helpers (`ci`)
+
+Commands meant to run inside a Harness pipeline step; they replace the matching `hcli` commands (see [Migrate hcli commands to harness cli](https://github.com/harness/cli/wiki/Migrate-hcli-commands-to-harness-cli)).
 
 | Command | Purpose |
 | ------- | ------- |
@@ -733,10 +760,10 @@ Commands meant to run inside a Harness pipeline step.
 | `push pipeline_artifact <source>...` | Push files to the pipeline's artifact version in Harness Artifact Registry |
 | `pull pipeline_artifact <path-in-version>` | Pull one artifact file back out of Harness Artifact Registry |
 
-</details>
 
-<details>
-<summary><b>Test Intelligence (<code>ti</code>) — plugin</b></summary>
+<a id="module-ti"></a>
+
+### Test Intelligence (`ti`) — plugin
 
 Test Intelligence ships as the separate `harness-ti` plugin (repo `cli-plugin-hcli`). Install it with `harness install plugin` (see `harness install plugin --help`). Most commands run inside a Harness CI step, which injects the TI endpoint and token.
 
@@ -759,10 +786,10 @@ harness push test_report --files "target/surefire-reports/*.xml"
 harness update test-marking --class-name com.acme.FooTest --test-name testBar --quarantine true
 ```
 
-</details>
 
-<details>
-<summary><b>Cloud Cost Management (<code>ccm</code>)</b></summary>
+<a id="module-ccm"></a>
+
+### Cloud Cost Management (`ccm`)
 
 Perspectives, reports, budgets, cost categories, unit metrics, anomalies, savings recommendations (with Jira / ServiceNow tickets), commitment analysis, and AI budgets.
 
@@ -789,10 +816,10 @@ Perspectives, reports, budgets, cost categories, unit metrics, anomalies, saving
 | `ai_budget` | ✓ | ✓ | ✓ | ✓ | ✓ |  | `get ai_budget:overview`, `list ai_budget:mine` |
 | `ai_budget_override_request` | ✓ | ✓ | ✓ |  |  |  | `list ai_budget_override_request:inbox`, `execute ai_budget_override_request:approve`, `execute ai_budget_override_request:reject` |
 
-</details>
 
-<details>
-<summary><b>Supply Chain Security (<code>scs</code>)</b></summary>
+<a id="module-scs"></a>
+
+### Supply Chain Security (`scs`)
 
 Scanned artifacts, custody events, OSS risk, SBOMs (download, score, drift), components, remediation PRs, and BOM enforcement.
 
@@ -814,10 +841,10 @@ Scanned artifacts, custody events, OSS risk, SBOMs (download, score, drift), com
 | `sbom_score` |  | ✓ |  |  |  |  |  |
 | `scs_auto_pr_config` |  | ✓ |  | ✓ |  |  |  |
 
-</details>
 
-<details>
-<summary><b>Security Testing Orchestration (<code>sto</code>)</b></summary>
+<a id="module-sto"></a>
+
+### Security Testing Orchestration (`sto`)
 
 Security issues, issue filters, exemptions (create, bulk create, approve, reject, promote), remediation diffs, and per-execution scan results.
 
@@ -829,10 +856,10 @@ Security issues, issue filters, exemptions (create, bulk create, approve, reject
 | `remediation_diff` | ✓ |  |  |  |  |  |  |
 | `execution_step` |  |  |  |  |  |  | `list execution_step:scan` |
 
-</details>
 
-<details>
-<summary><b>Knowledge Graph & HQL</b></summary>
+<a id="module-kg"></a>
+
+### Knowledge Graph & HQL
 
 | Noun                | list | get | execute |
 | ------------------- | :--: | :-: | :-----: |
@@ -851,7 +878,6 @@ HQL is Harness's graph query language over the unified schema. Run `execute hql:
 harness execute hql:run --query 'find entity "platform:project" | select { * } | limit 10'
 ```
 
-</details>
 
 ---
 
