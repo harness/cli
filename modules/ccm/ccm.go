@@ -50,6 +50,9 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterQueryParamsFn(recommendationDetailQueryFnID, recommendationDetailQuery)
 	reg.RegisterEndpointValidatorFn(recommendationNumbersValidID, recommendationNumbers)
 	reg.RegisterWorkflow(detailsWorkflowID, detailsWorkflow)
+	reg.RegisterEndpointValidatorFn(aiBudgetAmountsValidatorID, aiBudgetAmounts)
+	reg.RegisterWorkflow(aiBudgetApproveWorkflowID, aiBudgetReview("approve"))
+	reg.RegisterWorkflow(aiBudgetRejectWorkflowID, aiBudgetReview("reject"))
 }
 
 func budgetUpdateBody(_ *cmdctx.Ctx, body any) (any, error) {
