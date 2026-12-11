@@ -385,7 +385,7 @@ Legend used in the tables below:
 
 > [!NOTE]
 > All `list` commands support paging (`--limit`, `--offset`, `--all`, `--count`).
-> The full per-command list with descriptions lives in the [Command Reference wiki](https://github.com/harness/cli/wiki/Command-Reference)). Run `harness list noun --matrix` for the live noun × verb matrix.
+> The full per-command list with descriptions lives in the [Command Reference wiki](https://github.com/harness/cli/wiki/Command-Reference). Run `harness list noun --matrix` for the live noun × verb matrix.
 
 <details open>
 <summary><b>Core & Discovery</b></summary>
