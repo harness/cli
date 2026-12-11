@@ -228,6 +228,13 @@ nouns:
       - id: days
         expr: len(it.costPerDay ?? [])
 
+  - noun: ccm_commitment
+    short_desc: Reserved instance and savings plan coverage, savings, utilisation and spend for an AWS service.
+    noun_aliases: [ccm_commitments]
+    fields:
+      - id: data
+        expr: it
+
   - noun: ccm_budget
     short_desc: A spend target for a perspective, with alert thresholds that fire as cost approaches it.
     noun_aliases: [ccm_budgets]
@@ -3734,3 +3741,89 @@ commands:
       item_expr: '{}'
       fields_subset: []
       text_header: "\nDeleted override {{ctx.id}}\n"
+
+  - command: get ccm_commitment:coverage
+    verb: get
+    noun: ccm_commitment
+    noun_variant: coverage
+    no_id: true
+    short: "Commitment coverage of compute spend: harness get ccm_commitment:coverage --start-date 2026-11-01 --end-date 2026-11-30"
+    long: |
+      Dates are YYYY-MM-DD. Default window: the last 30 days. Accounts without an AWS
+      connector that has commitment orchestration enabled return empty data.
+    handler_type: endpoint
+    flags:
+      - name: start-date
+        description: "Window start, YYYY-MM-DD. Default: 30 days ago"
+      - name: end-date
+        description: "Window end, YYYY-MM-DD. Default: today"
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: cloud-account-id
+        is_multi: true
+        comma_separated: true
+        description: Only these AWS account ids (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/compute_coverage
+      query_params:
+        start_date: 'flags["start-date"] != "" ? flags["start-date"] : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-date"] != "" ? flags["end-date"] : now().Format("2006-01-02")'
+      body_params:
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+      item_expr: it.response
+
+  - command: get ccm_commitment:savings
+    verb: get
+    noun: ccm_commitment
+    noun_variant: savings
+    no_id: true
+    short: "Savings from commitments: harness get ccm_commitment:savings --start-date 2026-11-01 --end-date 2026-11-30"
+    long: |
+      Dates are YYYY-MM-DD. Default window: the last 30 days. Accounts without an AWS
+      connector that has commitment orchestration enabled return empty data.
+    handler_type: endpoint
+    flags:
+      - name: start-date
+        description: "Window start, YYYY-MM-DD. Default: 30 days ago"
+      - name: end-date
+        description: "Window end, YYYY-MM-DD. Default: today"
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: cloud-account-id
+        is_multi: true
+        comma_separated: true
+        description: Only these AWS account ids (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/savings
+      query_params:
+        start_date: 'flags["start-date"] != "" ? flags["start-date"] : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-date"] != "" ? flags["end-date"] : now().Format("2006-01-02")'
+      body_params:
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+      item_expr: it.response
