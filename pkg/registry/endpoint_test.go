@@ -2651,3 +2651,49 @@ func TestCallEndpointFull_UpdateBodyInit(t *testing.T) {
 		})
 	}
 }
+
+func TestRunEndpoint_NotFoundExpr(t *testing.T) {
+	const emptyAny = `it.data == nil || it.data == false || len(it.data) == 0`
+	tests := []struct {
+		name     string
+		resp     string
+		expr     string
+		wantErr  string
+		wantItem bool
+	}{
+		{name: "empty_list", resp: `{"data":[]}`, expr: `len(it.data) == 0`, wantErr: "widget w1 not found"},
+		{name: "false_data", resp: `{"data":false}`, expr: emptyAny, wantErr: "widget w1 not found"},
+		{name: "null_data", resp: `{"data":null}`, expr: emptyAny, wantErr: "widget w1 not found"},
+		{name: "found", resp: `{"data":[{"name":"w1"}]}`, expr: emptyAny, wantItem: true},
+		{name: "unset_keeps_silent_exit", resp: `{"data":[]}`},
+		{name: "failing_expr_is_not_a_not_found", resp: `{"data":false}`, expr: `len(it.data) == 0`, wantErr: "not_found_expr:"},
+		{name: "non_bool_expr", resp: `{"data":[]}`, expr: `it.data`, wantErr: "want bool"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := captureServer(t, tc.resp)
+			ctx := testCtx(srv.URL, nil)
+			ctx.Noun, ctx.Id = "widget", "w1"
+			out := outFile(t)
+			ctx.FormatFlags.OutFile = out
+			ep := &spec.EndpointSpec{Path: "/x", Method: "GET", ItemExpr: "it.data[0]", NotFoundExpr: tc.expr}
+
+			_, err := RunEndpoint(ctx, ep)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
+				}
+				if tc.name == "failing_expr_is_not_a_not_found" && strings.Contains(err.Error(), "w1 not found") {
+					t.Errorf("a failing expression was reported as not found: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := strings.Contains(readOut(t, out), "w1"); got != tc.wantItem {
+				t.Errorf("item rendered = %v, want %v (out: %q)", got, tc.wantItem, readOut(t, out))
+			}
+		})
+	}
+}
