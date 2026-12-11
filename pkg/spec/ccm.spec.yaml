@@ -59,6 +59,13 @@ help_text: |
   ignores one recommendation. Add resources with `update ccm_recommendation_ignore:add`
   and remove them with `update ccm_recommendation_ignore:remove`.
 
+  Commitments (`get ccm_commitment:coverage`, `:savings`, `:utilisation`,
+  `:analysis`) report AWS reserved instance and savings plan data for a date
+  window, from `--start-time` to `--end-time` (YYYY-MM-DD or RFC 3339, default the last 30
+  days). `:estimated_savings` estimates savings at a target coverage for one AWS
+  account. All need an AWS connector with commitment orchestration enabled;
+  otherwise they return empty data.
+
   ### Nouns
 
   {{nouns}}
@@ -227,6 +234,13 @@ nouns:
         expr: it.recommendationsCount
       - id: days
         expr: len(it.costPerDay ?? [])
+
+  - noun: ccm_commitment
+    short_desc: Reserved instance and savings plan coverage, savings, utilisation and spend for an AWS service.
+    noun_aliases: [ccm_commitments]
+    fields:
+      - id: data
+        expr: it
 
   - noun: ccm_budget
     short_desc: A spend target for a perspective, with alert thresholds that fire as cost approaches it.
@@ -3734,3 +3748,218 @@ commands:
       item_expr: '{}'
       fields_subset: []
       text_header: "\nDeleted override {{ctx.id}}\n"
+
+  - command: get ccm_commitment:coverage
+    verb: get
+    noun: ccm_commitment
+    noun_variant: coverage
+    no_id: true
+    short: "Commitment coverage of compute spend: harness get ccm_commitment:coverage --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
+      connector that has commitment orchestration enabled return empty data.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: cloud-account-id
+        is_multi: true
+        comma_separated: true
+        description: Only these AWS account ids (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/compute_coverage
+      validators_endpoint: [ccm_commitment_window]
+      query_params:
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
+      body_params:
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+      item_expr: it.response
+
+  - command: get ccm_commitment:savings
+    verb: get
+    noun: ccm_commitment
+    noun_variant: savings
+    no_id: true
+    short: "Savings from commitments: harness get ccm_commitment:savings --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
+      connector that has commitment orchestration enabled return empty data.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: cloud-account-id
+        is_multi: true
+        comma_separated: true
+        description: Only these AWS account ids (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/savings
+      validators_endpoint: [ccm_commitment_window]
+      query_params:
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
+      body_params:
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+      item_expr: it.response
+
+  - command: get ccm_commitment:utilisation
+    verb: get
+    noun: ccm_commitment
+    noun_variant: utilisation
+    no_id: true
+    short: "Utilisation of savings plans and reserved instances: harness get ccm_commitment:utilisation --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
+      connector that has commitment orchestration enabled return empty data.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: cloud-account-id
+        is_multi: true
+        comma_separated: true
+        description: Only these AWS account ids (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/commitment_utilisation
+      validators_endpoint: [ccm_commitment_window]
+      query_params:
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
+      body_params:
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
+      item_expr: it.response
+
+  - command: get ccm_commitment:analysis
+    verb: get
+    noun: ccm_commitment
+    noun_variant: analysis
+    no_id: true
+    short: "Spend breakdown by commitment type: harness get ccm_commitment:analysis --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
+      connector that has commitment orchestration enabled return empty data.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: cloud-account-id
+        is_multi: true
+        comma_separated: true
+        description: Only these AWS account ids (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v2/spend/detail
+      validators_endpoint: [ccm_commitment_window]
+      query_params:
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
+      body_params:
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+      item_expr: it.response
+
+  - command: get ccm_commitment:estimated_savings
+    verb: get
+    noun: ccm_commitment
+    noun_variant: estimated_savings
+    no_id: true
+    short: "Estimated savings at a target coverage: harness get ccm_commitment:estimated_savings --cloud-account-id <id> --target-coverage 70"
+    long: |
+      Estimates savings if the commitment coverage of one AWS account reached the target
+      percentage (0 to 100). Needs an AWS connector with commitment orchestration enabled.
+    handler_type: endpoint
+    flags:
+      - name: cloud-account-id
+        required: true
+        description: AWS account id to estimate for
+      - name: target-coverage
+        required: true
+        description: Target coverage percentage, 0 to 100
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+      - name: linked-account
+        is_multi: true
+        comma_separated: true
+        description: Only these linked accounts (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v2/setup/{{pathEscape(flags["cloud-account-id"])}}/estimated_savings
+      validators_endpoint: [ccm_commitment_coverage]
+      body_params:
+        target_coverage: 'float(flags["target-coverage"])'
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+        linked_accounts: 'len(flags["linked-account"]) > 0 ? flags["linked-account"] : nil'
+      item_expr: it.response

@@ -31,6 +31,8 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterBodyFn(groupAmountBodyFnID, groupAmountBody)
 	reg.RegisterBodyFn(costCategoryParentIdsBodyFnID, costCategoryParentIdsBody)
 	reg.RegisterEndpointValidatorFn(anomalyWindowValidatorID, anomalyWindow)
+	reg.RegisterEndpointValidatorFn(commitmentWindowValidatorID, commitmentWindow)
+	reg.RegisterEndpointValidatorFn(commitmentCoverageValidatorID, commitmentCoverage)
 	reg.RegisterEndpointValidatorFn(anomalyNumbersValidatorID, anomalyNumbers)
 	reg.RegisterEndpointValidatorFn(anomalyExistsValidatorID, anomalyExists)
 	reg.RegisterBodyFn(graphqlBodyFnID, graphqlBody)
