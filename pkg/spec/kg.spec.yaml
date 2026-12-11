@@ -134,6 +134,7 @@ commands:
         kind: flags.kind
         id: ctx.id
       item_expr: it.type.entity_type ?? it.type.event_type ?? it.type.metric_type ?? it.type.view_type ?? it.type.relationship_type ?? it.type.config_type ?? it
+      not_found_expr: it.type == nil
       fields_subset: [id, kind, name, description, field_count]
 
   # ── kg:queryable ──────────────────────────────────────────────────────────────

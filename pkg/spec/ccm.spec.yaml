@@ -1888,6 +1888,7 @@ commands:
       query_params:
         reportId: ctx.id
       item_expr: it.data[0]
+      not_found_expr: len(it.data ?? []) == 0
       yaml_pick_expr: it.data[0]
 
   - command: create perspective_report
@@ -2287,6 +2288,7 @@ commands:
       method: GET
       path: /ccm/api/business-mapping/{{ctx.id}}
       item_expr: it.resource
+      not_found_expr: it.resource == nil
       yaml_pick_expr: it.resource
       fields_subset: [id, name, bucket_names, shared_costs, unallocated, unallocated_label, data_sources, last_updated, last_updated_by]
 
@@ -2440,6 +2442,7 @@ commands:
       method: GET
       path: /ccm/api/budgetGroups/{{ctx.id}}
       item_expr: it.data
+      not_found_expr: it.data == nil
       yaml_pick_expr: it.data
       fields_subset: [id, name, period, amount, actual_cost, forecast_cost, cascade_type, children, parent_id, start_time, message]
 
@@ -2837,6 +2840,7 @@ commands:
       query_params:
         anomalyId: ctx.id
       item_expr: it.data
+      not_found_expr: it.data == nil
       fields_subset: [id, resource, info, cloud, perspective, perspective_id, time, end_time, actual, expected, anomalous_spend, anomalous_pct, status, feedback, criticality, score, duration, ongoing, details, comment]
 
   - command: get ccm_anomaly:summary
