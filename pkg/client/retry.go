@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/harness/cli/v3/pkg/hlog"
@@ -103,8 +104,9 @@ func shouldRetry(method string, resp *http.Response, err error, ctx context.Cont
 	return false
 }
 
-// transientNetworkError is true for timeouts, resets and refused connections, and false for a
-// host that does not exist, a bad proxy setting or a cancelled request, which a retry cannot fix.
+// transientNetworkError is true for timeouts and connection resets, and false for a refused
+// connection, a host that does not exist, a bad proxy setting or a cancelled request, which a
+// retry cannot fix.
 func transientNetworkError(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return false
@@ -112,13 +114,17 @@ func transientNetworkError(err error) bool {
 	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok {
 		return !dnsErr.IsNotFound
 	}
+	// A refused connection means a wrong URL or a server that is down; waiting does not help.
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return false
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
 		return true
 	}
-	// Dial, read and write failures (refused, reset, broken pipe). TLS and certificate errors are
+	// Dial, read and write failures (reset, broken pipe). TLS and certificate errors are
 	// not *net.OpError, so they are not retried.
 	if _, ok := errors.AsType[*net.OpError](err); ok {
 		return true

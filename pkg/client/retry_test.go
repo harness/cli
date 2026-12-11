@@ -147,8 +147,10 @@ func TestRetry_WriteTimeoutIsNotRetried(t *testing.T) {
 	}
 }
 
-func TestRetry_ConnectionRefusedRetriedForReads(t *testing.T) {
-	fastRetries(t)
+func TestRetry_ConnectionRefusedIsNotRetried(t *testing.T) {
+	old := retryBaseDelay
+	retryBaseDelay = time.Hour // a retry would wait for ages
+	defer func() { retryBaseDelay = old }()
 	srv := httptest.NewServer(http.NotFoundHandler())
 	url := srv.URL
 	srv.Close()
@@ -156,8 +158,36 @@ func TestRetry_ConnectionRefusedRetriedForReads(t *testing.T) {
 	if _, _, err := testClient(url).Get("/x", nil); err == nil {
 		t.Fatal("want a connection error")
 	}
-	if time.Since(start) < time.Millisecond {
-		t.Error("expected backoff waits between attempts")
+	if time.Since(start) > 5*time.Second {
+		t.Error("a refused connection was retried")
+	}
+}
+
+func TestRetry_ConnectionResetRetriedForReadsOnly(t *testing.T) {
+	fastRetries(t)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			conn.Close() // drop the connection without a response
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	if _, _, err := testClient(srv.URL).Get("/x", nil); err != nil {
+		t.Fatalf("a reset read should be retried: %v", err)
+	}
+	if calls.Load() != 2 {
+		t.Errorf("GET calls = %d, want 2", calls.Load())
+	}
+
+	calls.Store(0)
+	if _, _, err := testClient(srv.URL).Post("/x", nil, nil); err == nil {
+		t.Fatal("a reset write must not be replayed")
+	}
+	if calls.Load() != 1 {
+		t.Errorf("POST calls = %d, want 1", calls.Load())
 	}
 }
 
