@@ -91,7 +91,11 @@ func BuildRequest(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (*client.Request, erro
 		}
 		req.Body = body
 	case len(ep.BodyParams) > 0:
-		req.Body = buildBody(ep, exprEnv)
+		body, err := buildBody(ep, exprEnv)
+		if err != nil {
+			return nil, err
+		}
+		req.Body = body
 	}
 	if req.Body == nil && (method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch) {
 		// gRPC-gateway rejects POST/PUT/PATCH with no body; send empty object.
@@ -206,14 +210,18 @@ func evalRequestHeaders(ep *spec.EndpointSpec, exprEnv map[string]any) map[strin
 	return result
 }
 
-func buildBody(ep *spec.EndpointSpec, exprEnv map[string]any) map[string]any {
+func buildBody(ep *spec.EndpointSpec, exprEnv map[string]any) (map[string]any, error) {
 	body := make(map[string]any)
 	for dotPath, exprStr := range ep.BodyParams {
-		if result, ok := exprenv.EvalExprAny(exprEnv, exprStr); ok && result != nil {
+		result, err := exprenv.EvalExprAnyErr(exprEnv, exprStr)
+		if err != nil {
+			return nil, fmt.Errorf("body_params[%q]: %w", dotPath, err)
+		}
+		if result != nil {
 			setDotPath(body, dotPath, result)
 		}
 	}
-	return body
+	return body, nil
 }
 
 func setDotPath(m map[string]any, path string, val any) {
