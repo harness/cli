@@ -29,6 +29,8 @@ type telemetryMarker struct {
 }
 
 // writeTelemetryMarker is best-effort: telemetry must never fail an upload.
+// The marker is per step, so a step that uploads several times adds to the
+// count of the earlier uploads instead of replacing it.
 func writeTelemetryMarker(params *uploadParams, uploaded int) {
 	path := strings.TrimSpace(os.Getenv(telemetryFileEnv))
 	if path == "" || uploaded < 1 {
@@ -36,7 +38,7 @@ func writeTelemetryMarker(params *uploadParams, uploaded int) {
 	}
 	m := telemetryMarker{
 		Uploaded:    true,
-		ReportCount: uploaded,
+		ReportCount: uploaded + previousReportCount(path),
 		UploadedAt:  time.Now().UnixMilli(),
 		Provider:    strings.ToLower(params.provider),
 		Owner:       params.owner,
@@ -46,6 +48,18 @@ func writeTelemetryMarker(params *uploadParams, uploaded int) {
 	if err := writeMarkerFile(path, m); err != nil {
 		hlog.Warn("failed to write coverage telemetry marker", "path", path, "err", err)
 	}
+}
+
+func previousReportCount(path string) int {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	var prev telemetryMarker
+	if json.Unmarshal(data, &prev) != nil || prev.ReportCount < 0 {
+		return 0
+	}
+	return prev.ReportCount
 }
 
 func writeMarkerFile(path string, m telemetryMarker) error {
@@ -70,6 +84,11 @@ func writeMarkerFile(path string, m telemetryMarker) error {
 		return err
 	}
 	if err := tmp.Close(); err != nil {
+		return err
+	}
+	// The step container runs the CLI as root, but the lite-engine container
+	// reads the marker as the harness user, so the file must be world-readable.
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
