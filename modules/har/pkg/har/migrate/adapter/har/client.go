@@ -965,41 +965,46 @@ func (c *client) listArtifactFiles(
 	return allFiles, nil
 }
 
+// getRegistry finds the destination registry by its identifier through the v3 registries API,
+// searching the whole account like the v1 lookup it replaces.
 func (c *client) getRegistry(
 	ctx context.Context,
 	registry string,
 ) (types.RegistryInfo, error) {
 	page := int64(0)
 	size := int64(100)
+	scope := ar_v3.ListRegistriesV3ParamsScopeDescendants
 	for {
-		descendants := ar.GetAllRegistriesParamsScopeDescendants
-		response, err := c.apiClient.GetAllRegistriesWithResponse(ctx, c.accountID,
-			&ar.GetAllRegistriesParams{
-				Page:       &page,
-				Size:       &size,
-				SearchTerm: &registry,
-				Scope:      &descendants,
-			})
-		if err != nil || response.StatusCode() != http2.StatusOK {
+		response, err := c.v3Client.ListRegistriesV3WithResponse(ctx, &ar_v3.ListRegistriesV3Params{
+			AccountIdentifier: c.accountID,
+			SearchTerm:        &registry,
+			Scope:             &scope,
+			Page:              &page,
+			Size:              &size,
+		})
+		if err != nil {
 			return types.RegistryInfo{}, fmt.Errorf("failed to get registry: %w", err)
+		}
+		if response.StatusCode() != http2.StatusOK {
+			return types.RegistryInfo{}, types.NewStatusError(response.StatusCode(), "failed to get registry: %s",
+				response.Status())
 		}
 		data := response.JSON200
 		if data == nil {
 			return types.RegistryInfo{}, fmt.Errorf("failed to get data for registry: %s", response.Status())
 		}
-		registries := data.Data.Registries
 
-		for _, v := range registries {
-			if v.Identifier != registry {
+		for _, v := range data.Items {
+			if v.Name != registry {
 				continue
 			}
-			return types.RegistryInfo{
-				Type: string(v.Type),
-				URL:  v.Url,
-				Path: *v.Path,
-			}, nil
+			info := types.RegistryInfo{Type: string(v.Type), URL: v.Url}
+			if v.Path != nil {
+				info.Path = *v.Path
+			}
+			return info, nil
 		}
-		if len(registries) < int(size) || (nil != data.Data.PageCount && nil != data.Data.PageIndex && (*data.Data.PageIndex+1 >= *data.Data.PageCount)) {
+		if !data.HasMore {
 			break
 		}
 		page++
