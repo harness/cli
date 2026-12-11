@@ -4118,7 +4118,7 @@ commands:
         description: Only budgets whose name contains this text
       - name: folder
         description: Only budgets in this folder id
-      - name: sort-field
+      - name: sort
         description: Field to sort by (default name)
       - name: order
         description: "Sort direction: ASC, DESC"
@@ -4128,7 +4128,7 @@ commands:
       path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/list
       body_params:
         query: 'flags.search != "" ? flags.search : nil'
-        sort: 'flags["sort-field"] != "" || flags.order != "" ? {"field": flags["sort-field"] != "" ? flags["sort-field"] : "name", "type": flags.order != "" ? flags.order : "ASC"} : nil'
+        sort: 'flags.sort != "" || flags.order != "" ? {"field": flags.sort != "" ? flags.sort : "name", "type": flags.order != "" ? flags.order : "ASC"} : nil'
         filters: 'flags.folder != "" ? [{"field": "folder_id", "operator": "equals", "values": [flags.folder]}] : nil'
       items_expr: it.response.items
       paging:
@@ -4139,7 +4139,6 @@ commands:
         page_size_param: limit
         page_size_default: 10
         page_size_max: 100
-        page_base: 1
         total_expr: it.response.total
       columns: [id, name, period, amount, mode, subjects, pending_requests]
 
@@ -4233,7 +4232,7 @@ commands:
     flags:
       - name: status
         description: Only requests with this status, for example pending
-      - name: sort-field
+      - name: sort
         description: Field to sort by, for example created_at
       - name: order
         description: "Sort direction: ASC, DESC"
@@ -4243,7 +4242,7 @@ commands:
       method: POST
       path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/me/budgets/override/requests
       body_params:
-        sort: 'flags["sort-field"] != "" || flags.order != "" ? {"field": flags["sort-field"] != "" ? flags["sort-field"] : "created_at", "type": flags.order != "" ? flags.order : "DESC"} : nil'
+        sort: 'flags.sort != "" || flags.order != "" ? {"field": flags.sort != "" ? flags.sort : "created_at", "type": flags.order != "" ? flags.order : "DESC"} : nil'
         filters: 'flags.status != "" ? [{"field": "status", "operator": "equals", "values": [flags.status]}] : nil'
       items_expr: it.response.items
       paging:
@@ -4254,7 +4253,6 @@ commands:
         page_size_param: limit
         page_size_default: 10
         page_size_max: 100
-        page_base: 1
         total_expr: it.response.total
       columns: [id, budget_id, status, requested_amount, approved_amount, reason, created_at]
 
@@ -4268,7 +4266,7 @@ commands:
     flags:
       - name: status
         description: Only requests with this status, for example pending
-      - name: sort-field
+      - name: sort
         description: Field to sort by, for example created_at
       - name: order
         description: "Sort direction: ASC, DESC"
@@ -4278,9 +4276,9 @@ commands:
       method: POST
       path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.parentId)}}/override/requests
       body_params:
-        sort: 'flags["sort-field"] != "" || flags.order != "" ? {"field": flags["sort-field"] != "" ? flags["sort-field"] : "created_at", "type": flags.order != "" ? flags.order : "DESC"} : nil'
+        sort: 'flags.sort != "" || flags.order != "" ? {"field": flags.sort != "" ? flags.sort : "created_at", "type": flags.order != "" ? flags.order : "DESC"} : nil'
         filters: 'flags.status != "" ? [{"field": "status", "operator": "equals", "values": [flags.status]}] : nil'
-      items_expr: it.response.items
+      items_expr: concat(it.response.requests ?? [], it.response.history ?? [])
       paging:
         paging_strategy: page_index
         countable: true
@@ -4289,8 +4287,7 @@ commands:
         page_size_param: limit
         page_size_default: 10
         page_size_max: 100
-        page_base: 1
-        total_expr: it.response.total
+        total_expr: len(it.response.requests ?? []) + (it.response.total ?? 0)
       columns: [id, budget_id, status, requested_amount, approved_amount, reason, created_at]
 
   - command: get ai_budget_override_request
@@ -4307,12 +4304,13 @@ commands:
     verb: create
     noun: ai_budget_override_request
     fields_noun: ai_budget_override_result
-    short: "Ask for a higher ceiling on one of your budgets: harness create ai_budget_override_request --budget <budget_id> --amount 100 --reason <text>"
+    requires_id: true
+    id_formats: ["<budget_id>"]
+    short: "Ask for a higher ceiling on one of your budgets: harness create ai_budget_override_request <budget_id> --amount 100 --reason <text>"
+    long: |
+      <budget_id> is a budget that applies to you; see harness list ai_budget:mine.
     handler_type: endpoint
     flags:
-      - name: budget
-        required: true
-        description: Id of the budget that applies to you (see harness list ai_budget:mine)
       - name: amount
         required: true
         description: The ceiling you are asking for
@@ -4322,8 +4320,9 @@ commands:
     endpoint:
       method: POST
       path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/me/budgets/override/request
+      validators_endpoint: [ccm_ai_budget_amounts]
       body_params:
-        policy_id: flags.budget
+        policy_id: ctx.ids.budget_id
         amount: float(flags.amount)
         reason: flags.reason
       item_expr: it.response
@@ -4336,13 +4335,15 @@ commands:
     short: "Approve an override request: harness execute ai_budget_override_request:approve <budget_id>/<request_id> --approved-amount 100"
     long: |
       Without --approved-amount the amount that was asked for is approved.
-    handler_type: endpoint
+    handler_type: workflow
+    workflow_id: ccm_ai_budget_approve
     flags:
       - name: approved-amount
         description: Ceiling to grant, when different from the amount requested
     endpoint:
       method: POST
       path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.ids.budget_id)}}/override/requests/review
+      validators_endpoint: [ccm_ai_budget_amounts]
       body_params:
         items: 'flags["approved-amount"] != "" ? [{"request_id": ctx.ids.request_id, "action": "approve", "approved_amount": float(flags["approved-amount"])}] : [{"request_id": ctx.ids.request_id, "action": "approve"}]'
       item_expr: 'it.response.results[0].request ?? it.response.results[0]'
@@ -4354,7 +4355,8 @@ commands:
     noun_variant: reject
     id_formats: ["<budget_id>/<request_id>"]
     short: "Reject an override request: harness execute ai_budget_override_request:reject <budget_id>/<request_id>"
-    handler_type: endpoint
+    handler_type: workflow
+    workflow_id: ccm_ai_budget_reject
     endpoint:
       method: POST
       path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.ids.budget_id)}}/override/requests/review
