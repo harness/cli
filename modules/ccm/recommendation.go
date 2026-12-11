@@ -300,3 +300,64 @@ func recommendationIgnoreBody(ctx *cmdctx.Ctx) (any, error) {
 	}
 	return body, nil
 }
+
+// The preference GET returns applied presets as full objects under appliedRecommendationPresets,
+// but PUT takes recommendationPresets as a type -> preset id map and ignores the former.
+func recommendationPreferenceBody(_ *cmdctx.Ctx, body any) (any, error) {
+	m, ok := body.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("preference body is %T, want an object", body)
+	}
+	applied, _ := m["appliedRecommendationPresets"].(map[string]any)
+	ids := make(map[string]any, len(applied))
+	for resourceType, v := range applied {
+		switch p := v.(type) {
+		case map[string]any:
+			if id, ok := p["uuid"].(string); ok && id != "" {
+				ids[resourceType] = id
+			}
+		case string:
+			ids[resourceType] = p
+		}
+	}
+	delete(m, "appliedRecommendationPresets")
+	m["recommendationPresets"] = ids
+	return m, nil
+}
+
+// parseCloudAccounts reads repeated --account flags given as <id> or <id>=<name>.
+func parseCloudAccounts(values []string) ([]map[string]string, error) {
+	accounts := make([]map[string]string, 0, len(values))
+	for _, v := range values {
+		id, name, _ := strings.Cut(v, "=")
+		if id == "" {
+			return nil, fmt.Errorf("--account %q: want <id> or <id>=<name>", v)
+		}
+		if name == "" {
+			name = id
+		}
+		accounts = append(accounts, map[string]string{"id": id, "name": name})
+	}
+	if len(accounts) == 0 {
+		return nil, fmt.Errorf("give at least one --account")
+	}
+	return accounts, nil
+}
+
+func accountOverrideCreateBody(ctx *cmdctx.Ctx) (any, error) {
+	accounts, err := parseCloudAccounts(cmdctx.GetStringSlice(ctx.FlagValues, "account"))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"accountId":     ctx.Auth.AccountID,
+		"resourceType":  cmdctx.GetString(ctx.FlagValues, "resource-type"),
+		"presetId":      cmdctx.GetString(ctx.FlagValues, "preset"),
+		"cloudAccounts": accounts,
+	}, nil
+}
+
+// The update call takes the full account set as a bare array and replaces what is stored.
+func accountOverrideUpdateBody(ctx *cmdctx.Ctx) (any, error) {
+	return parseCloudAccounts(cmdctx.GetStringSlice(ctx.FlagValues, "account"))
+}
