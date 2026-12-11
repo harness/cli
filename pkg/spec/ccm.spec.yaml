@@ -59,6 +59,13 @@ help_text: |
   ignores one recommendation. Add resources with `update ccm_recommendation_ignore:add`
   and remove them with `update ccm_recommendation_ignore:remove`.
 
+  Commitments (`get ccm_commitment:coverage`, `:savings`, `:utilisation`,
+  `:analysis`) report AWS reserved instance and savings plan data for a date
+  window, from `--start-date` to `--end-date` (YYYY-MM-DD, default the last 30
+  days). `:estimated_savings` estimates savings at a target coverage for one AWS
+  account. All need an AWS connector with commitment orchestration enabled;
+  otherwise they return empty data.
+
   ### Nouns
 
   {{nouns}}
@@ -3907,4 +3914,47 @@ commands:
         regions: 'len(flags.region) > 0 ? flags.region : nil'
         cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
         instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+      item_expr: it.response
+
+  - command: get ccm_commitment:estimated_savings
+    verb: get
+    noun: ccm_commitment
+    noun_variant: estimated_savings
+    no_id: true
+    short: "Estimated savings at a target coverage: harness get ccm_commitment:estimated_savings --cloud-account-id <id> --target-coverage 70"
+    long: |
+      Estimates savings if the commitment coverage of one AWS account reached the target
+      percentage (0 to 100). Needs an AWS connector with commitment orchestration enabled.
+    handler_type: endpoint
+    flags:
+      - name: cloud-account-id
+        required: true
+        description: AWS account id to estimate for
+      - name: target-coverage
+        required: true
+        description: Target coverage percentage, 0 to 100
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+      - name: linked-account
+        is_multi: true
+        comma_separated: true
+        description: Only these linked accounts (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v2/setup/{{pathEscape(flags["cloud-account-id"])}}/estimated_savings
+      body_params:
+        target_coverage: 'float(flags["target-coverage"])'
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+        linked_accounts: 'len(flags["linked-account"]) > 0 ? flags["linked-account"] : nil'
       item_expr: it.response
