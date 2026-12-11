@@ -262,7 +262,7 @@ func (c *Client) DoRequest(r Request) (any, http.Header, error) {
 	}
 
 	start := time.Now()
-	resp, err := DoWithProxyCheck(c.http, req)
+	resp, err := sendWithRetry(c.http, req)
 	elapsed := time.Since(start).Milliseconds()
 	if err != nil {
 		nerr := networkError(err, c.resolved.APIUrl)
@@ -316,7 +316,7 @@ func (c *Client) DoRaw(r Request) (*http.Response, error) {
 	if err := c.previewRequest(req); err != nil {
 		return nil, err
 	}
-	resp, err := DoWithProxyCheck(c.http, req)
+	resp, err := sendWithRetry(c.http, req)
 	if err != nil {
 		nerr := networkError(err, c.resolved.APIUrl)
 		hlog.Info(r.Method+" "+u.Path, "error", nerr)

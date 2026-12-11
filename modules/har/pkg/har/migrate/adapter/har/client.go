@@ -44,22 +44,30 @@ func (t *xAPIKeyTransport) RoundTrip(req *http2.Request) (*http2.Response, error
 }
 
 const (
-	v1RequestTimeout = 20 * time.Second
+	// v1RequestTimeout bounds one attempt of a v1 call. The registry lookup searches the whole
+	// account, which can take more than 20s on a large one.
+	v1RequestTimeout = 60 * time.Second
 	// A files listing page of a large registry can outlast a v1 call.
 	v3RequestTimeout = 60 * time.Second
 )
 
+// retryWaitMax caps one wait between attempts. The backoff draws a jitter up to this value and scales
+// it by the attempt number, so the old one-minute cap meant waits of several minutes. A variable so
+// tests can shorten it.
+var retryWaitMax = 5 * time.Second
+
+// retryingHTTPClient retries transient failures. The timeout applies to each attempt: set on the
+// outer client it would cover every retry together, so one slow response used up the whole budget
+// and was never retried. Only read calls (the registry, artifact, version and file listings) use it.
 func retryingHTTPClient(timeout time.Duration) *http2.Client {
 	rc := retryablehttp.NewClient()
 	rc.RetryMax = 5
 	rc.RetryWaitMin = 200 * time.Millisecond
-	rc.RetryWaitMax = 1 * time.Minute
+	rc.RetryWaitMax = retryWaitMax
 	rc.Backoff = retryablehttp.RateLimitLinearJitterBackoff
 	rc.Logger = nil
-
-	std := rc.StandardClient() // returns *http.Client using a retrying RoundTripper
-	std.Timeout = timeout
-	return std
+	rc.HTTPClient.Timeout = timeout
+	return rc.StandardClient() // returns *http.Client using a retrying RoundTripper
 }
 
 // newClient constructs a har client
@@ -980,8 +988,12 @@ func (c *client) getRegistry(
 				SearchTerm: &registry,
 				Scope:      &descendants,
 			})
-		if err != nil || response.StatusCode() != http2.StatusOK {
+		if err != nil {
 			return types.RegistryInfo{}, fmt.Errorf("failed to get registry: %w", err)
+		}
+		if response.StatusCode() != http2.StatusOK {
+			return types.RegistryInfo{}, types.NewStatusError(response.StatusCode(), "failed to get registry: %s",
+				response.Status())
 		}
 		data := response.JSON200
 		if data == nil {
