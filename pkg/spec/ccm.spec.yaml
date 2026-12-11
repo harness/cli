@@ -247,28 +247,72 @@ nouns:
     noun_aliases: [ai_budgets]
     fields:
       - id: id
-        expr: it.id ?? it.policyId ?? it.policy_id ?? it.budgetId ?? it.budget_id
+        expr: it.id
       - id: name
-        expr: it.name ?? it.policy.name
+        expr: it.name
         width_max: 50
+      - id: period
+        expr: it.period?.period ?? it.document?.spec?.period
+      - id: amount
+        expr: it.totalPeriodBudget ?? it.document?.spec?.amount
+      - id: mode
+        expr: it.document?.spec?.mode
+      - id: subjects
+        expr: it.totalSubjects ?? len(it.document?.subjects?.users ?? [])
+      - id: pending_requests
+        label: Pending Requests
+        expr: it.pendingRequestsCount
+      - id: blocked
+        expr: it.blockedCount
       - id: folder_id
         label: Folder ID
-        expr: it.folderId ?? it.folder_id
-      - id: status
-        expr: it.status
-      - id: period
-        expr: it.period ?? it.spec.period
-      - id: amount
-        expr: it.amount ?? it.spec.amount
-      - id: mode
-        expr: it.mode ?? it.spec.mode
+        expr: it.folderId
+      - id: created_at
+        label: Created At
+        expr: it.createdAt
+      - id: updated_at
+        label: Updated At
+        expr: it.updatedAt
 
   - noun: ai_budget_overview
     short_desc: Usage against an AI budget.
     noun_aliases: [ai_budget_overviews]
     fields:
-      - id: data
-        expr: it
+      - id: id
+        expr: it.policyId
+      - id: name
+        expr: it.policyName
+      - id: period
+        expr: it.period.period
+      - id: period_start
+        label: Period Start
+        expr: it.period.range.start
+      - id: period_end
+        label: Period End
+        expr: it.period.range.end
+      - id: budget
+        expr: it.totalPeriodBudget
+      - id: spend
+        expr: it.cumulativeSpend
+      - id: spend_percent
+        label: Spend %
+        expr: it.spendPercent
+      - id: subjects
+        expr: it.totalSubjects
+      - id: good
+        label: Users On Track
+        expr: it.userHealth.good
+      - id: at_risk
+        label: Users At Risk
+        expr: it.userHealth.atRisk
+      - id: over_budget
+        label: Users Over Budget
+        expr: it.userHealth.overBudget
+      - id: pending_requests
+        label: Pending Requests
+        expr: it.pendingRequestsCount
+      - id: blocked
+        expr: it.blockedCount
 
   - noun: ccm_budget
     short_desc: A spend target for a perspective, with alert thresholds that fire as cost approaches it.
@@ -4025,7 +4069,7 @@ commands:
         page_size_max: 100
         page_base: 1
         total_expr: it.response.total
-      columns: [id, name, status, period, amount, folder_id]
+      columns: [id, name, period, amount, mode, subjects, pending_requests]
 
   - command: get ai_budget
     verb: get
@@ -4035,6 +4079,7 @@ commands:
     endpoint:
       path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.id)}}
       item_expr: it.response
+      fields_subset: [id, name, period, amount, mode, subjects, created_at, updated_at]
 
   - command: get ai_budget:overview
     verb: get
@@ -4070,3 +4115,39 @@ commands:
       path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.id)}}
       item_expr: it
       text_header: "\nDeleted AI budget {{ctx.id}}\n"
+
+  - command: create ai_budget
+    verb: create
+    noun: ai_budget
+    short: "Create an AI budget from a file: harness create ai_budget -f budget.yaml"
+    long: |
+      The file is JSON or YAML in one of two shapes:
+        rawYaml: <the budget document as a YAML string>
+        policy:  {name, beginsAt, subjects: {account, users, userGroups, perspective, costCategory, exclude},
+                  spec: {type: budget-cap, amount, mode, period, evaluationSchedule, actions, approvals, approvalSettings}}
+      Add folderId next to either to place the budget in a folder.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies
+      file_body: required
+      item_expr: it.response
+      text_header: "\nCreated AI budget\n"
+      fields_subset: [id, name, period, amount, mode, subjects, created_at, updated_at]
+
+  - command: update ai_budget
+    verb: update
+    noun: ai_budget
+    requires_id: true
+    short: "Replace an AI budget from a file: harness update ai_budget <budget_id> -f budget.yaml"
+    long: |
+      The file replaces the whole budget, so include every field, not just the changes.
+      It has the same shape as for create ai_budget.
+    handler_type: endpoint
+    endpoint:
+      method: PUT
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.id)}}
+      file_body: required
+      item_expr: it.response
+      text_header: "\nUpdated AI budget {{ctx.id}}\n"
+      fields_subset: [id, name, period, amount, mode, subjects, created_at, updated_at]
