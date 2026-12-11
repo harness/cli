@@ -1072,6 +1072,46 @@ func TestCallEndpointFull_Priority2_SetFields(t *testing.T) {
 	}
 }
 
+func TestCallEndpointFull_FailingCreateBodyInitSendsNothing(t *testing.T) {
+	failing := map[string]string{"savings": `float("abc")`}
+	tests := []struct {
+		name string
+		ep   *spec.EndpointSpec
+		file string
+	}{
+		{
+			name: "set_fields",
+			ep:   &spec.EndpointSpec{Path: "/widgets", Method: "POST", CreateStrategy: spec.CreateStrategySetFields, CreateBodyInit: failing},
+		},
+		{
+			name: "file_body",
+			ep:   &spec.EndpointSpec{Path: "/widgets", Method: "POST", FileBody: spec.FileBodyOptional, CreateBodyInit: failing},
+			file: `{"name":"svc"}`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, cap := captureServer(t, `{}`)
+			flags := map[string]any(nil)
+			if tc.file != "" {
+				flags = map[string]any{"file": tempFile(t, tc.file, ".json")}
+			}
+			ctx := testCtx(srv.URL, flags)
+			ctx.Noun = "widget"
+			ctx.SetArgs = map[string]string{"name": "w"}
+			ctx.Resolver = testNounRegistry(t)
+
+			_, _, err := callEndpointFull(ctx, tc.ep, nil)
+			if err == nil || !strings.Contains(err.Error(), `create_body_init["savings"]`) {
+				t.Fatalf("err = %v, want create_body_init error naming savings", err)
+			}
+			if cap.method != "" {
+				t.Errorf("request was sent (%s) despite the failing create_body_init", cap.method)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // TestCallEndpointFull_Priority3_DefaultDispatch — body_params, body_fn, headers
 // ---------------------------------------------------------------------------
