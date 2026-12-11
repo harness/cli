@@ -17,7 +17,6 @@ with a single consistent grammar.
 [Grammar](#-grammar) ·
 [Discovery](#-discovery) ·
 [Commands](#-commands) ·
-[Command Reference](docs/Command-Reference.md) ·
 [Output](#-output-formats) ·
 [Configuration](#-configuration) ·
 [Contributing](#-contributing)
@@ -386,7 +385,7 @@ Legend used in the tables below:
 
 > [!NOTE]
 > All `list` commands support paging (`--limit`, `--offset`, `--all`, `--count`).
-> The full per-command list with descriptions lives in the [Command Reference](docs/Command-Reference.md) (also on the [wiki](https://github.com/harness/cli/wiki/Command-Reference)). Run `harness list noun --matrix` for the live noun × verb matrix.
+> The full per-command list with descriptions lives in the [Command Reference wiki](https://github.com/harness/cli/wiki/Command-Reference)). Run `harness list noun --matrix` for the live noun × verb matrix.
 
 <details open>
 <summary><b>Core & Discovery</b></summary>
@@ -721,7 +720,7 @@ Filter with `--from` and `--to` for a specific time window.
 <details>
 <summary><b>CI pipeline-step helpers (<code>ci</code>)</b></summary>
 
-Commands meant to run inside a Harness pipeline step; they replace the matching `hcli` commands (see [hcli migration](docs/hcli-to-harness-cli-migration.md)).
+Commands meant to run inside a Harness pipeline step.
 
 | Command | Purpose |
 | ------- | ------- |
