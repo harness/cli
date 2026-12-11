@@ -42,6 +42,8 @@ func NewMigrationService(ctx context.Context, cfg *types.Config) (*MigrationServ
 	if err != nil {
 		return nil, fmt.Errorf("failed to get source adapter: %v", err)
 	}
+	// Lets the destination retry an upload by starting the source download again.
+	sourceAdapter = adapter.WithRewindableDownloads(sourceAdapter)
 	destAdapter, err := adapter.GetAdapter(ctx, cfg.Dest)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get destination adapter: %v", err)

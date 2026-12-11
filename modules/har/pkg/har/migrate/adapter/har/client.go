@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"mime/multipart"
 	http2 "net/http"
 	"net/url"
@@ -44,22 +45,42 @@ func (t *xAPIKeyTransport) RoundTrip(req *http2.Request) (*http2.Response, error
 }
 
 const (
-	v1RequestTimeout = 20 * time.Second
+	// v1RequestTimeout bounds one attempt of a v1 call. A lookup that searches the whole account can
+	// take more than 20s on a large one.
+	v1RequestTimeout = 60 * time.Second
 	// A files listing page of a large registry can outlast a v1 call.
 	v3RequestTimeout = 60 * time.Second
 )
 
+// Bounds of the wait between attempts. Variables so tests can shorten them.
+var (
+	retryWaitMin = 500 * time.Millisecond
+	retryWaitMax = 10 * time.Second
+)
+
+// retryBackoff waits retryWaitMin, doubling per attempt up to retryWaitMax, with jitter so parallel
+// callers do not retry in step. A Retry-After the server sent (429, 503) is followed as given.
+func retryBackoff(minWait, maxWait time.Duration, attempt int, resp *http2.Response) time.Duration {
+	d := retryablehttp.DefaultBackoff(minWait, maxWait, attempt, resp)
+	if resp != nil && resp.Header.Get("Retry-After") != "" {
+		return d
+	}
+	return min(d+rand.N(d/2+1), maxWait)
+}
+
+// retryingHTTPClient retries transient failures with exponential backoff. The timeout applies to
+// each attempt: set on the outer client it would cover every retry together, so one slow response
+// used up the whole budget and was never retried. Only read calls (the registry, artifact, version
+// and file listings) use it.
 func retryingHTTPClient(timeout time.Duration) *http2.Client {
 	rc := retryablehttp.NewClient()
 	rc.RetryMax = 5
-	rc.RetryWaitMin = 200 * time.Millisecond
-	rc.RetryWaitMax = 1 * time.Minute
-	rc.Backoff = retryablehttp.RateLimitLinearJitterBackoff
+	rc.RetryWaitMin = retryWaitMin
+	rc.RetryWaitMax = retryWaitMax
+	rc.Backoff = retryBackoff
 	rc.Logger = nil
-
-	std := rc.StandardClient() // returns *http.Client using a retrying RoundTripper
-	std.Timeout = timeout
-	return std
+	rc.HTTPClient.Timeout = timeout
+	return rc.StandardClient() // returns *http.Client using a retrying RoundTripper
 }
 
 // newClient constructs a har client
@@ -104,7 +125,7 @@ func newClient(reg *types.RegistryConfig) *client {
 	return &client{
 		client: &http2.Client{
 			Transport: &xAPIKeyTransport{
-				base:      &http2.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+				base:      &retryTransport{base: &http2.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}},
 				token:     token,
 				accountID: reg.AccountID,
 			},
