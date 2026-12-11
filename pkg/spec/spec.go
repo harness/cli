@@ -540,6 +540,10 @@ type EndpointSpec struct {
 	// response. Required for all VerbGet commands. Use "it" for bare item responses.
 	// "it" is bound to the full response; ctx, auth, flags, and helpers are also available.
 	ItemExpr string `yaml:"item_expr,omitempty"`
+	// NotFoundExpr, on get commands, is a bool expr-lang expression evaluated against the full
+	// response ("it"). When it is true the command fails with "<noun> <id> not found" instead of
+	// rendering. Use it for APIs that answer 200 with an empty body, e.g. `len(it.data) == 0`.
+	NotFoundExpr string `yaml:"not_found_expr,omitempty"`
 	// YamlPickExpr, when non-empty, enables --format yaml on get commands and defines which
 	// subtree of the raw API response to emit. Evaluated from root ("it" = full response).
 	// Should produce an object that round-trips cleanly with the corresponding update -f.
