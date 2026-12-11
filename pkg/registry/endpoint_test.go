@@ -786,6 +786,33 @@ func TestCallEndpointFull_GetThenPutYAMLString_UnparseableYAMLSendsNoPut(t *test
 	}
 }
 
+func TestCallEndpointFull_GetThenPut_FailingBodyParamSendsNoPut(t *testing.T) {
+	reg := New()
+	if err := reg.RegisterNoun(spec.NounDef{
+		Noun:   "widget",
+		Fields: []spec.FieldDef{{ID: "name", Expr: "it.name", MutablePath: "name"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv, caps := sequenceServer(t, []string{`{"name":"old"}`, `{}`})
+	ctx := testCtx(srv.URL, nil)
+	ctx.Noun = "widget"
+	ctx.Id = "w1"
+	ctx.SetArgs = map[string]string{"name": "new"}
+	ctx.FlagValues = map[string]any{"savings": "abc"}
+	ctx.Resolver = reg
+	ep := &spec.EndpointSpec{
+		Path: "/widgets/w1", Method: "PUT", UpdateStrategy: spec.UpdateStrategyGetThenPut,
+		BodyParams: map[string]string{"savings": `float(flags.savings)`},
+	}
+	if _, _, err := callEndpointFull(ctx, ep, nil); err == nil || !strings.Contains(err.Error(), `body_params["savings"]`) {
+		t.Fatalf("expected body_params error, got: %v", err)
+	}
+	if len(*caps) != 1 {
+		t.Fatalf("expected only the GET, got %d calls", len(*caps))
+	}
+}
+
 func TestCallEndpointFull_GetThenPutYamlEnvelope(t *testing.T) {
 	getResp := `{"data":{"yaml":"service:\n  name: old\n  identifier: s1\n  description: d\n  pollInterval: 1000000\n"}}`
 	reg := New()
