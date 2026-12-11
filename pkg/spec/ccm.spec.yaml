@@ -314,6 +314,78 @@ nouns:
       - id: blocked
         expr: it.blockedCount
 
+  - noun: ai_budget_consumption
+    short_desc: Your own spend against an AI budget that applies to you.
+    noun_aliases: [ai_budget_consumptions]
+    fields:
+      - id: id
+        expr: it.policyId
+      - id: name
+        expr: it.policyName
+        width_max: 50
+      - id: period
+        expr: it.period
+      - id: mode
+        expr: it.mode
+      - id: amount
+        expr: it.effectiveAmount
+      - id: authored_amount
+        label: Authored Amount
+        expr: it.authoredAmount
+      - id: spend
+        expr: it.spendDollars
+      - id: spend_percent
+        label: Spend %
+        expr: it.spendPercent
+      - id: state
+        expr: it.state
+      - id: resets_at
+        label: Resets At
+        expr: it.resetsAt
+
+  - noun: ai_budget_override_request
+    short_desc: A request to raise an AI budget ceiling for the current period, reviewed by a budget admin.
+    noun_aliases: [ai_budget_override_requests]
+    fields:
+      - id: id
+        expr: it.id
+      - id: budget_id
+        label: Budget ID
+        expr: it.policyId
+      - id: status
+        expr: it.status
+      - id: requested_amount
+        label: Requested Amount
+        expr: it.requestedAmount
+      - id: previous_ceiling
+        label: Previous Ceiling
+        expr: it.previousCeiling
+      - id: approved_amount
+        label: Approved Amount
+        expr: it.approvedAmount
+      - id: reason
+        expr: it.reason
+        width_max: 50
+      - id: requested_by
+        label: Requested By
+        expr: it.subjectId
+      - id: decided_by
+        label: Decided By
+        expr: it.decidedBy
+      - id: created_at
+        label: Created At
+        expr: it.createdAt
+      - id: decided_at
+        label: Decided At
+        expr: it.decidedAt
+
+  - noun: ai_budget_override_result
+    short_desc: Outcome of submitting an AI budget override request.
+    noun_aliases: [ai_budget_override_results]
+    fields:
+      - id: message
+        expr: it.message
+
   - noun: ccm_budget
     short_desc: A spend target for a perspective, with alert thresholds that fire as cost approaches it.
     noun_aliases: [ccm_budgets]
@@ -4096,6 +4168,7 @@ commands:
     verb: list
     noun: ai_budget
     noun_variant: mine
+    fields_noun: ai_budget_consumption
     short: "List the AI budgets that apply to you: harness list ai_budget:mine"
     handler_type: endpoint
     endpoint:
@@ -4103,6 +4176,7 @@ commands:
       items_expr: it.response.budgets
       paging:
         paging_strategy: flat_list
+      columns: [id, name, period, amount, spend, spend_percent, state]
 
   - command: delete ai_budget
     verb: delete
@@ -4151,3 +4225,140 @@ commands:
       item_expr: it.response
       text_header: "\nUpdated AI budget {{ctx.id}}\n"
       fields_subset: [id, name, period, amount, mode, subjects, created_at, updated_at]
+
+  - command: list ai_budget_override_request
+    verb: list
+    noun: ai_budget_override_request
+    short: "List your own override requests: harness list ai_budget_override_request --status pending"
+    flags:
+      - name: status
+        description: Only requests with this status, for example pending
+      - name: sort-field
+        description: Field to sort by, for example created_at
+      - name: order
+        description: "Sort direction: ASC, DESC"
+        completion_values: [ASC, DESC]
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/me/budgets/override/requests
+      body_params:
+        sort: 'flags["sort-field"] != "" || flags.order != "" ? {"field": flags["sort-field"] != "" ? flags["sort-field"] : "created_at", "type": flags.order != "" ? flags.order : "DESC"} : nil'
+        filters: 'flags.status != "" ? [{"field": "status", "operator": "equals", "values": [flags.status]}] : nil'
+      items_expr: it.response.items
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_params_in: body
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 10
+        page_size_max: 100
+        page_base: 1
+        total_expr: it.response.total
+      columns: [id, budget_id, status, requested_amount, approved_amount, reason, created_at]
+
+  - command: list ai_budget_override_request:inbox
+    verb: list
+    noun: ai_budget_override_request
+    noun_variant: inbox
+    requires_parentid: true
+    parentid_label: budget_id
+    short: "List the override requests waiting on a budget: harness list ai_budget_override_request:inbox <budget_id> --status pending"
+    flags:
+      - name: status
+        description: Only requests with this status, for example pending
+      - name: sort-field
+        description: Field to sort by, for example created_at
+      - name: order
+        description: "Sort direction: ASC, DESC"
+        completion_values: [ASC, DESC]
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.parentId)}}/override/requests
+      body_params:
+        sort: 'flags["sort-field"] != "" || flags.order != "" ? {"field": flags["sort-field"] != "" ? flags["sort-field"] : "created_at", "type": flags.order != "" ? flags.order : "DESC"} : nil'
+        filters: 'flags.status != "" ? [{"field": "status", "operator": "equals", "values": [flags.status]}] : nil'
+      items_expr: it.response.items
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_params_in: body
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 10
+        page_size_max: 100
+        page_base: 1
+        total_expr: it.response.total
+      columns: [id, budget_id, status, requested_amount, approved_amount, reason, created_at]
+
+  - command: get ai_budget_override_request
+    verb: get
+    noun: ai_budget_override_request
+    id_formats: ["<budget_id>/<request_id>"]
+    short: "Show an override request: harness get ai_budget_override_request <budget_id>/<request_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.ids.budget_id)}}/override/requests/{{pathEscape(ctx.ids.request_id)}}
+      item_expr: it.response
+
+  - command: create ai_budget_override_request
+    verb: create
+    noun: ai_budget_override_request
+    fields_noun: ai_budget_override_result
+    short: "Ask for a higher ceiling on one of your budgets: harness create ai_budget_override_request --budget <budget_id> --amount 100 --reason <text>"
+    handler_type: endpoint
+    flags:
+      - name: budget
+        required: true
+        description: Id of the budget that applies to you (see harness list ai_budget:mine)
+      - name: amount
+        required: true
+        description: The ceiling you are asking for
+      - name: reason
+        required: true
+        description: Business justification
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/me/budgets/override/request
+      body_params:
+        policy_id: flags.budget
+        amount: float(flags.amount)
+        reason: flags.reason
+      item_expr: it.response
+
+  - command: execute ai_budget_override_request:approve
+    verb: execute
+    noun: ai_budget_override_request
+    noun_variant: approve
+    id_formats: ["<budget_id>/<request_id>"]
+    short: "Approve an override request: harness execute ai_budget_override_request:approve <budget_id>/<request_id> --approved-amount 100"
+    long: |
+      Without --approved-amount the amount that was asked for is approved.
+    handler_type: endpoint
+    flags:
+      - name: approved-amount
+        description: Ceiling to grant, when different from the amount requested
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.ids.budget_id)}}/override/requests/review
+      body_params:
+        items: 'flags["approved-amount"] != "" ? [{"request_id": ctx.ids.request_id, "action": "approve", "approved_amount": float(flags["approved-amount"])}] : [{"request_id": ctx.ids.request_id, "action": "approve"}]'
+      item_expr: 'it.response.results[0].request ?? it.response.results[0]'
+      text_header: "\nReviewed override request {{ctx.ids.request_id}}\n"
+
+  - command: execute ai_budget_override_request:reject
+    verb: execute
+    noun: ai_budget_override_request
+    noun_variant: reject
+    id_formats: ["<budget_id>/<request_id>"]
+    short: "Reject an override request: harness execute ai_budget_override_request:reject <budget_id>/<request_id>"
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.ids.budget_id)}}/override/requests/review
+      body_params:
+        items: '[{"request_id": ctx.ids.request_id, "action": "reject"}]'
+      item_expr: 'it.response.results[0].request ?? it.response.results[0]'
+      text_header: "\nReviewed override request {{ctx.ids.request_id}}\n"
