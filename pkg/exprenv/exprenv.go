@@ -216,14 +216,20 @@ func EvalItemsExpr(env map[string]any, s string) ([]any, error) {
 	return items, nil
 }
 
+// EvalExprAnyErr evaluates s as an expr-lang expression and returns the raw result.
+// A nil result returns (nil, nil); a compile or runtime failure returns the error.
+func EvalExprAnyErr(env map[string]any, s string) (any, error) {
+	program, err := expr.Compile(s, expr.Env(env), expr.AsAny())
+	if err != nil {
+		return nil, err
+	}
+	return expr.Run(program, env)
+}
+
 // EvalExprAny evaluates s as an expr-lang expression and returns the raw result.
 // The bool is false when the expression fails or the result is nil.
 func EvalExprAny(env map[string]any, s string) (any, bool) {
-	program, err := expr.Compile(s, expr.Env(env), expr.AsAny())
-	if err != nil {
-		return nil, false
-	}
-	out, err := expr.Run(program, env)
+	out, err := EvalExprAnyErr(env, s)
 	if err != nil || out == nil {
 		return nil, false
 	}
