@@ -545,6 +545,25 @@ nouns:
       - id: warnings
         expr: it.warnings
 
+  - noun: agent_trace
+    short_desc: An exported OpenTelemetry agent trace in harness-evals Trace Envelope v1 format.
+    noun_aliases: [agent_traces]
+    fields:
+      - id: format
+        expr: it.format
+      - id: version
+        expr: it.version
+      - id: source
+        expr: it.source
+      - id: trace_id
+        expr: it.trace_id
+      - id: completeness
+        expr: it.completeness
+      - id: reasons
+        expr: it.reasons
+      - id: spans
+        expr: it.spans
+
 commands:
   # ── eval_onboarding ───────────────────────────────────────────────────────────
 
@@ -1981,6 +2000,51 @@ commands:
       request_headers:
         Harness-Account: auth.account
       file_body: required
+
+  - command: execute evaluation:sync
+    verb: execute
+    noun: evaluation
+    noun_variant: sync
+    no_id: true
+    has_args: true
+    no_auth: true
+    short: Register agent definitions from a remote Git source
+    long: |
+      Register definitions only, not monitor enrollment. Supply a Git connector,
+      repository, branch, and repository-relative agent configuration path.
+      Automatic monitor enrollment is not supported by this command.
+    handler_type: workflow
+    workflow_id: register_agent
+    flags:
+      - name: connector-ref
+        description: Git connector reference
+      - name: repo
+        description: Remote repository identifier
+      - name: branch
+        description: Remote branch name
+      - name: file
+        description: Repository-relative agent configuration path (not a local file upload)
+      - name: register-monitors
+        description: Automatic monitor enrollment is not supported
+        is_bool: true
+      - name: preview-request
+        description: Preview the registration request without sending it
+        is_bool: true
+        hidden: true
+
+  # ── agent_trace ─────────────────────────────────────────────────────────────
+
+  - command: get agent_trace
+    verb: get
+    noun: agent_trace
+    id_label: "<trace-id>"
+    short: "Export a trace by ID in harness-evals Trace Envelope v1 JSON: harness get agent_trace <trace-id> --format json > trace.json"
+    long: |
+      Fetch spans for a trace from Harness Query Service (HQL genai:agent_trace)
+      scoped to the active account, organization, and project, and emit a
+      harness-evals Trace Envelope v1 JSON document to stdout (or -o/--out).
+    handler_type: workflow
+    workflow_id: get_agent_trace
 
   # ── eval_prompt ──────────────────────────────────────────────────────────────
 
