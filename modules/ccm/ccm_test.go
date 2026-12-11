@@ -258,3 +258,32 @@ func TestFilterField(t *testing.T) {
 		t.Errorf("region = %v", f)
 	}
 }
+
+func TestCommitmentValidators(t *testing.T) {
+	win := []struct {
+		name    string
+		flags   map[string]any
+		wantErr bool
+	}{
+		{"none", map[string]any{}, false},
+		{"dates", map[string]any{"start-time": "2026-11-01", "end-time": "2026-11-30"}, false},
+		{"rfc3339", map[string]any{"start-time": "2026-11-01T10:00:00Z"}, false},
+		{"garbage", map[string]any{"start-time": "yesterday"}, true},
+		{"reversed", map[string]any{"start-time": "2026-12-01", "end-time": "2026-11-01"}, true},
+	}
+	for _, tt := range win {
+		t.Run("window/"+tt.name, func(t *testing.T) {
+			if err := commitmentWindow(&cmdctx.Ctx{FlagValues: tt.flags}, cmdctx.EndpointRequest{}); (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+	for v, wantErr := range map[string]bool{"0": false, "70.5": false, "100": false, "101": true, "-1": true, "abc": true, "NaN": true, "": true} {
+		t.Run("coverage/"+v, func(t *testing.T) {
+			ctx := &cmdctx.Ctx{FlagValues: map[string]any{"target-coverage": v}}
+			if err := commitmentCoverage(ctx, cmdctx.EndpointRequest{}); (err != nil) != wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, wantErr)
+			}
+		})
+	}
+}

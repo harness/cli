@@ -61,7 +61,7 @@ help_text: |
 
   Commitments (`get ccm_commitment:coverage`, `:savings`, `:utilisation`,
   `:analysis`) report AWS reserved instance and savings plan data for a date
-  window, from `--start-date` to `--end-date` (YYYY-MM-DD, default the last 30
+  window, from `--start-time` to `--end-time` (YYYY-MM-DD or RFC 3339, default the last 30
   days). `:estimated_savings` estimates savings at a target coverage for one AWS
   account. All need an AWS connector with commitment orchestration enabled;
   otherwise they return empty data.
@@ -3754,16 +3754,16 @@ commands:
     noun: ccm_commitment
     noun_variant: coverage
     no_id: true
-    short: "Commitment coverage of compute spend: harness get ccm_commitment:coverage --start-date 2026-11-01 --end-date 2026-11-30"
+    short: "Commitment coverage of compute spend: harness get ccm_commitment:coverage --start-time 2026-11-01 --end-time 2026-11-30"
     long: |
-      Dates are YYYY-MM-DD. Default window: the last 30 days. Accounts without an AWS
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
       connector that has commitment orchestration enabled return empty data.
     handler_type: endpoint
     flags:
-      - name: start-date
-        description: "Window start, YYYY-MM-DD. Default: 30 days ago"
-      - name: end-date
-        description: "Window end, YYYY-MM-DD. Default: today"
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
       - name: service
         description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
         completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
@@ -3782,9 +3782,10 @@ commands:
     endpoint:
       method: POST
       path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/compute_coverage
+      validators_endpoint: [ccm_commitment_window]
       query_params:
-        start_date: 'flags["start-date"] != "" ? flags["start-date"] : now().AddDate(0, 0, -30).Format("2006-01-02")'
-        end_date: 'flags["end-date"] != "" ? flags["end-date"] : now().Format("2006-01-02")'
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
       body_params:
         service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
         regions: 'len(flags.region) > 0 ? flags.region : nil'
@@ -3797,16 +3798,16 @@ commands:
     noun: ccm_commitment
     noun_variant: savings
     no_id: true
-    short: "Savings from commitments: harness get ccm_commitment:savings --start-date 2026-11-01 --end-date 2026-11-30"
+    short: "Savings from commitments: harness get ccm_commitment:savings --start-time 2026-11-01 --end-time 2026-11-30"
     long: |
-      Dates are YYYY-MM-DD. Default window: the last 30 days. Accounts without an AWS
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
       connector that has commitment orchestration enabled return empty data.
     handler_type: endpoint
     flags:
-      - name: start-date
-        description: "Window start, YYYY-MM-DD. Default: 30 days ago"
-      - name: end-date
-        description: "Window end, YYYY-MM-DD. Default: today"
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
       - name: service
         description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
         completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
@@ -3825,9 +3826,10 @@ commands:
     endpoint:
       method: POST
       path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/savings
+      validators_endpoint: [ccm_commitment_window]
       query_params:
-        start_date: 'flags["start-date"] != "" ? flags["start-date"] : now().AddDate(0, 0, -30).Format("2006-01-02")'
-        end_date: 'flags["end-date"] != "" ? flags["end-date"] : now().Format("2006-01-02")'
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
       body_params:
         service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
         regions: 'len(flags.region) > 0 ? flags.region : nil'
@@ -3840,16 +3842,16 @@ commands:
     noun: ccm_commitment
     noun_variant: utilisation
     no_id: true
-    short: "Utilisation of savings plans and reserved instances: harness get ccm_commitment:utilisation --start-date 2026-11-01 --end-date 2026-11-30"
+    short: "Utilisation of savings plans and reserved instances: harness get ccm_commitment:utilisation --start-time 2026-11-01 --end-time 2026-11-30"
     long: |
-      Dates are YYYY-MM-DD. Default window: the last 30 days. Accounts without an AWS
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
       connector that has commitment orchestration enabled return empty data.
     handler_type: endpoint
     flags:
-      - name: start-date
-        description: "Window start, YYYY-MM-DD. Default: 30 days ago"
-      - name: end-date
-        description: "Window end, YYYY-MM-DD. Default: today"
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
       - name: service
         description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
         completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
@@ -3864,9 +3866,10 @@ commands:
     endpoint:
       method: POST
       path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/commitment_utilisation
+      validators_endpoint: [ccm_commitment_window]
       query_params:
-        start_date: 'flags["start-date"] != "" ? flags["start-date"] : now().AddDate(0, 0, -30).Format("2006-01-02")'
-        end_date: 'flags["end-date"] != "" ? flags["end-date"] : now().Format("2006-01-02")'
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
       body_params:
         service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
         regions: 'len(flags.region) > 0 ? flags.region : nil'
@@ -3878,16 +3881,16 @@ commands:
     noun: ccm_commitment
     noun_variant: analysis
     no_id: true
-    short: "Spend breakdown by commitment type: harness get ccm_commitment:analysis --start-date 2026-11-01 --end-date 2026-11-30"
+    short: "Spend breakdown by commitment type: harness get ccm_commitment:analysis --start-time 2026-11-01 --end-time 2026-11-30"
     long: |
-      Dates are YYYY-MM-DD. Default window: the last 30 days. Accounts without an AWS
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
       connector that has commitment orchestration enabled return empty data.
     handler_type: endpoint
     flags:
-      - name: start-date
-        description: "Window start, YYYY-MM-DD. Default: 30 days ago"
-      - name: end-date
-        description: "Window end, YYYY-MM-DD. Default: today"
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
       - name: service
         description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
         completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
@@ -3906,9 +3909,10 @@ commands:
     endpoint:
       method: POST
       path: /gateway/lw/co/api/accounts/{{auth.account}}/v2/spend/detail
+      validators_endpoint: [ccm_commitment_window]
       query_params:
-        start_date: 'flags["start-date"] != "" ? flags["start-date"] : now().AddDate(0, 0, -30).Format("2006-01-02")'
-        end_date: 'flags["end-date"] != "" ? flags["end-date"] : now().Format("2006-01-02")'
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
       body_params:
         service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
         regions: 'len(flags.region) > 0 ? flags.region : nil'
@@ -3951,6 +3955,7 @@ commands:
     endpoint:
       method: POST
       path: /gateway/lw/co/api/accounts/{{auth.account}}/v2/setup/{{pathEscape(flags["cloud-account-id"])}}/estimated_savings
+      validators_endpoint: [ccm_commitment_coverage]
       body_params:
         target_coverage: 'float(flags["target-coverage"])'
         service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
