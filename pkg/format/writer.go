@@ -28,7 +28,7 @@ func OpenWriter(outFile string) (io.Writer, error) {
 	if f := outputWriters.files[outFile]; f != nil {
 		return f, nil
 	}
-	f, err := os.Create(outFile)
+	f, err := os.OpenFile(outFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("opening output file: %w", err)
 	}
