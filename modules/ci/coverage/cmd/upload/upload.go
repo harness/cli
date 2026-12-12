@@ -290,21 +290,31 @@ func completePath(accountID, externalID string) string {
 	return fmt.Sprintf(covclient.APIPrefix+"/accounts/%s/reports/%s/complete", accountID, externalID)
 }
 
-// loadUploadExcludePatterns resolves the effective exclude patterns
-// for report upload: coverage repository settings (even an empty value)
-// replace cliPatterns entirely; see format.PatternsFromSettings.
-func loadUploadExcludePatterns(
+type uploadSettings struct {
+	excludePatterns    []format.ExcludePattern
+	reportFixesEnabled bool
+}
+
+// loadUploadSettings resolves repository-controlled report processing with one settings read.
+func loadUploadSettings(
 	ctx *cmdctx.Ctx, params *uploadParams, cliPatterns []string,
-) ([]format.ExcludePattern, error) {
+) (uploadSettings, error) {
 	repoID, err := covclient.EnsureRepo(ctx, params.accountID, params.resolvedScope, params.provider, params.owner, params.identifier)
 	if err != nil {
-		return nil, fmt.Errorf("resolve exclude settings repository: %w", err)
+		return uploadSettings{}, fmt.Errorf("resolve coverage settings repository: %w", err)
 	}
-	excludeText, err := covclient.ExcludeText(ctx, params.accountID, params.resolvedScope, repoID)
+	settings, err := covclient.GetRepoSettings(ctx, params.accountID, params.resolvedScope, repoID)
 	if err != nil {
-		return nil, fmt.Errorf("load coverage repository exclude settings: %w", err)
+		return uploadSettings{}, fmt.Errorf("load coverage repository settings: %w", err)
 	}
-	return format.PatternsFromSettings(excludeText, cliPatterns)
+	excludePatterns, err := format.PatternsFromSettings(settings.ExcludeText, cliPatterns)
+	if err != nil {
+		return uploadSettings{}, err
+	}
+	return uploadSettings{
+		excludePatterns:    excludePatterns,
+		reportFixesEnabled: settings.ReportFixesEnabled == nil || *settings.ReportFixesEnabled,
+	}, nil
 }
 
 // upload is the `push coverage` orchestration: resolve
@@ -322,7 +332,7 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 		return fmt.Errorf("failed to lookup coverage file: %w", err)
 	}
 
-	excludePatterns, err := loadUploadExcludePatterns(ctx, params, f.excludePatterns)
+	settings, err := loadUploadSettings(ctx, params, f.excludePatterns)
 	if err != nil {
 		return err
 	}
@@ -333,7 +343,9 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 	var errGroup errgroup.Group
 	for _, file := range lookupFiles {
 		errGroup.Go(func() error {
-			if err := processUploadFile(ctx, params, repoRef, file, excludePatterns, pathResolver); err != nil {
+			if err := processUploadFile(
+				ctx, params, repoRef, file, settings.excludePatterns, pathResolver, settings.reportFixesEnabled,
+			); err != nil {
 				hlog.Error("failed to upload coverage file", "path", file.Path, "err", err)
 				return fmt.Errorf("failed to upload coverage file %s: %w", file.Path, err)
 			}
@@ -369,13 +381,16 @@ func processUploadFile(
 	file covfile.File,
 	excludePatterns []format.ExcludePattern,
 	pathResolver *env.Tree,
+	reportFixesEnabled bool,
 ) error {
 	baseRef := ""
 	if params.base != "" {
 		baseRef = env.EnsureRefFetched(params.base)
 	}
 
-	reportData, enc, err := buildReport(repoRef, file, baseRef, excludePatterns, pathResolver, params)
+	reportData, enc, err := buildReport(
+		repoRef, file, baseRef, excludePatterns, pathResolver, params, reportFixesEnabled,
+	)
 	if err != nil {
 		return err
 	}
@@ -390,6 +405,7 @@ func buildReport(
 	excludePatterns []format.ExcludePattern,
 	pathResolver *env.Tree,
 	params *uploadParams,
+	reportFixesEnabled bool,
 ) ([]byte, format.EncodeResult, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {
@@ -409,6 +425,7 @@ func buildReport(
 
 	writeOpts = append(writeOpts, format.WithHintDirs(filepath.Dir(file.Path)))
 	writeOpts = append(writeOpts, format.WithPathResolver(pathResolver))
+	writeOpts = append(writeOpts, format.WithReportFixes(reportFixesEnabled))
 
 	if params.patch {
 		writeOpts = append(writeOpts, format.WithPatch(true))
