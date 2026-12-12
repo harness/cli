@@ -66,20 +66,58 @@ const (
 // NewParser returns the Parser for format, one of the
 // format* constants.
 func NewParser(format string) (Parser, error) {
+	var p Parser
 	switch format {
 	case FormatGo:
-		return newGotxtParser(), nil
+		p = newGotxtParser()
 	case FormatLCOV:
-		return newLcovParser(), nil
+		p = newLcovParser()
 	case FormatJacoco:
-		return newJacocoParser(), nil
+		p = newJacocoParser()
 	case FormatClover:
-		return newCloverParser(), nil
+		p = newCloverParser()
 	case FormatCobertura:
-		return newCoberturaParser(), nil
+		p = newCoberturaParser()
 	case FormatCoveralls:
-		return newCoverallsParser(), nil
+		p = newCoverallsParser()
 	default:
 		return nil, fmt.Errorf("unsupported coverage format: %s", format)
 	}
+	return &inputParser{Parser: p}, nil
+}
+
+// inputParser drops a leading UTF-8 BOM the way Detect does, and, like
+// Codecov reading the whole report before parsing it, reads the input to
+// the end so a read error after a complete XML or JSON document still fails.
+type inputParser struct {
+	Parser
+	src *readErrRecorder
+}
+
+func (p *inputParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
+	p.src = &readErrRecorder{r: reader}
+	seq, err := p.Parser.Parse(skipBOM(p.src))
+	if err != nil {
+		if p.src.err != nil {
+			return nil, fmt.Errorf("reading coverage report: %w", p.src.err)
+		}
+		return nil, err
+	}
+	return func(yield func(LineRecord) bool) {
+		stopped := false
+		seq(func(record LineRecord) bool {
+			stopped = !yield(record)
+			return !stopped
+		})
+		if !stopped {
+			_, _ = io.Copy(io.Discard, p.src)
+		}
+	}, nil
+}
+
+func (p *inputParser) Err() error {
+	if p.src != nil && p.src.err != nil {
+		return fmt.Errorf("reading coverage report: %w", p.src.err)
+	}
+	return p.Parser.Err()
 }
