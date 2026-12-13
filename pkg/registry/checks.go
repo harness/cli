@@ -421,6 +421,14 @@ func validateVerbNounShape(cs *spec.CommandSpec, vs VerbSpec) error {
 			return fmt.Errorf("command %q: id_formats: %w", cs.Command, err)
 		}
 	}
+	if cs.AllowMultiId {
+		if cs.VerbHandler != VerbDelete && cs.VerbHandler != VerbExecute {
+			return fmt.Errorf("command %q: allow_multi_id is only supported on delete and execute commands", cs.Command)
+		}
+		if cs.NoId || cs.IdParts != 0 || cs.IdAllowSlash || len(cs.IdFormats) > 0 || cs.HasArgs || cs.ConfirmMode == spec.ConfirmID {
+			return fmt.Errorf("command %q: allow_multi_id cannot be combined with no_id, id_parts, id_allow_slash, id_formats, has_args or confirm_mode confirm_id", cs.Command)
+		}
+	}
 	return nil
 }
 
