@@ -752,6 +752,9 @@ func buildUseString(cs *spec.CommandSpec, vspec VerbSpec) string {
 		if l := cs.EffectiveIdLabel(); l != "" {
 			idLabel = l
 		}
+		if cs.AllowMultiId {
+			idLabel += "..."
+		}
 		use += " " + idLabel
 		if cs.HasArgs && cs.ArgsLabel != "" {
 			use += " " + cs.ArgsLabel
@@ -864,6 +867,9 @@ func (r *Registry) buildAliasCmd(cs *spec.CommandSpec, aliasFrom, aliasTo string
 		idLabel := "<id>"
 		if l := cs.EffectiveIdLabel(); l != "" {
 			idLabel = l
+		}
+		if cs.AllowMultiId {
+			idLabel += "..."
 		}
 		use += " " + idLabel
 		if cs.HasArgs && cs.ArgsLabel != "" {
