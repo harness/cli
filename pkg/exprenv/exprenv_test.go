@@ -280,3 +280,10 @@ func TestMultiParam(t *testing.T) {
 		})
 	}
 }
+
+func TestMake_IdListDefaultsToEmptyList(t *testing.T) {
+	got := Make(&cmdctx.Ctx{})["ctx"].(map[string]any)["idList"]
+	if list, ok := got.([]string); !ok || list == nil || len(list) != 0 {
+		t.Errorf("ctx.idList = %#v, want a non-nil empty []string", got)
+	}
+}
