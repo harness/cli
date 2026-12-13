@@ -136,6 +136,11 @@ func Make(ctx *cmdctx.Ctx) map[string]any {
 		ids = map[string]string{}
 	}
 
+	idList := ctx.IdList
+	if idList == nil {
+		idList = []string{}
+	}
+
 	flags := ctx.FlagValues
 	if flags == nil {
 		flags = map[string]any{}
@@ -152,6 +157,7 @@ func Make(ctx *cmdctx.Ctx) map[string]any {
 			"idParts":       idParts,
 			"parentIdParts": parentIdParts,
 			"ids":           ids,
+			"idList":        idList,
 			"level":         ctx.Level,
 			"args":          ctx.Args,
 			"setArgs":       ctx.SetArgs,
