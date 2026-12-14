@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -23,10 +24,9 @@ import (
 
 func TestSensitiveHTTPFetchFn(t *testing.T) {
 	const fixture = "synthetic-paging-sensitive"
-	calls := 0
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		if calls == 2 {
+		if calls.Add(1) == 2 {
 			w.WriteHeader(http.StatusBadRequest)
 			fmt.Fprintf(w, `{"message":%q}`, fixture)
 			return
@@ -99,10 +99,13 @@ func TestSensitiveMultiPageTraversal(t *testing.T) {
 	const fixture = "synthetic-multipage-sensitive"
 	for _, failLast := range []bool{false, true} {
 		t.Run(fmt.Sprintf("failLast=%t", failLast), func(t *testing.T) {
+			var mu sync.Mutex
 			var pages []int
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				page, _ := strconv.Atoi(r.URL.Query().Get("pageIndex"))
+				mu.Lock()
 				pages = append(pages, page)
+				mu.Unlock()
 				if failLast && page == 2 {
 					w.WriteHeader(http.StatusConflict)
 					fmt.Fprintf(w, `{"message":%q}`, fixture)
@@ -114,8 +117,11 @@ func TestSensitiveMultiPageTraversal(t *testing.T) {
 			ctx := &cmdctx.Ctx{Context: context.Background(), SensitiveHTTP: true, Auth: &auth.ResolvedAuth{APIUrl: srv.URL, AuthType: auth.AuthTypePAT}}
 			ep := &spec.EndpointSpec{Path: "/items", ItemsExpr: "it", Paging: &spec.PagingSpec{PagingStrategy: spec.PagingStrategyPageIndex, PageSizeMax: 1, PageSizeParam: "size"}}
 			items, _, err := FetchRange(ctx, ep, 0, 3)
-			if !reflect.DeepEqual(pages, []int{0, 1, 2}) {
-				t.Fatal("sensitive traversal did not fetch each page")
+			mu.Lock()
+			gotPages := append([]int(nil), pages...)
+			mu.Unlock()
+			if !reflect.DeepEqual(gotPages, []int{0, 1, 2}) {
+				t.Fatalf("sensitive traversal fetched pages %v", gotPages)
 			}
 			if failLast {
 				var apiErr *client.APIError
