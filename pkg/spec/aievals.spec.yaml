@@ -1270,7 +1270,7 @@ commands:
   - command: create eval_metric_set
     verb: create
     noun: eval_metric_set
-    short: "Create an AI Evals metric set: harness create eval_metric_set --set name=..."
+    short: "Create an AI Evals metric set: harness create eval_metric_set --set name=...; use -f for nested config"
     handler_type: endpoint
     flags_builtin:
       set: true
@@ -1279,6 +1279,7 @@ commands:
       path: /gateway/ai-evals/api/v1/orgs/{{auth.org}}/projects/{{auth.project}}/metric-sets
       request_headers:
         Harness-Account: auth.account
+      file_body: optional
       create_strategy: set-fields
       create_body_wrap: ""
       text_header: "\nCreated metric set {{it.id}}\n"
@@ -2011,9 +2012,9 @@ commands:
     sensitive_http: true
     short: Register agent definitions from a remote Git source
     long: |
-      Register definitions only, not monitor enrollment. Supply a Git connector,
-      repository, branch, and repository-relative agent configuration path.
-      Automatic monitor enrollment is not supported by this command.
+      Register definitions from a Git connector, repository, branch, and
+      repository-relative agent configuration path. Use --register-monitors
+      to enroll the source for monitoring; run the refresh pipeline separately.
     handler_type: workflow
     workflow_id: register_agent
     flags:
@@ -2026,7 +2027,7 @@ commands:
       - name: file
         description: Repository-relative agent configuration path (not a local file upload)
       - name: register-monitors
-        description: Automatic monitor enrollment is not supported
+        description: Enroll the source for monitor refresh
         is_bool: true
       - name: preview-request
         description: Preview the registration request without sending it

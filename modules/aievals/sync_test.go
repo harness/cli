@@ -90,9 +90,12 @@ func TestAgentRegistrationResponseValidation(t *testing.T) {
 }
 
 func TestAgentRegistrationRequestAndScope(t *testing.T) {
-	for _, tc := range []struct{ org, project string }{
-		{"profile-org", "profile-project"},
-		{"override-org", "override-project"},
+	for _, tc := range []struct {
+		org, project     string
+		registerMonitors bool
+	}{
+		{"profile-org", "profile-project", false},
+		{"override-org", "override-project", true},
 	} {
 		t.Run(tc.org, func(t *testing.T) {
 			var calls atomic.Int32
@@ -113,7 +116,7 @@ func TestAgentRegistrationRequestAndScope(t *testing.T) {
 					source["repo"] != "team/repo" ||
 					source["branch"] != "feature/topic" ||
 					source["file_path"] != "agents/agent.yaml" ||
-					body["register_monitors"] != false {
+					body["register_monitors"] != tc.registerMonitors {
 					t.Errorf("unexpected body: %#v", body)
 				}
 				_, _ = io.WriteString(w, `{"agent_name":"agent","registered_entities":[{"entity_type":"target","entity_id":"id","name":"name","file_path":"file","created":true}],"failed_entities":[],"warnings":[]}`)
@@ -121,13 +124,17 @@ func TestAgentRegistrationRequestAndScope(t *testing.T) {
 			defer server.Close()
 			ctx := agentTestCtx(server.URL, "json")
 			ctx.Auth.OrgID, ctx.Auth.ProjectID = tc.org, tc.project
+			ctx.FlagValues["register-monitors"] = tc.registerMonitors
 			var out bytes.Buffer
 			if err := registerAgent(ctx, &out); err != nil || calls.Load() != 1 {
 				t.Fatalf("registration failed: err=%v calls=%d", err, calls.Load())
 			}
 			var result map[string]any
-			if err := json.Unmarshal(out.Bytes(), &result); err != nil || result["registered_count"] != float64(1) || result["warning_count"] != float64(0) {
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil || result["registered_count"] != float64(1) || result["warning_count"] != float64(0) || result["refresh_status"] != "not checked" {
 				t.Fatalf("unexpected output: %v (%s)", err, out.String())
+			}
+			if tc.registerMonitors && result["scope"] != "registration and monitor source enrollment" {
+				t.Fatalf("monitor enrollment not reported: %s", out.String())
 			}
 		})
 	}
@@ -142,7 +149,6 @@ func TestAgentRegistrationRejectsBeforeNetwork(t *testing.T) {
 		edit func(*cmdctx.Ctx)
 		want string
 	}{
-		{"monitor opt-in", func(c *cmdctx.Ctx) { c.FlagValues["register-monitors"] = true }, "not supported"},
 		{"invalid monitor flag", func(c *cmdctx.Ctx) { c.Auth = nil; c.FlagValues["register-monitors"] = "invalid" }, "boolean"},
 		{"invalid preview flag", func(c *cmdctx.Ctx) { c.Auth = nil; c.FlagValues["preview-request"] = 1 }, "boolean"},
 		{"positional", func(c *cmdctx.Ctx) { c.Args = []string{agentPrivate} }, "positional"},
@@ -181,13 +187,50 @@ func TestAgentRegistrationRejectsBeforeNetwork(t *testing.T) {
 	}
 }
 
+func TestAgentRegistrationMonitorEnrollmentOutcomes(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, agentPrivate)
+	}))
+	defer server.Close()
+	for _, format := range []string{"text", "json"} {
+		ctx := agentTestCtx(server.URL, format)
+		ctx.FlagValues["register-monitors"] = true
+		ctx.FlagValues["preview-request"] = true
+		var out bytes.Buffer
+		before := calls.Load()
+		if err := registerAgent(ctx, &out); err != nil || !strings.Contains(out.String(), "enrollment was requested") || calls.Load() != before {
+			t.Fatalf("unexpected preview: %v %s", err, out.String())
+		}
+		ctx.FlagValues["preview-request"] = false
+		out.Reset()
+		err := registerAgent(ctx, &out)
+		if err == nil || !strings.Contains(err.Error(), "outcome unknown") || !strings.Contains(err.Error(), "enrollment was requested") || !strings.Contains(err.Error(), "refresh status was not checked") || strings.Contains(err.Error(), agentPrivate) || out.Len() != 0 {
+			t.Fatalf("unexpected enrollment failure: %v", err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("unexpected requests: %d", calls.Load())
+	}
+}
+
 func TestAgentRegistrationCommandProfileAndScope(t *testing.T) {
 	t.Setenv(hbase.EnvCLIHome, t.TempDir())
 	t.Setenv(hbase.EnvProfile, "")
 	t.Setenv("HARNESS_TELEMETRY_DISABLED", "1")
 	var paths []string
+	var enrollment []bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.Path)
+		var body struct {
+			RegisterMonitors bool `json:"register_monitors"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		enrollment = append(enrollment, body.RegisterMonitors)
 		_, _ = io.WriteString(w, `{"agent_name":"agent","registered_entities":[{"entity_type":"target","entity_id":"id","name":"name","file_path":"file","created":true}],"failed_entities":[],"warnings":[]}`)
 	}))
 	defer server.Close()
@@ -227,9 +270,9 @@ func TestAgentRegistrationCommandProfileAndScope(t *testing.T) {
 		t.Fatalf("unexpected paths: %v", paths)
 	}
 	root := makeRoot()
-	root.SetArgs([]string{"execute", "evaluation:sync", "--profile", "missing", "--register-monitors=true"})
-	if err := root.Execute(); err == nil || err.Error() != "Automatic monitor enrollment is not supported by this command." || len(paths) != 2 {
-		t.Fatalf("monitor opt-in did not fail closed before HTTP: %v", err)
+	root.SetArgs(append(append([]string{}, base...), "--register-monitors=true"))
+	if err := root.Execute(); err != nil || len(paths) != 3 || !reflect.DeepEqual(enrollment, []bool{false, false, true}) {
+		t.Fatalf("monitor enrollment command failed: %v; enrollment=%v", err, enrollment)
 	}
 }
 

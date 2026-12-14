@@ -158,11 +158,11 @@ func TestAgentRegistrationCommandTelemetryAndDebugPrivacy(t *testing.T) {
 		root.AddCommand(reg.BuildCommands()...)
 		root.SetArgs(append([]string{"execute", "evaluation:sync", "--connector-ref", agentPrivate, "--repo", agentPrivate, "--branch", "feature", "--file", agentPrivate}, extra...))
 		err := root.Execute()
-		if (err != nil) != (len(extra) > 0 && extra[0] == "--register-monitors=true") || backend.intents != 0 || backend.errors != 0 {
+		if err != nil || backend.intents != 0 || backend.errors != 0 {
 			t.Fatal("command failed or emitted telemetry")
 		}
 	}
-	if calls.Load() != 1 {
+	if calls.Load() != 2 {
 		t.Fatalf("unexpected requests: %d", calls.Load())
 	}
 }

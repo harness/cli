@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -34,7 +35,7 @@ var agentRegistrationEndpoint = spec.EndpointSpec{
 		"git_source.repo":          `flags.repo`,
 		"git_source.branch":        `flags.branch`,
 		"git_source.file_path":     `flags.file`,
-		"register_monitors":        `false`,
+		"register_monitors":        `flags["register-monitors"]`,
 	},
 }
 
@@ -52,8 +53,14 @@ func registerAgent(ctx *cmdctx.Ctx, out io.Writer) error {
 			}
 		}
 	}
-	if cmdctx.GetBool(ctx.FlagValues, "register-monitors") {
-		return errors.New("Automatic monitor enrollment is not supported by this command.")
+	registerMonitors := cmdctx.GetBool(ctx.FlagValues, "register-monitors")
+	monitorStatus := "Monitor enrollment was not requested"
+	resultScope := "registration only; not monitor enrollment"
+	outcomeUnknown := agentOutcomeUnknown
+	if registerMonitors {
+		monitorStatus = "Monitor source enrollment was requested"
+		resultScope = "registration and monitor source enrollment"
+		outcomeUnknown = "Registration outcome unknown; check registration before an explicit retry. " + monitorStatus + "; refresh status was not checked."
 	}
 	if ctx.Id != "" || ctx.ParentId != "" || len(ctx.Args) != 0 {
 		return errors.New("Agent registration does not accept positional arguments.")
@@ -81,6 +88,11 @@ func registerAgent(ctx *cmdctx.Ctx, out io.Writer) error {
 	org := cmdctx.GetString(ctx.FlagValues, "org")
 	project := cmdctx.GetString(ctx.FlagValues, "project")
 	scoped := *ctx
+	scoped.FlagValues = maps.Clone(ctx.FlagValues)
+	if scoped.FlagValues == nil {
+		scoped.FlagValues = make(map[string]any)
+	}
+	scoped.FlagValues["register-monitors"] = registerMonitors
 	if scoped.Context == nil {
 		scoped.Context = context.Background()
 	}
@@ -113,9 +125,9 @@ func registerAgent(ctx *cmdctx.Ctx, out io.Writer) error {
 			err = json.NewEncoder(out).Encode(struct {
 				Status string `json:"status"`
 				Detail string `json:"detail"`
-			}{"preview", "Registration request preview (not sent); monitor enrollment is not requested."})
+			}{"preview", "Registration request preview (not sent). " + monitorStatus + "."})
 		} else {
-			_, err = io.WriteString(out, "Registration request preview (not sent); monitor enrollment is not requested.\n")
+			_, err = io.WriteString(out, "Registration request preview (not sent). "+monitorStatus+".\n")
 		}
 		if err != nil {
 			return errors.New("Unable to write registration preview.")
@@ -131,13 +143,13 @@ func registerAgent(ctx *cmdctx.Ctx, out io.Writer) error {
 		}
 		var apiErr *client.APIError
 		if errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Status != http.StatusRequestTimeout {
-			return fmt.Errorf("Registration failed (HTTP %d); monitor enrollment was not requested; refresh status was not checked.", apiErr.Status)
+			return fmt.Errorf("Registration failed (HTTP %d); %s; refresh status was not checked.", apiErr.Status, strings.ToLower(monitorStatus))
 		}
-		return errors.New(agentOutcomeUnknown)
+		return errors.New(outcomeUnknown)
 	}
 	registered, failed, warnings, ok := agentRegistrationCounts(result)
 	if !ok || (registered == 0 && failed == 0) {
-		return errors.New(agentOutcomeUnknown)
+		return errors.New(outcomeUnknown)
 	}
 	status := "registered"
 	if failed > 0 {
@@ -154,18 +166,18 @@ func registerAgent(ctx *cmdctx.Ctx, out io.Writer) error {
 			Failed     int    `json:"failed_count"`
 			Warnings   int    `json:"warning_count"`
 			Refresh    string `json:"refresh_status"`
-		}{status, "registration only; not monitor enrollment", registered, failed, warnings, "not checked"})
+		}{status, resultScope, registered, failed, warnings, "not checked"})
 	} else {
-		_, err = fmt.Fprintf(out, "Registration only, not monitor enrollment: %s; registered: %d, failed: %d, warnings: %d; refresh status was not checked.\n", status, registered, failed, warnings)
+		_, err = fmt.Fprintf(out, "%s: %s; registered: %d, failed: %d, warnings: %d; refresh status was not checked.\n", resultScope, status, registered, failed, warnings)
 	}
 	if err != nil {
 		return errors.New("Unable to write registration result; check registration before an explicit retry.")
 	}
 	if failed > 0 {
 		if registered == 0 {
-			return errors.New("Registration failed for all entities; monitor enrollment was not requested; refresh status was not checked.")
+			return fmt.Errorf("Registration failed for all entities; %s; refresh status was not checked.", strings.ToLower(monitorStatus))
 		}
-		return errors.New("Registration partially failed; monitor enrollment was not requested; refresh status was not checked.")
+		return fmt.Errorf("Registration partially failed; %s; refresh status was not checked.", strings.ToLower(monitorStatus))
 	}
 	return nil
 }
