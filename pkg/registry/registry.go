@@ -1040,12 +1040,12 @@ func (r *Registry) FetchItems(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, pf cmdctx.
 	return items, err
 }
 
-// bindExternalCmd registers flags for an external-module command and sets RunE
-// to delegate to the plugin binary. Flags are registered via the normal bind
-// path so --help shows the full flag list.
 // ErrSensitiveExternalUnsupported prevents an external plugin from bypassing the policy.
 var ErrSensitiveExternalUnsupported = errors.New("sensitive commands do not support external plugins")
 
+// bindExternalCmd registers flags for an external-module command and sets RunE
+// to delegate to the plugin binary. Flags are registered via the normal bind
+// path so --help shows the full flag list.
 func (r *Registry) bindExternalCmd(cmd *cobra.Command, cs *spec.CommandSpec) {
 	meta := r.moduleMeta(cs.Module)
 	if meta == nil || !meta.IsPlugin() {
