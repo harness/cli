@@ -180,6 +180,12 @@ func TestAgentRegistrationCommandTelemetryAndDebugPrivacy(t *testing.T) {
 }
 
 func TestAgentRegistrationPackagedBinaryPrivacy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("packaged binary test requires a build")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("Go toolchain unavailable")
+	}
 	binary := filepath.Join(t.TempDir(), "harness")
 	build := exec.Command("go", "build", "-o", binary, "./cmd/harness")
 	build.Dir = "../.."
