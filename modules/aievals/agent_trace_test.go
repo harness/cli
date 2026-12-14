@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -294,6 +295,17 @@ func TestGetAgentTraceCommandScopeOverrides(t *testing.T) {
 	})
 	if err := root.Execute(); err != nil {
 		t.Fatalf("command failed: %v", err)
+	}
+	data, err = os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env traceEnvelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		t.Fatalf("invalid output file: %v", err)
+	}
+	if env.TraceID != "11111111111111111111111111111111" || len(env.Spans) != 1 || env.Completeness != "unknown" || len(env.Reasons) != 0 {
+		t.Fatalf("unexpected trace output: %+v", env)
 	}
 	if gotOrg != "demo-org" || gotProj != "demo-project" || !strings.Contains(gotQuery, "org_id = 'demo-org' and project_id = 'demo-project'") {
 		t.Fatalf("scope overrides missing: org=%q proj=%q query=%s", gotOrg, gotProj, gotQuery)
