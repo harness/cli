@@ -349,10 +349,10 @@ func (t noRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error
 		return resp, err
 	}
 	// net/http parses Location before CheckRedirect, so even malformed locations must be hidden.
-	copy := *resp
-	copy.Header = resp.Header.Clone()
-	copy.Header.Del("Location")
-	return &copy, nil
+	redacted := *resp
+	redacted.Header = resp.Header.Clone()
+	redacted.Header.Del("Location")
+	return &redacted, nil
 }
 
 // DoTransform is DoRequest with fn set as the request's BodyFn.
