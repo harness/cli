@@ -1030,20 +1030,28 @@ func TestBuildDetailCtx(t *testing.T) {
 
 func TestDerivedContextsPreserveSensitiveHTTP(t *testing.T) {
 	for _, tc := range []struct{ parent, target bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
-		parent := &cmdctx.Ctx{Context: context.Background(), SensitiveHTTP: tc.parent}
-		cs := &spec.CommandSpec{NoAuth: true, SensitiveHTTP: tc.target}
-		want := tc.parent || tc.target
-		detail, err := buildDetailCtx(parent, cs, "id")
-		if err != nil || detail.SensitiveHTTP != want {
-			t.Fatal("detail context lost sensitive policy")
-		}
-		if picker := buildPickerCtx(parent, cs); picker.SensitiveHTTP != want {
-			t.Fatal("picker context lost sensitive policy")
-		}
-		link, err := buildLinkCtx(parent, &cmdctx.UILink{}, cs)
-		if err != nil || link.SensitiveHTTP != want {
-			t.Fatal("link context lost sensitive policy")
-		}
+		t.Run(fmt.Sprintf("parent=%t,target=%t", tc.parent, tc.target), func(t *testing.T) {
+			parent := &cmdctx.Ctx{Context: context.Background(), SensitiveHTTP: tc.parent}
+			cs := &spec.CommandSpec{NoAuth: true, SensitiveHTTP: tc.target}
+			want := tc.parent || tc.target
+			detail, err := buildDetailCtx(parent, cs, "id")
+			if err != nil {
+				t.Fatalf("build detail context: %v", err)
+			}
+			if got := detail.SensitiveHTTP; got != want {
+				t.Errorf("detail sensitive = %t, want %t", got, want)
+			}
+			if got := buildPickerCtx(parent, cs).SensitiveHTTP; got != want {
+				t.Errorf("picker sensitive = %t, want %t", got, want)
+			}
+			link, err := buildLinkCtx(parent, &cmdctx.UILink{}, cs)
+			if err != nil {
+				t.Fatalf("build link context: %v", err)
+			}
+			if got := link.SensitiveHTTP; got != want {
+				t.Errorf("link sensitive = %t, want %t", got, want)
+			}
+		})
 	}
 }
 
