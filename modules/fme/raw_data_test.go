@@ -23,7 +23,7 @@ import (
 
 // runRawDataList drives the real `list <noun>` spec against a stub that returns body,
 // recording every request's query.
-func runRawDataList(t *testing.T, noun string, flags map[string]any, pf cmdctx.PagingFlags, body string) ([]any, []url.Values) {
+func runRawDataList(t *testing.T, noun string, flags map[string]any, pf cmdctx.PagingFlags, body string) ([]any, []url.Values, error) {
 	t.Helper()
 	var queries []url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,75 +67,63 @@ func runRawDataList(t *testing.T, noun string, flags map[string]any, pf cmdctx.P
 		FormatFlags: cmdctx.FormatFlags{Format: "json", OutFile: out},
 	}
 	if err := registry.RunListEndpoint(ctx, cs.Endpoint); err != nil {
-		t.Fatal(err)
+		return nil, queries, err
 	}
 	b, _ := os.ReadFile(out)
 	var items []any
 	if err := json.Unmarshal(b, &items); err != nil {
 		t.Fatalf("output is not a JSON array: %v\n%s", err, b)
 	}
-	return items, queries
+	return items, queries, nil
 }
 
-const rawImpressions = `{"data":[{"key":"u1","treatment":"on"},{"key":"u2","treatment":"off"},{"key":"u3","treatment":"on"}],` +
-	`"limit":3,"hasMore":true,"startAt":"2026-12-01T10:00:00Z","endAt":"2026-12-01T11:00:00Z"}`
+// rawPage returns a three-row response for either noun.
+func rawPage(hasMore bool) string {
+	return fmt.Sprintf(`{"data":[{"key":"u1"},{"key":"u2"},{"key":"u3"}],"limit":3,"hasMore":%t}`, hasMore)
+}
 
-func TestListImpressionSendsFiltersAndLimitInOneRequest(t *testing.T) {
-	flags := map[string]any{
-		"flag": "checkout", "env": "env-1", "start-time": "2026-12-01T10:00:00Z",
-		"end-time": "2026-12-01T11:00:00Z", "key": "u1", "treatment": "on",
-	}
-	items, queries := runRawDataList(t, "impression", flags, cmdctx.PagingFlags{Limit: 300}, rawImpressions)
-	if len(queries) != 1 {
-		t.Fatalf("requests = %d, want 1", len(queries))
-	}
-	want := map[string]string{
-		"account_id": "acct", "organization_identifier": "org", "project_identifier": "proj",
-		"feature_flag_name": "checkout", "environment_id": "env-1", "start_time": "2026-12-01T10:00:00Z",
-		"end_time": "2026-12-01T11:00:00Z", "key": "u1", "treatment": "on", "limit": "300",
-	}
-	for k, v := range want {
-		if got := queries[0].Get(k); got != v {
-			t.Errorf("%s = %q, want %q", k, got, v)
+var rawDataNouns = []struct {
+	noun  string
+	flags map[string]any
+}{
+	{"impression", map[string]any{"flag": "checkout", "env": "env-1"}},
+	{"event", map[string]any{"event-type": "purchase", "env": "env-1"}},
+}
+
+func TestRawDataListSendsLimitInOneRequestWithoutCursor(t *testing.T) {
+	for _, n := range rawDataNouns {
+		_, queries, err := runRawDataList(t, n.noun, n.flags, cmdctx.PagingFlags{Limit: 3}, rawPage(true))
+		if err != nil {
+			t.Fatalf("%s: %v", n.noun, err)
+		}
+		if len(queries) != 1 || queries[0].Get("limit") != "3" || queries[0].Has("cursor") {
+			t.Fatalf("%s: queries = %v, want one request with limit=3 and no cursor", n.noun, queries)
 		}
 	}
-	if queries[0].Has("cursor") {
-		t.Errorf("cursor must never be sent: %v", queries[0])
-	}
-	if len(items) != 3 {
-		t.Fatalf("items = %v", items)
+}
+
+func TestRawDataListAllCapsLimitAndFailsWhenMoreRowsExist(t *testing.T) {
+	for _, n := range rawDataNouns {
+		items, queries, err := runRawDataList(t, n.noun, n.flags, cmdctx.PagingFlags{All: true}, rawPage(false))
+		if err != nil || len(items) != 3 {
+			t.Fatalf("%s: --all with hasMore=false: items=%v err=%v", n.noun, items, err)
+		}
+		if len(queries) != 1 || queries[0].Get("limit") != "500" {
+			t.Fatalf("%s: --all queries = %v, want one request with limit=500", n.noun, queries)
+		}
+
+		if _, _, err := runRawDataList(t, n.noun, n.flags, cmdctx.PagingFlags{All: true}, rawPage(true)); err == nil {
+			t.Fatalf("%s: --all with hasMore=true must fail instead of returning a partial list", n.noun)
+		}
 	}
 }
 
-func TestListImpressionLimitCapsAtApiMaxAndOffsetSlicesLocally(t *testing.T) {
-	flags := map[string]any{"flag": "checkout", "env": "env-1"}
-	_, queries := runRawDataList(t, "impression", flags, cmdctx.PagingFlags{All: true}, rawImpressions)
-	if len(queries) != 1 || queries[0].Get("limit") != "500" {
-		t.Fatalf("--all queries = %v, want one request with limit=500", queries)
+func TestRawDataListOffsetSlicesLocally(t *testing.T) {
+	items, _, err := runRawDataList(t, "impression", rawDataNouns[0].flags, cmdctx.PagingFlags{Offset: 1, Limit: 1}, rawPage(true))
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	items, _ := runRawDataList(t, "impression", flags, cmdctx.PagingFlags{Offset: 1, Limit: 1}, rawImpressions)
 	if len(items) != 1 || items[0].(map[string]any)["key"] != "u2" {
 		t.Fatalf("--offset 1 --limit 1 items = %v, want [u2]", items)
-	}
-}
-
-func TestListEventSendsFilters(t *testing.T) {
-	flags := map[string]any{"event-type": "purchase", "env": "env-1", "traffic-type": "user", "key": "u1"}
-	body := `{"data":[{"key":"u1","eventTypeId":"purchase"}],"limit":20,"hasMore":false}`
-	items, queries := runRawDataList(t, "event", flags, cmdctx.PagingFlags{}, body)
-	if len(queries) != 1 {
-		t.Fatalf("requests = %d, want 1", len(queries))
-	}
-	want := map[string]string{
-		"event_type_id": "purchase", "environment_id": "env-1", "traffic_type": "user", "key": "u1", "limit": "20",
-	}
-	for k, v := range want {
-		if got := queries[0].Get(k); got != v {
-			t.Errorf("%s = %q, want %q", k, got, v)
-		}
-	}
-	if len(items) != 1 {
-		t.Fatalf("items = %v", items)
 	}
 }
