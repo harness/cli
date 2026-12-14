@@ -412,32 +412,31 @@ func (c *Client) DoStream(r Request, timeout time.Duration) (*http.Response, err
 
 var ErrRequestPreviewed = errors.New("request previewed")
 
+var sensitiveErrors []error
+
+func newSensitiveError(message string) error {
+	err := errors.New(message)
+	sensitiveErrors = append(sensitiveErrors, err)
+	return err
+}
+
 // ErrSensitiveRawUnsupported prevents raw responses from bypassing error-body protection.
-var ErrSensitiveRawUnsupported = errors.New("sensitive requests do not support raw or streaming responses")
+var ErrSensitiveRawUnsupported = newSensitiveError("sensitive requests do not support raw or streaming responses")
 
 // ErrSensitiveHooksUnsupported indicates that a request uses an untrusted callback or strategy.
-var ErrSensitiveHooksUnsupported = errors.New("sensitive requests do not support custom hooks or mutation strategies")
+var ErrSensitiveHooksUnsupported = newSensitiveError("sensitive requests do not support custom hooks or mutation strategies")
 
 // ErrSensitiveBodyUnsupported indicates that a body can invoke caller-supplied code.
-var ErrSensitiveBodyUnsupported = errors.New("sensitive requests require plain JSON data or strings")
+var ErrSensitiveBodyUnsupported = newSensitiveError("sensitive requests require plain JSON data or strings")
 
 // ErrSensitiveSSORefreshUnsupported prevents an SSO refresh from bypassing the policy.
-var ErrSensitiveSSORefreshUnsupported = errors.New("sensitive requests cannot refresh SSO credentials; refresh them first")
+var ErrSensitiveSSORefreshUnsupported = newSensitiveError("sensitive requests cannot refresh SSO credentials; refresh them first")
 
 // ErrSensitiveAPIURLInvalid indicates that the API base URL is unsafe for a sensitive request.
-var ErrSensitiveAPIURLInvalid = errors.New("invalid API base URL for sensitive request")
+var ErrSensitiveAPIURLInvalid = newSensitiveError("invalid API base URL for sensitive request")
 
 // ErrSensitiveRequestPathInvalid indicates an unsafe request path.
-var ErrSensitiveRequestPathInvalid = errors.New("invalid path for sensitive request")
-
-var sensitiveErrors = []error{
-	ErrSensitiveRawUnsupported,
-	ErrSensitiveHooksUnsupported,
-	ErrSensitiveBodyUnsupported,
-	ErrSensitiveSSORefreshUnsupported,
-	ErrSensitiveAPIURLInvalid,
-	ErrSensitiveRequestPathInvalid,
-}
+var ErrSensitiveRequestPathInvalid = newSensitiveError("invalid path for sensitive request")
 
 // SanitizeSensitiveError removes arbitrary causes while retaining status and cancellation.
 func SanitizeSensitiveError(err error) error {
