@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -168,6 +169,30 @@ func TestExportAgentTraceMarksTruncatedAsPartial(t *testing.T) {
 	}
 }
 
+func TestTraceCompletenessWithoutDuplicates(t *testing.T) {
+	const traceID = "11111111111111111111111111111111"
+	for _, truncated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("truncated=%t", truncated), func(t *testing.T) {
+			raw := map[string]any{"result": map[string]any{
+				"columns":   []any{map[string]any{"name": "span_id"}},
+				"rows":      []any{map[string]any{"values": []any{"0000000000000001"}}},
+				"truncated": truncated,
+			}}
+			env, err := hqlResponseToTraceEnvelope(raw, traceID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if truncated {
+				if env.Completeness != "partial" || len(env.Reasons) != 1 || env.Reasons[0] != "truncated" {
+					t.Fatalf("completeness = %q, reasons = %v", env.Completeness, env.Reasons)
+				}
+			} else if env.Completeness != "unknown" || len(env.Reasons) != 0 {
+				t.Fatalf("completeness = %q, reasons = %v", env.Completeness, env.Reasons)
+			}
+		})
+	}
+}
+
 func TestTraceDurationOverflow(t *testing.T) {
 	const traceID = "11111111111111111111111111111111"
 	const start = uint64(1 << 63)
@@ -261,7 +286,10 @@ func TestGetAgentTraceCommandScopeOverrides(t *testing.T) {
 		_, _ = io.WriteString(w, `{
 			"result": {
 				"columns": [{"name": "trace_id"}, {"name": "span_id"}, {"name": "parent_span_id"}, {"name": "name"}, {"name": "start_timestamp"}, {"name": "attributes"}],
-				"rows": [{"values": ["11111111111111111111111111111111", "0000000000000001", null, "root", 1796724000, "{}"]}],
+				"rows": [
+					{"values": ["11111111111111111111111111111111", "0000000000000001", null, "root", 1796724000, "{}"]},
+					{"values": ["11111111111111111111111111111111", "0000000000000001", null, "root", 1796724000, "{}"]}
+				],
 				"truncated": false
 			}
 		}`)
@@ -304,7 +332,7 @@ func TestGetAgentTraceCommandScopeOverrides(t *testing.T) {
 	if err := json.Unmarshal(data, &env); err != nil {
 		t.Fatalf("invalid output file: %v", err)
 	}
-	if env.TraceID != "11111111111111111111111111111111" || len(env.Spans) != 1 || env.Completeness != "unknown" || len(env.Reasons) != 0 {
+	if env.TraceID != "11111111111111111111111111111111" || len(env.Spans) != 1 || env.Completeness != "partial" || len(env.Reasons) != 1 || env.Reasons[0] != "capture_incomplete" {
 		t.Fatalf("unexpected trace output: %+v", env)
 	}
 	if gotOrg != "demo-org" || gotProj != "demo-project" || !strings.Contains(gotQuery, "org_id = 'demo-org' and project_id = 'demo-project'") {
