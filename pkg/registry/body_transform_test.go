@@ -1,11 +1,18 @@
 package registry
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/spec"
 )
@@ -68,6 +75,106 @@ func TestBodyTransform_GetThenPut(t *testing.T) {
 			t.Fatalf("requests = %v, want GET only", *caps)
 		}
 	})
+}
+
+func TestSensitiveEndpointRejectsHooksBeforeExecution(t *testing.T) {
+	for name, ep := range map[string]spec.EndpointSpec{
+		"body":            {Method: "POST", BodyFn: "test:hook"},
+		"transform":       {Method: "POST", BodyParams: map[string]string{"value": `flags.value`}, BodyTransform: "test:hook"},
+		"query":           {Method: "GET", QueryParamsFn: "test:hook"},
+		"validator":       {Method: "POST", ValidatorsEndpoint: []string{"test:hook"}},
+		"update strategy": {Method: "PUT", UpdateStrategy: spec.UpdateStrategyGetThenPut},
+		"create strategy": {Method: "POST", CreateStrategy: spec.CreateStrategySetFields},
+	} {
+		for _, preview := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/preview=%t", name, preview), func(t *testing.T) {
+				called := false
+				reg := New()
+				reg.RegisterBodyFn("test:hook", func(*cmdctx.Ctx) (any, error) { called = true; return nil, nil })
+				reg.RegisterBodyTransformFn("test:hook", func(*cmdctx.Ctx, any) (any, error) { called = true; return nil, nil })
+				reg.RegisterQueryParamsFn("test:hook", func(*cmdctx.Ctx) (map[string]string, error) { called = true; return nil, nil })
+				reg.RegisterEndpointValidatorFn("test:hook", func(*cmdctx.Ctx, cmdctx.EndpointRequest) error { called = true; return nil })
+				ctx := testCtx("https://example.test", map[string]any{"value": "synthetic-sensitive"})
+				ctx.Resolver, ctx.SensitiveHTTP = reg, true
+				var out bytes.Buffer
+				if preview {
+					ctx.RequestPreview = &out
+				}
+				ep.Path = "/items"
+				_, err := CallEndpoint(ctx, &ep)
+				if !errors.Is(err, client.ErrSensitiveHooksUnsupported) || called || out.Len() != 0 {
+					t.Fatal("sensitive endpoint invoked a hook or previewed an unsupported request")
+				}
+			})
+		}
+	}
+}
+
+func TestSensitiveEndpointBodyParams(t *testing.T) {
+	const fixture = "synthetic-registry-sensitive"
+	srv, cap := captureServer(t, `{"value":"`+fixture+`"}`)
+	ctx := testCtx(srv.URL, map[string]any{"value": fixture})
+	ctx.SensitiveHTTP = true
+	result, err := CallEndpoint(ctx, &spec.EndpointSpec{Path: "/items", Method: "POST", BodyParams: map[string]string{"value": `flags.value`}})
+	if err != nil || result.(map[string]any)["value"] != fixture || bodyMap(t, cap.body)["value"] != fixture {
+		t.Fatal("sensitive body_params request did not preserve the body and result")
+	}
+}
+
+func TestSensitiveEndpointDoesNotRender(t *testing.T) {
+	srv, cap := captureServer(t, `{"value":"synthetic-private"}`)
+	ctx := testCtx(srv.URL, nil)
+	ctx.SensitiveHTTP = true
+	ep := &spec.EndpointSpec{Path: "/items", ListTransformFn: "test:hook"}
+	if _, err := RunEndpoint(ctx, ep); !errors.Is(err, ErrSensitiveEndpointRenderingUnsupported) {
+		t.Fatal("sensitive endpoint rendering was not rejected")
+	}
+	if err := RunListEndpoint(ctx, ep); !errors.Is(err, ErrSensitiveEndpointRenderingUnsupported) || cap.method != "" {
+		t.Fatal("sensitive list rendering sent a request")
+	}
+}
+
+func TestSensitiveEndpointParallel(t *testing.T) {
+	const fixture = "synthetic-parallel-sensitive"
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusConflict)
+		fmt.Fprintf(w, `{"message":%q}`, fixture)
+	}))
+	defer srv.Close()
+	ctx := testCtx(srv.URL, map[string]any{"value": fixture})
+	ctx.SensitiveHTTP, ctx.Level = true, "account"
+	ep := &spec.EndpointSpec{Path: "/items", Method: "POST", BodyParams: map[string]string{"value": `flags.value`}}
+	const workers = 16
+	var wg sync.WaitGroup
+	failures := make(chan bool, workers)
+	for range workers {
+		wg.Go(func() {
+			_, err := CallEndpoint(ctx, ep)
+			var apiErr *client.APIError
+			failures <- !errors.As(err, &apiErr) || apiErr.Status != http.StatusConflict || strings.Contains(err.Error(), fixture)
+		})
+	}
+	wg.Wait()
+	close(failures)
+	for failed := range failures {
+		if failed {
+			t.Fatal("parallel sensitive request leaked or lost its status")
+		}
+	}
+	if calls.Load() != workers {
+		t.Fatal("not all requests reached the server")
+	}
+}
+
+func TestSensitiveEndpointIDHintIsNotAppended(t *testing.T) {
+	const fixture = "synthetic-id-hint"
+	ctx := &cmdctx.Ctx{SensitiveHTTP: true, IdHint: fixture}
+	err := withIdHint(ctx, &client.APIError{Status: http.StatusBadRequest, Msg: "response body omitted"})
+	if strings.Contains(err.Error(), fixture) {
+		t.Fatal("sensitive error included an ID hint")
+	}
 }
 
 func TestBodyTransform_DefaultWritePath(t *testing.T) {

@@ -4,18 +4,30 @@
 package registry
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/hbase"
+	"github.com/harness/cli/v3/pkg/hlog"
 	"github.com/harness/cli/v3/pkg/spec"
+	"github.com/harness/cli/v3/pkg/telemetry"
 )
 
 // ---------------------------------------------------------------------------
@@ -406,6 +418,24 @@ func TestRegister_IsMainBinarySetsExternal(t *testing.T) {
 	}
 	if !cs.External {
 		t.Fatal("Register must set External=true when IsMainBinary and module has a BinaryPath")
+	}
+}
+
+func TestSensitiveExternalCommandRejected(t *testing.T) {
+	r := registryWithNoop(t)
+	r.IsMainBinary = true
+	r.SetModuleMeta(spec.ModuleMeta{Name: "external", BinaryPath: "/nonexistent/synthetic-plugin"})
+	cs := wfSpec(VerbExecute, "artifact", "external")
+	cs.SensitiveHTTP = true
+	cs.Flags = []spec.Flag{{Name: "value"}}
+	if err := r.Register(cs); err != nil {
+		t.Fatal(err)
+	}
+	cmd := r.buildCmd(cs)
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetArgs([]string{"fixture-id", "--value", "synthetic-private"})
+	if err := cmd.Execute(); !errors.Is(err, ErrSensitiveExternalUnsupported) {
+		t.Fatal("sensitive external command was not rejected before plugin execution")
 	}
 }
 
@@ -1064,6 +1094,222 @@ func TestTelemetryAuth(t *testing.T) {
 			t.Fatalf("expected nil, got %v", got)
 		}
 	})
+}
+
+type sensitiveTelemetryBackend struct {
+	intents []telemetry.CommandIntent
+	errors  []telemetry.CommandError
+}
+
+func (b *sensitiveTelemetryBackend) RecordIntent(e telemetry.CommandIntent) {
+	b.intents = append(b.intents, e)
+}
+func (b *sensitiveTelemetryBackend) RecordError(e telemetry.CommandError) {
+	b.errors = append(b.errors, e)
+}
+func (*sensitiveTelemetryBackend) RecordInstall(telemetry.InstallEvent) {}
+
+func TestSensitiveWorkflowTelemetry(t *testing.T) {
+	logPath := os.Getenv("SYNTHETIC_REGISTRY_TELEMETRY_LOG")
+	if logPath == "" {
+		logPath = filepath.Join(t.TempDir(), "debug.log")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSensitiveWorkflowTelemetry$")
+		cmd.Env = append(os.Environ(), "SYNTHETIC_REGISTRY_TELEMETRY_LOG="+logPath)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("telemetry subprocess failed: %v: %s", err, output)
+		}
+		return
+	}
+	const fixture = "synthetic-telemetry-private"
+	t.Setenv(hbase.EnvNoTelemetry, "")
+	t.Setenv(hbase.EnvProfile, "env")
+	t.Setenv(hbase.EnvAPIKey, "pat.fixture.id.synthetic")
+	t.Setenv(hbase.EnvAccount, "fixture")
+	t.Setenv(hbase.EnvOrg, "fixture-org")
+	t.Setenv(hbase.EnvProject, "fixture-project")
+	t.Setenv(hbase.EnvAPIURL, "https://example.test/base?value="+fixture)
+	hlog.SetDebugFile(logPath)
+	backend := &sensitiveTelemetryBackend{}
+	telemetry.SetDisabled(false)
+	telemetry.SetBackend(backend)
+	defer telemetry.SetBackend(nil)
+
+	for _, tc := range []struct{ sensitive, noAuth bool }{{true, true}, {false, true}, {true, false}, {false, false}} {
+		sensitive, noAuth := tc.sensitive, tc.noAuth
+		beforeIntents, beforeErrors := len(backend.intents), len(backend.errors)
+		beforeLog, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decl := "{}"
+		if sensitive {
+			decl = "sensitive_http: true"
+		}
+		var cs spec.CommandSpec
+		if err := yaml.Unmarshal([]byte(decl), &cs); err != nil {
+			t.Fatal(err)
+		}
+		cs.Command, cs.Verb, cs.Noun = "execute probe", VerbExecute, "probe"
+		cs.HandlerType, cs.WorkflowID, cs.NoAuth = spec.HandlerWorkflow, "test:probe", noAuth
+		cs.Flags = []spec.Flag{{Name: "value", FlagResolveFn: "test:resolve"}}
+		r := New()
+		if err := r.RegisterNoun(spec.NounDef{Noun: "probe"}); err != nil {
+			t.Fatal(err)
+		}
+		resolved, invoked := false, false
+		r.RegisterFlagResolveFn("test:resolve", func(ctx *cmdctx.Ctx, raw string) (*cmdctx.FlagResolveResult, error) {
+			resolved = true
+			if ctx.SensitiveHTTP != sensitive {
+				t.Fatal("sensitive declaration was not set before flag resolution")
+			}
+			return &cmdctx.FlagResolveResult{Value: raw}, nil
+		})
+		r.RegisterWorkflow("test:probe", func(ctx *cmdctx.Ctx) error {
+			invoked = true
+			if ctx.SensitiveHTTP != sensitive || (ctx.Auth == nil) != noAuth {
+				t.Fatal("workflow received an incorrect command context")
+			}
+			if sensitive && (len(backend.intents) != beforeIntents || len(backend.errors) != beforeErrors) {
+				t.Fatal("sensitive telemetry emitted before workflow dispatch")
+			}
+			return errors.New("synthetic workflow failure")
+		})
+		if err := r.Register(&cs); err != nil {
+			t.Fatal(err)
+		}
+		cmd := r.buildCmd(&cs)
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		cmd.SetArgs([]string{"fixture-id", "--value", fixture})
+		if err := cmd.Execute(); err == nil || !resolved || !invoked {
+			t.Fatalf("workflow command: err type %T, resolved=%t, invoked=%t", err, resolved, invoked)
+		}
+		log, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newLog := string(log[len(beforeLog):])
+		if sensitive {
+			if len(backend.intents) != beforeIntents || len(backend.errors) != beforeErrors || strings.Contains(newLog, fixture) || strings.Contains(newLog, "telemetry:") {
+				t.Fatal("sensitive command emitted telemetry or logged the API URL")
+			}
+		} else if len(backend.intents) != beforeIntents+1 || len(backend.errors) != beforeErrors+1 || !strings.Contains(backend.intents[beforeIntents].APIUrl, fixture) || !strings.Contains(backend.errors[beforeErrors].APIUrl, fixture) || !strings.Contains(newLog, fixture) {
+			t.Fatal("default telemetry or best-effort auth changed")
+		}
+	}
+}
+
+func TestSensitiveCommandCompletion(t *testing.T) {
+	logPath := os.Getenv("SYNTHETIC_COMPLETION_LOG")
+	if logPath == "" {
+		logPath = filepath.Join(t.TempDir(), "debug.log")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSensitiveCommandCompletion$")
+		cmd.Env = append(os.Environ(), "SYNTHETIC_COMPLETION_LOG="+logPath)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("completion subprocess failed: %v: %s", err, output)
+		}
+		return
+	}
+	const fixture = "synthetic-completion-private"
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"message":%q,"correlationId":%q}`, fixture, fixture)
+	}))
+	defer server.Close()
+	t.Setenv(hbase.EnvCLIHome, t.TempDir())
+	t.Setenv("BASH_COMP_DEBUG_FILE", "")
+	t.Setenv(hbase.EnvProfile, "env")
+	t.Setenv(hbase.EnvAPIKey, "pat.fixture.id.synthetic")
+	t.Setenv(hbase.EnvAccount, "fixture")
+	t.Setenv(hbase.EnvOrg, "fixture-org")
+	t.Setenv(hbase.EnvProject, "fixture-project")
+	t.Setenv(hbase.EnvAPIURL, server.URL)
+	hlog.SetDebugFile(logPath)
+
+	r := New()
+	for _, noun := range []string{"organization", "project"} {
+		if err := r.RegisterNoun(spec.NounDef{Noun: noun}); err != nil {
+			t.Fatal(err)
+		}
+		cs := &spec.CommandSpec{
+			Command: "list " + noun, Verb: VerbList, Noun: noun, HandlerType: spec.HandlerEndpoint,
+			Endpoint: &spec.EndpointSpec{Method: "POST", Path: "/completion", ItemsExpr: "it",
+				BodyParams: map[string]string{"value": `"` + fixture + `"`},
+				Completion: &spec.CompletionSpec{IdExpr: "it.id"}},
+		}
+		if err := r.Register(cs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var customCalls atomic.Int64
+	r.RegisterFlagCompletionFn("test:custom", func(*cmdctx.Ctx, []string, *pflag.FlagSet) ([]string, error) {
+		customCalls.Add(1)
+		hlog.Debug(fixture)
+		return nil, nil
+	})
+	for _, noun := range []string{"private", "public"} {
+		aliases := []string(nil)
+		if noun == "private" {
+			aliases = []string{"private-alias"}
+		}
+		if err := r.RegisterNoun(spec.NounDef{Noun: noun, NounAliases: aliases}); err != nil {
+			t.Fatal(err)
+		}
+		id := "test:" + noun
+		r.RegisterWorkflow(id, func(*cmdctx.Ctx) error { return nil })
+		cs := &spec.CommandSpec{Command: "execute " + noun, Verb: VerbExecute, Noun: noun, HandlerType: spec.HandlerWorkflow,
+			WorkflowID: id, NoAuth: true, SensitiveHTTP: noun == "private", CompletionNoun: "organization",
+			Flags: []spec.Flag{{Name: "selector", CompletionNoun: "organization"}, {Name: "custom", CompletionFn: "test:custom"}}}
+		if err := r.Register(cs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		args            []string
+		targetSensitive bool
+		wantNetwork     bool
+	}{
+		{[]string{"execute", "private", "--org", fixture}, false, false},
+		{[]string{"execute", "private", "--project", fixture}, false, false},
+		{[]string{"execute", "private-alias", "--org", fixture}, false, false},
+		{[]string{"execute", "private", "--selector", fixture}, false, false},
+		{[]string{"execute", "private", "--custom", fixture}, false, false},
+		{[]string{"execute", "private", fixture}, false, false},
+		{[]string{"execute", "public", "--org", fixture}, true, false},
+		{[]string{"execute", "public", "--selector", fixture}, true, false},
+		{[]string{"execute", "public", fixture}, true, false},
+		{[]string{"execute", "public", "--org", fixture}, false, true},
+	} {
+		r.GetSpec(VerbList, "organization").SensitiveHTTP = tc.targetSensitive
+		beforeLog, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeRequests := requests.Load()
+		root := &cobra.Command{Use: "harness", SilenceErrors: true, SilenceUsage: true}
+		var output bytes.Buffer
+		root.SetOut(&output)
+		root.SetErr(&output)
+		r.AttachGlobalAuthFlags(root)
+		root.AddCommand(r.BuildCommands()...)
+		root.SetArgs(append([]string{"__complete"}, tc.args...))
+		if err := root.Execute(); err != nil {
+			t.Fatalf("completion command failed: %T", err)
+		}
+		log, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaked := strings.Contains(string(log[len(beforeLog):]), fixture)
+		if tc.wantNetwork {
+			if requests.Load() != beforeRequests+1 || !leaked {
+				t.Fatal("default completion did not perform and log the expected request")
+			}
+		} else if requests.Load() != beforeRequests || customCalls.Load() != 0 || leaked || !strings.Contains(output.String(), fmt.Sprintf(":%d\n", cobra.ShellCompDirectiveNoFileComp)) {
+			t.Fatal("sensitive completion did not fail closed without a request, callback, or log")
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------

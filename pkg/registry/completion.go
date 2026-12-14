@@ -44,7 +44,17 @@ func execPluginCompletion(r *Registry, module string) ([]string, cobra.ShellComp
 // CompletionSeq, multi-part slash-delimited completion is used; otherwise the
 // single-noun completion driven by CompletionNoun (or the command's own Noun) is used.
 func (r *Registry) wireCompletion(cmd *cobra.Command, cs *spec.CommandSpec) {
+	if cs.SensitiveHTTP {
+		cmd.ValidArgsFunction = noSensitiveCompletion
+		return
+	}
 	if len(cs.CompletionSeq) > 0 {
+		for _, step := range cs.CompletionSeq {
+			if list := r.GetSpec(VerbList, step.CompletionNoun); list != nil && list.SensitiveHTTP {
+				cmd.ValidArgsFunction = noSensitiveCompletion
+				return
+			}
+		}
 		r.wireSeqCompletion(cmd, cs)
 		return
 	}
@@ -54,6 +64,10 @@ func (r *Registry) wireCompletion(cmd *cobra.Command, cs *spec.CommandSpec) {
 	targetNoun := cs.CompletionNoun
 	if targetNoun == "" {
 		targetNoun = cs.Noun
+	}
+	if list := r.GetSpec(VerbList, targetNoun); list != nil && list.SensitiveHTTP {
+		cmd.ValidArgsFunction = noSensitiveCompletion
+		return
 	}
 
 	nd := r.GetNoun(targetNoun)
@@ -265,7 +279,15 @@ func (r *Registry) wireFlagCompletions(cmd *cobra.Command, cs *spec.CommandSpec)
 	}
 }
 
+func noSensitiveCompletion(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return nil, cobra.ShellCompDirectiveNoFileComp
+}
+
 func (r *Registry) wireFlagCompletion(cmd *cobra.Command, cs *spec.CommandSpec, f spec.Flag) {
+	if cs.SensitiveHTTP && len(f.CompletionValues) == 0 {
+		cmd.RegisterFlagCompletionFunc(f.Name, noSensitiveCompletion)
+		return
+	}
 	if len(f.CompletionValues) > 0 {
 		values := f.CompletionValues
 		cmd.RegisterFlagCompletionFunc(f.Name, func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -310,6 +332,10 @@ func (r *Registry) wireFlagCompletion(cmd *cobra.Command, cs *spec.CommandSpec, 
 	}
 	listSpec := r.GetSpec(VerbList, f.CompletionNoun)
 	if listSpec == nil || listSpec.Endpoint == nil || listSpec.Endpoint.Completion == nil {
+		return
+	}
+	if listSpec.SensitiveHTTP {
+		cmd.RegisterFlagCompletionFunc(f.Name, noSensitiveCompletion)
 		return
 	}
 	ep := listSpec.Endpoint

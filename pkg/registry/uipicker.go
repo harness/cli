@@ -170,5 +170,6 @@ func buildPickerCtx(getCtx *cmdctx.Ctx, listCs *spec.CommandSpec) *cmdctx.Ctx {
 		FlagValues:    fv,
 		ProvidedFlags: provided,
 		UIHistory:     getCtx.UIHistory,
+		SensitiveHTTP: getCtx.SensitiveHTTP || listCs.SensitiveHTTP,
 	}
 }

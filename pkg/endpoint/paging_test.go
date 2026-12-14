@@ -5,14 +5,188 @@ package endpoint
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/auth"
+	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/spec"
 )
+
+func TestSensitiveHTTPFetchFn(t *testing.T) {
+	const fixture = "synthetic-paging-sensitive"
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 2 {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprintf(w, `{"message":%q}`, fixture)
+			return
+		}
+		fmt.Fprintf(w, `[{"value":%q}]`, fixture)
+	}))
+	defer srv.Close()
+	ctx := &cmdctx.Ctx{
+		Context: context.Background(), SensitiveHTTP: true,
+		Auth: &auth.ResolvedAuth{APIUrl: srv.URL, AccountID: "acct", AuthType: auth.AuthTypePAT},
+	}
+	ep := &spec.EndpointSpec{Path: "/items", ItemsExpr: "it", Paging: &spec.PagingSpec{PagingStrategy: spec.PagingStrategyFlatList}}
+	page, err := HTTPFetchFn(ctx, ep, 0, 1, nil)
+	if err != nil || len(page.Items) != 1 || page.Items[0].(map[string]any)["value"] != fixture {
+		t.Fatal("successful paged result was not returned")
+	}
+	_, err = HTTPFetchFn(ctx, ep, 0, 1, nil)
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest || strings.Contains(err.Error(), fixture) || apiErr.Body != nil || apiErr.Header != nil {
+		t.Fatal("new paging client did not protect the error")
+	}
+}
+
+type privacyString string
+
+func (privacyString) String() string { panic("unexpected string conversion") }
+
+func TestSensitiveBuildRequestBoundary(t *testing.T) {
+	const fixture = "synthetic-build-sensitive"
+	ctx := &cmdctx.Ctx{Context: context.Background(), SensitiveHTTP: true, Auth: &auth.ResolvedAuth{APIUrl: "http://localhost", AuthType: auth.AuthTypePAT}}
+	_, err := BuildRequest(ctx, &spec.EndpointSpec{Path: "/{{" + fixture})
+	if err == nil || strings.Contains(err.Error(), fixture) {
+		t.Fatal("BuildRequest exposed its path error")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"message":%q}`, fixture)
+	}))
+	defer srv.Close()
+	ctx.Auth.APIUrl = srv.URL
+	req, err := BuildRequest(ctx, &spec.EndpointSpec{Method: "POST", Path: "/items", BodyParams: map[string]string{"value": `flags.value`}})
+	if err != nil || !req.Sensitive {
+		t.Fatal("BuildRequest did not propagate sensitive mode")
+	}
+	_, _, err = client.NewWithAuth(ctx.Context, ctx.Auth).DoRequest(*req)
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest || strings.Contains(err.Error(), fixture) || apiErr.Body != nil {
+		t.Fatal("request did not retain sensitivity with an independent client")
+	}
+	called := false
+	ctx.FlagValues = map[string]any{"callback": func() string { called = true; return fixture }}
+	_, err = BuildRequest(ctx, &spec.EndpointSpec{Path: "/{{flags.callback()}}"})
+	if !errors.Is(err, client.ErrSensitiveBodyUnsupported) || called {
+		t.Fatal("BuildRequest evaluated an executable flag")
+	}
+	ctx.FlagValues = map[string]any{"value": privacyString(fixture)}
+	_, err = BuildRequest(ctx, &spec.EndpointSpec{Path: "/{{flags.value}}"})
+	if !errors.Is(err, client.ErrSensitiveBodyUnsupported) {
+		t.Fatal("BuildRequest accepted a flag with executable methods")
+	}
+	ctx.FlagValues = nil
+	ctx.Resolver = bodyFnResolver{fn: func(*cmdctx.Ctx) (any, error) { called = true; return fixture, nil }}
+	_, err = BuildRequest(ctx, &spec.EndpointSpec{Path: "/", BodyFn: "test"})
+	if !errors.Is(err, client.ErrSensitiveHooksUnsupported) || called {
+		t.Fatal("BuildRequest invoked a body callback")
+	}
+}
+
+func TestSensitiveMultiPageTraversal(t *testing.T) {
+	const fixture = "synthetic-multipage-sensitive"
+	for _, failLast := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failLast=%t", failLast), func(t *testing.T) {
+			var pages []int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				page, _ := strconv.Atoi(r.URL.Query().Get("pageIndex"))
+				pages = append(pages, page)
+				if failLast && page == 2 {
+					w.WriteHeader(http.StatusConflict)
+					fmt.Fprintf(w, `{"message":%q}`, fixture)
+					return
+				}
+				fmt.Fprintf(w, `[{"value":%q,"page":%d}]`, fixture, page)
+			}))
+			defer srv.Close()
+			ctx := &cmdctx.Ctx{Context: context.Background(), SensitiveHTTP: true, Auth: &auth.ResolvedAuth{APIUrl: srv.URL, AuthType: auth.AuthTypePAT}}
+			ep := &spec.EndpointSpec{Path: "/items", ItemsExpr: "it", Paging: &spec.PagingSpec{PagingStrategy: spec.PagingStrategyPageIndex, PageSizeMax: 1, PageSizeParam: "size"}}
+			items, _, err := FetchRange(ctx, ep, 0, 3)
+			if !reflect.DeepEqual(pages, []int{0, 1, 2}) {
+				t.Fatal("sensitive traversal did not fetch each page")
+			}
+			if failLast {
+				var apiErr *client.APIError
+				if !errors.As(err, &apiErr) || apiErr.Status != http.StatusConflict || strings.Contains(err.Error(), fixture) || apiErr.Body != nil {
+					t.Fatal("later page error was not protected")
+				}
+				return
+			}
+			if err != nil || len(items) != 3 {
+				t.Fatal("sensitive traversal did not return each item")
+			}
+			for i, item := range items {
+				if item.(map[string]any)["value"] != fixture || item.(map[string]any)["page"] != float64(i) {
+					t.Fatal("sensitive traversal changed a result")
+				}
+			}
+		})
+	}
+}
+
+func TestCursorPagingSensitivePolicy(t *testing.T) {
+	for _, sensitive := range []bool{false, true} {
+		for _, cycle := range []bool{false, true} {
+			t.Run(fmt.Sprintf("sensitive=%t/cycle=%t", sensitive, cycle), func(t *testing.T) {
+				var calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					call := calls.Add(1)
+					if (call == 1 && r.URL.Query().Get("cursor") != "") || (call == 2 && r.URL.Query().Get("cursor") != "synthetic-cursor") {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					if call == 1 || cycle {
+						fmt.Fprint(w, `{"items":[],"nextCursor":"synthetic-cursor"}`)
+						return
+					}
+					fmt.Fprint(w, `{"items":["result"]}`)
+				}))
+				defer srv.Close()
+				ctx := &cmdctx.Ctx{Context: context.Background(), SensitiveHTTP: sensitive, Auth: &auth.ResolvedAuth{APIUrl: srv.URL, AuthType: auth.AuthTypePAT}}
+				ep := &spec.EndpointSpec{Path: "/items", ItemsExpr: "it.items", Paging: cursorSpec()}
+				items, _, err := FetchRange(ctx, ep, 0, 1)
+				if calls.Load() != 2 {
+					t.Fatalf("got %d requests, want 2", calls.Load())
+				}
+				if cycle {
+					if err == nil || (!sensitive && !strings.Contains(err.Error(), "paging cycle")) || (sensitive && err.Error() != "sensitive API request failed") {
+						t.Fatalf("cycle error = %v, sensitive = %t", err, sensitive)
+					}
+				} else if err != nil || !reflect.DeepEqual(items, []any{"result"}) {
+					t.Fatalf("items = %v, err = %v; want result after empty page", items, err)
+				}
+			})
+		}
+	}
+}
+
+func TestSensitivePagingRejectsCustomFetcher(t *testing.T) {
+	ctx := &cmdctx.Ctx{SensitiveHTTP: true}
+	ep := &spec.EndpointSpec{FetchFn: "custom", Paging: &spec.PagingSpec{}}
+	if _, _, err := FetchRange(ctx, ep, 0, 1); !errors.Is(err, ErrSensitiveFetchUnsupported) {
+		t.Fatal("sensitive custom fetcher was not explicitly rejected")
+	}
+	if _, err := FetchCount(ctx, ep); !errors.Is(err, ErrSensitiveFetchUnsupported) {
+		t.Fatal("sensitive custom count fetcher was not explicitly rejected")
+	}
+	called := false
+	_, _, err := FetchItems(ctx, &spec.EndpointSpec{Paging: &spec.PagingSpec{}}, cmdctx.PagingFlags{OnPage: func(int, int64, bool) { called = true }})
+	if !errors.Is(err, client.ErrSensitiveHooksUnsupported) || called {
+		t.Fatal("sensitive paging progress callback was not rejected")
+	}
+}
 
 func TestBuildRequest_NoAccountID(t *testing.T) {
 	tests := []struct {

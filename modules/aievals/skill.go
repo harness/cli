@@ -26,9 +26,11 @@ const skillFileName = "SKILL.md"
 // generator. Keeping the source coordinate here lets this slice stand alone.
 const SkillSourcePath = "modules/aievals/skill/SKILL.md"
 
-// ModuleInit registers only skill installation; ai-evals owns all runtime workflows.
+// ModuleInit registers AI Evals workflows.
 func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow("setup", setupWorkflow)
+	reg.RegisterWorkflow("register_agent", registerAgentWorkflow)
+	reg.RegisterWorkflow("get_agent_trace", getAgentTraceWorkflow)
 }
 
 func setupWorkflow(ctx *cmdctx.Ctx) error {
