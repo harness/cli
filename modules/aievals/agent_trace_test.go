@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -165,6 +166,40 @@ func TestExportAgentTraceMarksTruncatedAsPartial(t *testing.T) {
 		t.Fatalf("expected partial truncated and duplicate completeness, got %q %v", env.Completeness, env.Reasons)
 	}
 }
+
+func TestTraceDurationOverflow(t *testing.T) {
+	const traceID = "11111111111111111111111111111111"
+	const start = uint64(1 << 63)
+	for _, tc := range []struct {
+		name     string
+		duration float64
+		want     *uint64
+	}{
+		{"zero", 0, ptrUint64(start)},
+		{"normal", 125.5, ptrUint64(start + 125_500_000)},
+		{"addition overflow", 1e13, ptrUint64(math.MaxUint64)},
+		{"conversion overflow", 1e300, ptrUint64(math.MaxUint64)},
+		{"negative", -1, nil},
+		{"nonfinite", math.Inf(1), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := map[string]any{"result": map[string]any{
+				"columns": []any{map[string]any{"name": "span_id"}, map[string]any{"name": "start_timestamp"}, map[string]any{"name": "duration_ms"}},
+				"rows": []any{map[string]any{"values": []any{"0000000000000001", "9223372036854775808", tc.duration}}},
+			}}
+			env, err := hqlResponseToTraceEnvelope(raw, traceID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := env.Spans[0].EndTimeUnixNano
+			if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatalf("end timestamp = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func ptrUint64(value uint64) *uint64 { return &value }
 
 func TestExportAgentTraceRejectsInvalidInputsBeforeNetwork(t *testing.T) {
 	var calls atomic.Int32

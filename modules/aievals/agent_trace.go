@@ -206,8 +206,11 @@ func hqlResponseToTraceEnvelope(raw any, traceID string) (*traceEnvelope, error)
 		endNano := parseTimestampNano(get("end_timestamp"))
 		if endNano == nil && startNano != nil {
 			if durMS, ok := asFiniteFloat(get("duration_ms")); ok && durMS >= 0 {
-				delta := uint64(math.Round(durMS * 1_000_000))
-				end := *startNano + delta
+				delta := math.Round(durMS * 1_000_000)
+				end := uint64(math.MaxUint64)
+				if delta < float64(math.MaxUint64-*startNano) {
+					end = *startNano + uint64(delta)
+				}
 				endNano = &end
 			}
 		}
