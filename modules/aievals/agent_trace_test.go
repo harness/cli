@@ -114,7 +114,7 @@ func TestExportAgentTraceWritesTraceEnvelopeV1(t *testing.T) {
 	if env.Format != "harness-evals-trace" || env.Version != 1 || env.Source != "harness-cli" || env.TraceID != "e10dddd5ce790cb24925957727e2ef62" {
 		t.Fatalf("unexpected envelope header: %+v", env)
 	}
-	if env.Completeness != "unknown" || len(env.Reasons) != 0 {
+	if env.Completeness != "partial" || len(env.Reasons) != 1 || env.Reasons[0] != "capture_incomplete" {
 		t.Fatalf("unexpected completeness: %q %v", env.Completeness, env.Reasons)
 	}
 	if len(env.Spans) != 2 {
@@ -144,7 +144,10 @@ func TestExportAgentTraceMarksTruncatedAsPartial(t *testing.T) {
 		_, _ = io.WriteString(w, `{
 			"result": {
 				"columns": [{"name": "trace_id"}, {"name": "span_id"}, {"name": "parent_span_id"}, {"name": "name"}, {"name": "start_timestamp"}, {"name": "attributes"}],
-				"rows": [{"values": ["11111111111111111111111111111111", "0000000000000001", null, "root", 1796724000, "{}"]}],
+				"rows": [
+					{"values": ["11111111111111111111111111111111", "0000000000000001", null, "root", 1796724000, "{}"]},
+					{"values": ["11111111111111111111111111111111", "0000000000000001", null, "duplicate", 1796724000, "{}"]}
+				],
 				"truncated": true
 			}
 		}`)
@@ -158,8 +161,8 @@ func TestExportAgentTraceMarksTruncatedAsPartial(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Completeness != "partial" || len(env.Reasons) != 1 || env.Reasons[0] != "truncated" {
-		t.Fatalf("expected partial truncated completeness, got %q %v", env.Completeness, env.Reasons)
+	if env.Completeness != "partial" || len(env.Reasons) != 2 || env.Reasons[0] != "truncated" || env.Reasons[1] != "capture_incomplete" {
+		t.Fatalf("expected partial truncated and duplicate completeness, got %q %v", env.Completeness, env.Reasons)
 	}
 }
 

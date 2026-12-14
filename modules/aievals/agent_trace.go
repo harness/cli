@@ -156,6 +156,7 @@ func hqlResponseToTraceEnvelope(raw any, traceID string) (*traceEnvelope, error)
 
 	spans := make([]traceEnvelopeSpan, 0, len(rowsRaw))
 	seenSpans := make(map[string]struct{}, len(rowsRaw))
+	duplicates := false
 	for idx, r := range rowsRaw {
 		rm, ok := r.(map[string]any)
 		if !ok {
@@ -185,6 +186,7 @@ func hqlResponseToTraceEnvelope(raw any, traceID string) (*traceEnvelope, error)
 			return nil, fmt.Errorf("row %d has invalid span_id", idx)
 		}
 		if _, dup := seenSpans[spanID]; dup {
+			duplicates = true
 			continue
 		}
 		seenSpans[spanID] = struct{}{}
@@ -247,7 +249,11 @@ func hqlResponseToTraceEnvelope(raw any, traceID string) (*traceEnvelope, error)
 	reasons := []string{}
 	if truncated, _ := result["truncated"].(bool); truncated {
 		completeness = "partial"
-		reasons = []string{"truncated"}
+		reasons = append(reasons, "truncated")
+	}
+	if duplicates {
+		completeness = "partial"
+		reasons = append(reasons, "capture_incomplete")
 	}
 
 	return &traceEnvelope{
