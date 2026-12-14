@@ -435,7 +435,7 @@ func TestSensitiveExternalCommandRejected(t *testing.T) {
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	cmd.SetArgs([]string{"fixture-id", "--value", "synthetic-private"})
 	if err := cmd.Execute(); !errors.Is(err, ErrSensitiveExternalUnsupported) {
-		t.Fatal("sensitive external command was not rejected before plugin execution")
+		t.Fatalf("want ErrSensitiveExternalUnsupported, got %v", err)
 	}
 }
 
