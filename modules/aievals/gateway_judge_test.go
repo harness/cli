@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/auth"
@@ -27,6 +28,7 @@ func TestMetricAndSetAcceptNestedJudgeConfiguration(t *testing.T) {
 	t.Setenv(hbase.EnvCLIHome, t.TempDir())
 	t.Setenv(hbase.EnvProfile, "")
 	t.Setenv("HARNESS_TELEMETRY_DISABLED", "1")
+	var mu sync.Mutex
 	var received []map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -34,7 +36,9 @@ func TestMetricAndSetAcceptNestedJudgeConfiguration(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Errorf("decode request: %v", err)
 			}
+			mu.Lock()
 			received = append(received, body)
+			mu.Unlock()
 		}
 		_, _ = io.WriteString(w, `{"id":"test"}`)
 	}))
@@ -79,12 +83,17 @@ func TestMetricAndSetAcceptNestedJudgeConfiguration(t *testing.T) {
 			args = append(args, "test-id")
 		}
 		root.SetArgs(append(args, "--profile", "test", "-f", file, "--format", "json"))
+		mu.Lock()
 		before := len(received)
+		mu.Unlock()
 		if err := root.Execute(); err != nil {
 			t.Fatalf("%s %s: %v", tc.verb, tc.noun, err)
 		}
-		if len(received) != before+1 || !reflect.DeepEqual(received[len(received)-1], want) {
-			t.Fatalf("%s %s: unexpected request %#v", tc.verb, tc.noun, received)
+		mu.Lock()
+		requests := append([]map[string]any(nil), received...)
+		mu.Unlock()
+		if len(requests) != before+1 || !reflect.DeepEqual(requests[len(requests)-1], want) {
+			t.Fatalf("%s %s: unexpected request %#v", tc.verb, tc.noun, requests)
 		}
 	}
 }
