@@ -179,6 +179,10 @@ type Client struct {
 	NoAccountID bool
 }
 
+func (c *Client) isSensitive(r Request) bool {
+	return c.sensitive || r.Sensitive
+}
+
 // New creates a Client from a command context.
 func New(cc *cmdctx.Ctx) *Client {
 	parts := []string{}
@@ -261,7 +265,7 @@ func (c *Client) PatchRaw(path string, queryParams map[string]string, body, cont
 // If Body is a string, it is sent as-is using BodyContentType. Otherwise Body is JSON-marshaled and
 // BodyContentType defaults to "application/json". Extra per-request headers may be set via Headers.
 func (c *Client) DoRequest(r Request) (_ any, _ http.Header, resultErr error) {
-	sensitive := c.sensitive || r.Sensitive
+	sensitive := c.isSensitive(r)
 	if sensitive {
 		defer func() { resultErr = SanitizeSensitiveError(resultErr) }()
 	}
@@ -360,7 +364,7 @@ func (c *Client) DoTransform(r Request, fn BodyFunc) (any, http.Header, error) {
 // DoRaw executes a Request and returns the raw *http.Response. The caller is responsible
 // for closing resp.Body. Sensitive requests are rejected; use DoRequest instead.
 func (c *Client) DoRaw(r Request) (*http.Response, error) {
-	if c.sensitive || r.Sensitive {
+	if c.isSensitive(r) {
 		return nil, ErrSensitiveRawUnsupported
 	}
 	req, u, err := c.buildRequest(r)
@@ -384,7 +388,7 @@ func (c *Client) DoRaw(r Request) (*http.Response, error) {
 // DoStream executes a Request using a long-lived HTTP client suitable for streaming responses
 // (e.g. SSE). The caller closes resp.Body. Sensitive requests are rejected.
 func (c *Client) DoStream(r Request, timeout time.Duration) (*http.Response, error) {
-	if c.sensitive || r.Sensitive {
+	if c.isSensitive(r) {
 		return nil, ErrSensitiveRawUnsupported
 	}
 	req, u, err := c.buildRequest(r)
@@ -426,6 +430,15 @@ var ErrSensitiveAPIURLInvalid = errors.New("invalid API base URL for sensitive r
 // ErrSensitiveRequestPathInvalid indicates an unsafe request path.
 var ErrSensitiveRequestPathInvalid = errors.New("invalid path for sensitive request")
 
+var sensitiveErrors = []error{
+	ErrSensitiveRawUnsupported,
+	ErrSensitiveHooksUnsupported,
+	ErrSensitiveBodyUnsupported,
+	ErrSensitiveSSORefreshUnsupported,
+	ErrSensitiveAPIURLInvalid,
+	ErrSensitiveRequestPathInvalid,
+}
+
 // SanitizeSensitiveError removes arbitrary causes while retaining status and cancellation.
 func SanitizeSensitiveError(err error) error {
 	if err == nil {
@@ -434,7 +447,7 @@ func SanitizeSensitiveError(err error) error {
 	if errors.Is(err, ErrRequestPreviewed) {
 		return ErrRequestPreviewed
 	}
-	for _, safe := range []error{ErrSensitiveRawUnsupported, ErrSensitiveHooksUnsupported, ErrSensitiveBodyUnsupported, ErrSensitiveSSORefreshUnsupported, ErrSensitiveAPIURLInvalid, ErrSensitiveRequestPathInvalid} {
+	for _, safe := range sensitiveErrors {
 		if errors.Is(err, safe) {
 			return safe
 		}
@@ -516,7 +529,7 @@ func decodeMultiParam(v string) ([]string, bool) {
 
 // buildRequest prepares an authenticated *http.Request from r, including token refresh.
 func (c *Client) buildRequest(r Request) (*http.Request, *url.URL, error) {
-	sensitive := c.sensitive || r.Sensitive
+	sensitive := c.isSensitive(r)
 	var u *url.URL
 	if sensitive {
 		if !validSensitiveAPIURL(c.resolved.APIUrl) {

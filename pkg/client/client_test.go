@@ -786,6 +786,23 @@ func TestSensitiveSSORefreshFailsClosed(t *testing.T) {
 	}
 }
 
+func TestSensitiveSentinelErrorsPreserved(t *testing.T) {
+	for _, sentinel := range []error{
+		ErrSensitiveRawUnsupported,
+		ErrSensitiveHooksUnsupported,
+		ErrSensitiveBodyUnsupported,
+		ErrSensitiveSSORefreshUnsupported,
+		ErrSensitiveAPIURLInvalid,
+		ErrSensitiveRequestPathInvalid,
+	} {
+		t.Run(sentinel.Error(), func(t *testing.T) {
+			if got := SanitizeSensitiveError(fmt.Errorf("private: %w", sentinel)); got != sentinel {
+				t.Fatalf("got %v, want %v", got, sentinel)
+			}
+		})
+	}
+}
+
 func TestSensitiveRequestCancellation(t *testing.T) {
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 		t.Run(cause.Error(), func(t *testing.T) {
