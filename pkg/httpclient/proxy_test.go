@@ -5,9 +5,45 @@ package httpclient
 
 import (
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/harness/cli/v3/pkg/hlog"
 )
+
+func TestQuietProxyLogging(t *testing.T) {
+	logPath := os.Getenv("SYNTHETIC_PROXY_LOG")
+	if logPath == "" {
+		logPath = filepath.Join(t.TempDir(), "proxy.log")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestQuietProxyLogging$")
+		cmd.Env = append(os.Environ(), "SYNTHETIC_PROXY_LOG="+logPath)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("proxy logging subprocess failed: %v: %s", err, output)
+		}
+		data, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "quiet-proxy.example") || !strings.Contains(string(data), "logged-proxy.example") {
+			t.Fatalf("unexpected proxy log: %s", data)
+		}
+		return
+	}
+	hlog.SetDebugFile(logPath)
+	u, _ := url.Parse("https://api.example")
+	for _, tc := range []struct {
+		host string
+		log  bool
+	}{{"quiet-proxy.example", false}, {"logged-proxy.example", true}} {
+		t.Setenv("HTTPS_PROXY", "http://"+tc.host)
+		if err := checkProxyEnvWithLogging(u, tc.log); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func TestCheckProxyEnv(t *testing.T) {
 	const secret = "p%LKsecret"
@@ -37,7 +73,7 @@ func TestCheckProxyEnv(t *testing.T) {
 				t.Setenv(k, v)
 			}
 			u, _ := url.Parse(tt.target)
-			err := checkProxyEnv(u)
+			err := checkProxyEnvWithLogging(u, true)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)

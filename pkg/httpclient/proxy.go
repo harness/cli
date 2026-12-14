@@ -30,10 +30,6 @@ func doWithProxyCheck(hc *http.Client, req *http.Request, logProxy bool) (*http.
 	return hc.Do(req)
 }
 
-func checkProxyEnv(u *url.URL) error {
-	return checkProxyEnvWithLogging(u, true)
-}
-
 func checkProxyEnvWithLogging(u *url.URL, logProxy bool) error {
 	host := u.Hostname()
 	if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {

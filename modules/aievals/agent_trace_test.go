@@ -186,7 +186,7 @@ func TestTraceDurationOverflow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := map[string]any{"result": map[string]any{
 				"columns": []any{map[string]any{"name": "span_id"}, map[string]any{"name": "start_timestamp"}, map[string]any{"name": "duration_ms"}},
-				"rows": []any{map[string]any{"values": []any{"0000000000000001", "9223372036854775808", tc.duration}}},
+				"rows":    []any{map[string]any{"values": []any{"0000000000000001", "9223372036854775808", tc.duration}}},
 			}}
 			env, err := hqlResponseToTraceEnvelope(raw, traceID)
 			if err != nil {
