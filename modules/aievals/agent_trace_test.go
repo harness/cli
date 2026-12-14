@@ -223,6 +223,24 @@ func TestTraceDurationOverflow(t *testing.T) {
 			}
 		})
 	}
+	t.Run("near limit without overflow", func(t *testing.T) {
+		const nearStart = uint64(1234567890123457789)
+		remaining := uint64(math.MaxUint64) - nearStart
+		duration := float64(remaining) / 1_000_000
+		want := nearStart + uint64(math.Round(duration*1_000_000))
+		raw := map[string]any{"result": map[string]any{
+			"columns": []any{map[string]any{"name": "span_id"}, map[string]any{"name": "start_timestamp"}, map[string]any{"name": "duration_ms"}},
+			"rows":    []any{map[string]any{"values": []any{"0000000000000001", "1234567890123457789", duration}}},
+		}}
+		env, err := hqlResponseToTraceEnvelope(raw, traceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := env.Spans[0].EndTimeUnixNano
+		if got == nil || *got != want || want == math.MaxUint64 {
+			t.Fatalf("end timestamp = %v, want %d", got, want)
+		}
+	})
 }
 
 func ptrUint64(value uint64) *uint64 { return &value }
