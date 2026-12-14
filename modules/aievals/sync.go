@@ -139,7 +139,7 @@ func registerAgent(ctx *cmdctx.Ctx, out io.Writer) error {
 	result, err := registry.CallEndpoint(&scoped, &agentRegistrationEndpoint)
 	if err != nil {
 		if errors.Is(err, client.ErrSensitiveSSORefreshUnsupported) {
-			return errors.New("Registration was not sent; refresh credentials first. Monitor enrollment was not requested; refresh status was not checked.")
+			return fmt.Errorf("Registration was not sent; refresh credentials first. %s; refresh status was not checked.", monitorStatus)
 		}
 		var apiErr *client.APIError
 		if errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Status != http.StatusRequestTimeout {

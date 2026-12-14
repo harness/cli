@@ -49,12 +49,24 @@ func TestAgentRegistrationSensitiveTransport(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
 	defer server.Close()
-	ctx := agentTestCtx(server.URL, "text")
-	ctx.Auth.Source, ctx.Auth.AuthType, ctx.Auth.SSOToken = "profile:fixture", auth.AuthTypeSSO, agentPrivate
-	var out bytes.Buffer
-	err := registerAgent(ctx, &out)
-	if err == nil || !strings.Contains(err.Error(), "not sent") || !strings.Contains(err.Error(), "refresh credentials first") || strings.Contains(err.Error(), agentPrivate) || calls.Load() != 0 {
-		t.Fatalf("SSO refresh was not rejected safely: %v, calls=%d", err, calls.Load())
+	for _, tc := range []struct {
+		registerMonitors bool
+		monitorStatus    string
+	}{
+		{false, "Monitor enrollment was not requested"},
+		{true, "Monitor source enrollment was requested"},
+	} {
+		t.Run(fmt.Sprintf("register-monitors=%t", tc.registerMonitors), func(t *testing.T) {
+			ctx := agentTestCtx(server.URL, "text")
+			ctx.Auth.Source, ctx.Auth.AuthType, ctx.Auth.SSOToken = "profile:fixture", auth.AuthTypeSSO, agentPrivate
+			ctx.FlagValues["register-monitors"] = tc.registerMonitors
+			var out bytes.Buffer
+			err := registerAgent(ctx, &out)
+			want := "Registration was not sent; refresh credentials first. " + tc.monitorStatus + "; refresh status was not checked."
+			if err == nil || err.Error() != want || out.Len() != 0 || calls.Load() != 0 {
+				t.Fatalf("SSO refresh error = %v, output=%q, calls=%d; want %q", err, out.String(), calls.Load(), want)
+			}
+		})
 	}
 }
 
