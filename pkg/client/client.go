@@ -58,23 +58,43 @@ func APIErrorMessage(status int, body []byte) string {
 			return "Harness returned an HTML page (possible redirect, proxy, or WAF). Check your API URL and credentials."
 		}
 	}
-	// Try to extract a message from JSON, including v4 problem+json errors.
+	// Try to extract a message from JSON.
 	var parsed struct {
 		Message string `json:"message"`
-		Detail  string `json:"detail"`
-		Title   string `json:"title"`
 	}
-	if json.Unmarshal(body, &parsed) == nil {
-		for _, candidate := range []string{parsed.Message, parsed.Detail, parsed.Title} {
-			if candidate != "" {
-				return candidate
-			}
-		}
+	if json.Unmarshal(body, &parsed) == nil && parsed.Message != "" {
+		return parsed.Message
 	}
 	if len(body) > 200 {
 		return string(body[:200]) + "..."
 	}
 	return string(body)
+}
+
+const fmeSDKAPIKeyPath = "/fme/api/v4/sdk-api-keys"
+const maxAPIErrorDetailChars = 200
+
+func apiErrorMessage(status int, path string, body []byte) string {
+	if status == http.StatusPaymentRequired && (path == fmeSDKAPIKeyPath || strings.HasPrefix(path, fmeSDKAPIKeyPath+"/")) {
+		var parsed struct {
+			Detail string `json:"detail"`
+			Title  string `json:"title"`
+		}
+		if json.Unmarshal(body, &parsed) == nil {
+			for _, candidate := range []string{parsed.Detail, parsed.Title} {
+				candidate = strings.TrimSpace(candidate)
+				if candidate == "" {
+					continue
+				}
+				runes := []rune(candidate)
+				if len(runes) > maxAPIErrorDetailChars {
+					return string(runes[:maxAPIErrorDetailChars]) + "..."
+				}
+				return candidate
+			}
+		}
+	}
+	return APIErrorMessage(status, body)
 }
 
 // logCorrelationIDs debug-logs server-side IDs (the X-Harness-Trace-Id header and
@@ -286,7 +306,7 @@ func (c *Client) DoRequest(r Request) (any, http.Header, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiErr := &APIError{
 			Status: resp.StatusCode,
-			Msg:    APIErrorMessage(resp.StatusCode, respBody),
+			Msg:    apiErrorMessage(resp.StatusCode, u.Path, respBody),
 			Method: r.Method,
 			URL:    u.String(),
 			Header: resp.Header,

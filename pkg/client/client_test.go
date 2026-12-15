@@ -125,13 +125,23 @@ func TestAPIErrorMessageProblemJSON(t *testing.T) {
 	}{
 		{name: "detail", body: `{"status":402,"title":"Payment Required","errorType":"paymentRequired","detail":"Account is read-only"}`, want: "Account is read-only"},
 		{name: "title fallback", body: `{"status":402,"title":"Payment Required","errorType":"paymentRequired"}`, want: "Payment Required"},
+		{name: "oversized detail", body: `{"status":402,"detail":"` + strings.Repeat("x", 1000) + `"}`, want: strings.Repeat("x", 200) + "..."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := APIErrorMessage(402, []byte(tt.body)); got != tt.want {
-				t.Fatalf("APIErrorMessage() = %q, want %q", got, tt.want)
+			if got := apiErrorMessage(402, fmeSDKAPIKeyPath, []byte(tt.body)); got != tt.want {
+				t.Fatalf("apiErrorMessage() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestAPIErrorMessageProblemJSONScope(t *testing.T) {
+	body := []byte(`{"status":402,"title":"Payment Required","detail":"Account is read-only"}`)
+	for _, path := range []string{"/ng/api/connectors", "/fme/api/v4/feature-flags", "/fme/api/v4/sdk-api-keys-extra"} {
+		if got := apiErrorMessage(402, path, body); got != string(body) {
+			t.Errorf("apiErrorMessage() for %s = %q, want unchanged body", path, got)
+		}
 	}
 }
 
