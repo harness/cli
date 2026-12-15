@@ -37,8 +37,9 @@ func writeCoverageJSON(t *testing.T, w http.ResponseWriter, value any) {
 	}
 }
 
-func TestCoverageEnsureRepoAndExcludeText(t *testing.T) {
+func TestCoverageEnsureRepoAndSettings(t *testing.T) {
 	serverExcludeText := "# generated\nserver/**\nregex:.*_gen\\.go$"
+	reportFixesEnabled := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("orgId") != "org" ||
 			r.URL.Query().Get("projectId") != "project" ||
@@ -61,7 +62,9 @@ func TestCoverageEnsureRepoAndExcludeText(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			writeCoverageJSON(t, w, EnsureRepoResponse{Repository: &Repository{ID: 42}})
 		case r.Method == http.MethodGet && r.URL.Path == RepoSettingsPath("account", 42):
-			writeCoverageJSON(t, w, RepoSettings{ExcludeText: &serverExcludeText})
+			writeCoverageJSON(t, w, RepoSettings{
+				ExcludeText: &serverExcludeText, ReportFixesEnabled: &reportFixesEnabled,
+			})
 		default:
 			http.NotFound(w, r)
 		}
@@ -78,12 +81,15 @@ func TestCoverageEnsureRepoAndExcludeText(t *testing.T) {
 	if repoID != 42 {
 		t.Fatalf("EnsureRepo() = %d, want 42", repoID)
 	}
-	excludeText, err := ExcludeText(ctx, "account", scope, repoID)
+	settings, err := GetRepoSettings(ctx, "account", scope, repoID)
 	if err != nil {
-		t.Fatalf("ExcludeText() error = %v", err)
+		t.Fatalf("GetRepoSettings() error = %v", err)
 	}
-	if excludeText == nil || *excludeText != serverExcludeText {
-		t.Fatalf("ExcludeText() = %v, want %q", excludeText, serverExcludeText)
+	if settings.ExcludeText == nil || *settings.ExcludeText != serverExcludeText {
+		t.Fatalf("ExcludeText = %v, want %q", settings.ExcludeText, serverExcludeText)
+	}
+	if settings.ReportFixesEnabled == nil || *settings.ReportFixesEnabled {
+		t.Fatalf("ReportFixesEnabled = %v, want false", settings.ReportFixesEnabled)
 	}
 }
 
@@ -99,7 +105,7 @@ func TestCoverageEnsureRepoFails(t *testing.T) {
 	}
 }
 
-func TestCoverageExcludeTextHTTPErrorAfterEnsure(t *testing.T) {
+func TestCoverageRepoSettingsHTTPErrorAfterEnsure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == EnsureRepoPath("account"):
@@ -117,10 +123,10 @@ func TestCoverageExcludeTextHTTPErrorAfterEnsure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureRepo() error = %v", err)
 	}
-	if _, err := ExcludeText(ctx, "account", Scope{}, repoID); err == nil {
-		t.Fatal("ExcludeText() expected an error")
+	if _, err := GetRepoSettings(ctx, "account", Scope{}, repoID); err == nil {
+		t.Fatal("GetRepoSettings() expected an error")
 	} else if !strings.Contains(err.Error(), "403") {
-		t.Fatalf("ExcludeText() error = %v, want it to mention HTTP 403", err)
+		t.Fatalf("GetRepoSettings() error = %v, want it to mention HTTP 403", err)
 	}
 }
 

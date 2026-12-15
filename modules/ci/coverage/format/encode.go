@@ -58,6 +58,7 @@ type writeOptions struct {
 	compiledExcludes   []ExcludePattern
 	hasCompiledExclude bool
 	pathResolver       *env.Tree
+	reportFixes        bool
 }
 
 func (o *writeOptions) excludeMatchers() ([]ExcludePattern, error) {
@@ -123,6 +124,13 @@ func WithPathResolver(resolver *env.Tree) WriteOption {
 	}
 }
 
+// WithReportFixes controls Codecov-style source-line fixes during encoding.
+func WithReportFixes(enabled bool) WriteOption {
+	return func(o *writeOptions) {
+		o.reportFixes = enabled
+	}
+}
+
 // Write encodes coverage data from r into the parquet stream w. The
 // returned EncodeResult tells the caller what it produced and what
 // metadata the coverage server needs with it.
@@ -139,7 +147,7 @@ func Write(
 	hlog.Debug("writing coverage data to stream", "format", format)
 	defer hlog.Debug("finished writing coverage data to stream", "format", format)
 
-	options := &writeOptions{}
+	options := &writeOptions{reportFixes: true}
 	for _, opt := range opts {
 		opt(options)
 	}
@@ -218,6 +226,10 @@ func writeParquet(
 		Patch:    options.patch,
 		Format:   format,
 	})
+	var fixer *reportFixer
+	if options.reportFixes {
+		fixer = newReportFixer(gitRoot)
+	}
 	covLines := make([]LineRecord, 0, 1000)
 	lineIndex := make(map[lineRecordKey]int)
 	var pathErrs []error
@@ -234,6 +246,9 @@ func writeParquet(
 
 		line.RepoRef = repoRef
 		line.FilePath = choice.Path
+		if fixer.ignore(choice.Path, line.LineNumber) {
+			continue
+		}
 		if fileLines, exists := diff.linesFor(choice.Path); exists {
 			line.Diff = fileLines[line.LineNumber]
 		}

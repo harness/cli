@@ -46,8 +46,8 @@ func EnsureRepo(ctx *cmdctx.Ctx, accountID string, scope Scope, provider, owner,
 	return response.Repository.ID, nil
 }
 
-// ExcludeText loads exclude_text for an already ensured coverage repository.
-func ExcludeText(ctx *cmdctx.Ctx, accountID string, scope Scope, repoID int64) (*string, error) {
+// GetRepoSettings loads settings for an already ensured coverage repository.
+func GetRepoSettings(ctx *cmdctx.Ctx, accountID string, scope Scope, repoID int64) (RepoSettings, error) {
 	raw, _, err := client.New(ctx).DoRequest(client.Request{
 		Method:      "GET",
 		Path:        RepoSettingsPath(accountID, repoID),
@@ -55,13 +55,13 @@ func ExcludeText(ctx *cmdctx.Ctx, accountID string, scope Scope, repoID int64) (
 		NoAccountID: true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("get coverage repository settings: %w", err)
+		return RepoSettings{}, fmt.Errorf("get coverage repository settings: %w", err)
 	}
 	var response RepoSettings
 	if err := DecodeInto(raw, &response); err != nil {
-		return nil, fmt.Errorf("get coverage repository settings: %w", err)
+		return RepoSettings{}, fmt.Errorf("get coverage repository settings: %w", err)
 	}
-	return response.ExcludeText, nil
+	return response, nil
 }
 
 // DecodeInto re-marshals a generically-decoded API response

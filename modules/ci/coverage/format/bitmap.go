@@ -50,6 +50,14 @@ func writeParquetBitmap(
 		return EncodeResult{Paths: pathResolution}, err
 	}
 
+	var fixer *reportFixer
+	if options.reportFixes {
+		fixer = newReportFixer(gitRoot)
+		for i := range records {
+			records[i] = fixer.filterUnitRecord(records[i])
+		}
+	}
+
 	ranKeys := distinctUnitKeys(records)
 
 	diff, err := loadChangedLineIndex(options)
@@ -69,6 +77,7 @@ func writeParquetBitmap(
 	// Covers every changed file whether or not a test ran for it, which is
 	// what makes patch coverage correct for TI-skipped files.
 	diffByFile := buildDiffByFile(diff, excludePatterns, excludedFiles)
+	diffByFile = fixer.filterDiffByFile(diffByFile)
 
 	if err := writeUnitCoverageRecords(w, records); err != nil {
 		return EncodeResult{Paths: pathResolution}, err
