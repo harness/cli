@@ -58,12 +58,18 @@ func APIErrorMessage(status int, body []byte) string {
 			return "Harness returned an HTML page (possible redirect, proxy, or WAF). Check your API URL and credentials."
 		}
 	}
-	// Try to extract a message from JSON
+	// Try to extract a message from JSON, including v4 problem+json errors.
 	var parsed struct {
 		Message string `json:"message"`
+		Detail  string `json:"detail"`
+		Title   string `json:"title"`
 	}
-	if json.Unmarshal(body, &parsed) == nil && parsed.Message != "" {
-		return parsed.Message
+	if json.Unmarshal(body, &parsed) == nil {
+		for _, candidate := range []string{parsed.Message, parsed.Detail, parsed.Title} {
+			if candidate != "" {
+				return candidate
+			}
+		}
 	}
 	if len(body) > 200 {
 		return string(body[:200]) + "..."

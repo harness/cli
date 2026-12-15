@@ -1666,9 +1666,9 @@ commands:
         description: Environment identifier (required)
         required: true
       - name: comment
-        description: Audit comment
+        description: Audit comment (max 480 characters)
       - name: title
-        description: Audit title
+        description: Audit title (max 120 characters)
     endpoint:
       method: POST
       file_body: optional
@@ -1700,9 +1700,9 @@ commands:
         description: Environment identifier (required)
         required: true
       - name: comment
-        description: Audit comment
+        description: Audit comment (max 480 characters)
       - name: title
-        description: Audit title
+        description: Audit title (max 120 characters)
     endpoint:
       method: DELETE
       path: '/fme/api/v4/sdk-api-keys/{{pathEscape(ctx.id)}}'

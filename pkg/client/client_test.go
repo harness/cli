@@ -117,6 +117,24 @@ func TestDoRequest_APIErrorFields(t *testing.T) {
 	}
 }
 
+func TestAPIErrorMessageProblemJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "detail", body: `{"status":402,"title":"Payment Required","errorType":"paymentRequired","detail":"Account is read-only"}`, want: "Account is read-only"},
+		{name: "title fallback", body: `{"status":402,"title":"Payment Required","errorType":"paymentRequired"}`, want: "Payment Required"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := APIErrorMessage(402, []byte(tt.body)); got != tt.want {
+				t.Fatalf("APIErrorMessage() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
