@@ -51,6 +51,8 @@ func TestBuildCtx_MultiFlagRejectsEmptyValues(t *testing.T) {
 		{"csv trailing comma", []string{"--csv", "a,"}, true},
 		{"repeated ok", []string{"--rep", "a", "--rep", "b"}, false},
 		{"repeated empty", []string{"--rep", "a", "--rep", ""}, true},
+		{"lone empty value ok", []string{"--rep", ""}, false},
+		{"csv comma only", []string{"--csv", ","}, true},
 		{"array flag still drops empties", []string{"--arr", "a,,b"}, false},
 	}
 	for _, tt := range tests {
