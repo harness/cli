@@ -378,6 +378,9 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 		return nil, err
 	}
 	for _, f := range cs.Flags {
+		if f.IsMulti && !f.IsArray && slices.Contains(cmdctx.GetStringSlice(ctx.FlagValues, f.Name), "") {
+			return nil, fmt.Errorf("--%s must not contain empty values", f.Name)
+		}
 		if !f.Required {
 			continue
 		}
