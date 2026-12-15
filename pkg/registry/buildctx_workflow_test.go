@@ -350,7 +350,7 @@ func TestBuildCtx_WorkflowIdPartsTooMany(t *testing.T) {
 	if err == nil {
 		t.Fatal("buildCtx() = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "exactly 2 parts") {
+	if !strings.Contains(err.Error(), "exactly 2 non-empty parts") {
 		t.Fatalf("buildCtx() error %q missing expected substring", err)
 	}
 }
