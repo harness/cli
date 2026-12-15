@@ -53,8 +53,8 @@ func TestAgentRegistrationSensitiveTransport(t *testing.T) {
 		registerMonitors bool
 		monitorStatus    string
 	}{
-		{false, "Monitor enrollment was not requested"},
-		{true, "Monitor source enrollment was requested"},
+		{false, "Monitor source tracking is automatic on registration"},
+		{true, "Monitor source tracking is automatic on registration"},
 	} {
 		t.Run(fmt.Sprintf("register-monitors=%t", tc.registerMonitors), func(t *testing.T) {
 			ctx := agentTestCtx(server.URL, "text")

@@ -2013,8 +2013,8 @@ commands:
     short: Register agent definitions from a remote Git source
     long: |
       Register definitions from a Git connector, repository, branch, and
-      repository-relative agent configuration path. Use --register-monitors
-      to enroll the source for monitoring; run the refresh pipeline separately.
+      repository-relative agent configuration path. The source is automatically
+      tracked for monitor refresh; YAML controls monitor enablement.
     handler_type: workflow
     workflow_id: register_agent
     flags:
@@ -2027,7 +2027,7 @@ commands:
       - name: file
         description: Repository-relative agent configuration path (not a local file upload)
       - name: register-monitors
-        description: Enroll the source for monitor refresh
+        description: Compatibility flag; monitor source tracking is automatic
         is_bool: true
       - name: preview-request
         description: Preview the registration request without sending it

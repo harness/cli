@@ -133,8 +133,8 @@ func TestAgentRegistrationRequestAndScope(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &result); err != nil || result["registered_count"] != float64(1) || result["warning_count"] != float64(0) || result["refresh_status"] != "not checked" {
 				t.Fatalf("unexpected output: %v (%s)", err, out.String())
 			}
-			if tc.registerMonitors && result["scope"] != "registration and monitor source enrollment" {
-				t.Fatalf("monitor enrollment not reported: %s", out.String())
+			if result["scope"] != "registration and automatic monitor source tracking" {
+				t.Fatalf("automatic monitor tracking not reported: %s", out.String())
 			}
 		})
 	}
@@ -201,13 +201,13 @@ func TestAgentRegistrationMonitorEnrollmentOutcomes(t *testing.T) {
 		ctx.FlagValues["preview-request"] = true
 		var out bytes.Buffer
 		before := calls.Load()
-		if err := registerAgent(ctx, &out); err != nil || !strings.Contains(out.String(), "enrollment was requested") || calls.Load() != before {
+		if err := registerAgent(ctx, &out); err != nil || !strings.Contains(out.String(), "tracking is automatic on registration") || calls.Load() != before {
 			t.Fatalf("unexpected preview: %v %s", err, out.String())
 		}
 		ctx.FlagValues["preview-request"] = false
 		out.Reset()
 		err := registerAgent(ctx, &out)
-		if err == nil || !strings.Contains(err.Error(), "outcome unknown") || !strings.Contains(err.Error(), "enrollment was requested") || !strings.Contains(err.Error(), "refresh status was not checked") || strings.Contains(err.Error(), agentPrivate) || out.Len() != 0 {
+		if err == nil || !strings.Contains(err.Error(), "outcome unknown") || !strings.Contains(err.Error(), "tracking is automatic on registration") || !strings.Contains(err.Error(), "refresh status was not checked") || strings.Contains(err.Error(), agentPrivate) || out.Len() != 0 {
 			t.Fatalf("unexpected enrollment failure: %v", err)
 		}
 	}

@@ -39,7 +39,7 @@ var agentRegistrationEndpoint = spec.EndpointSpec{
 	},
 }
 
-const agentOutcomeUnknown = "Registration outcome unknown; check registration before an explicit retry. Monitor enrollment was not requested; refresh status was not checked."
+const agentOutcomeUnknown = "Registration outcome unknown; check registration before an explicit retry. Monitor source tracking is automatic on registration; refresh status was not checked."
 
 func registerAgentWorkflow(ctx *cmdctx.Ctx) error {
 	return registerAgent(ctx, os.Stdout)
@@ -54,14 +54,8 @@ func registerAgent(ctx *cmdctx.Ctx, out io.Writer) error {
 		}
 	}
 	registerMonitors := cmdctx.GetBool(ctx.FlagValues, "register-monitors")
-	monitorStatus := "Monitor enrollment was not requested"
-	resultScope := "registration only; not monitor enrollment"
-	outcomeUnknown := agentOutcomeUnknown
-	if registerMonitors {
-		monitorStatus = "Monitor source enrollment was requested"
-		resultScope = "registration and monitor source enrollment"
-		outcomeUnknown = "Registration outcome unknown; check registration before an explicit retry. " + monitorStatus + "; refresh status was not checked."
-	}
+	monitorStatus := "Monitor source tracking is automatic on registration"
+	resultScope := "registration and automatic monitor source tracking"
 	if ctx.Id != "" || ctx.ParentId != "" || len(ctx.Args) != 0 {
 		return errors.New("Agent registration does not accept positional arguments.")
 	}
@@ -145,11 +139,11 @@ func registerAgent(ctx *cmdctx.Ctx, out io.Writer) error {
 		if errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Status != http.StatusRequestTimeout {
 			return fmt.Errorf("Registration failed (HTTP %d); %s; refresh status was not checked.", apiErr.Status, strings.ToLower(monitorStatus))
 		}
-		return errors.New(outcomeUnknown)
+		return errors.New(agentOutcomeUnknown)
 	}
 	registered, failed, warnings, ok := agentRegistrationCounts(result)
 	if !ok || (registered == 0 && failed == 0) {
-		return errors.New(outcomeUnknown)
+		return errors.New(agentOutcomeUnknown)
 	}
 	status := "registered"
 	if failed > 0 {
