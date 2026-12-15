@@ -828,6 +828,9 @@ type PackageTypeListParam = []string
 // PackageTypesListParam defines model for PackageTypesListParam.
 type PackageTypesListParam = []string
 
+// CursorParam defines model for CursorParam.
+type CursorParam = string
+
 // PageNumber defines model for PageNumber.
 type PageNumber = int64
 
@@ -940,6 +943,9 @@ type ListFilesResponse struct {
 
 	// Meta Metadata about the list response
 	Meta *Meta `json:"meta,omitempty"`
+
+	// NextCursor Opaque cursor for the next page, to send as `cursor`. Present only when `hasMore` is true.
+	NextCursor *string `json:"nextCursor,omitempty"`
 
 	// Page The current page (0-indexed)
 	Page int64 `json:"page"`
@@ -1062,6 +1068,9 @@ type ListFilesV3Params struct {
 	//
 	// Example: `page=0` returns the first page, `page=1` returns the second page
 	Page *PageNumber `form:"page,omitempty" json:"page,omitempty"`
+
+	// Cursor Opaque, signed cursor from a previous page's `nextCursor`. Omit for the first page.
+	Cursor *CursorParam `form:"cursor,omitempty" json:"cursor,omitempty"`
 
 	// Size The number of items to return per page.
 	//
@@ -2322,6 +2331,22 @@ func NewListFilesV3Request(server string, params *ListFilesV3Params) (*http.Requ
 		if params.PackageRevisionId != nil {
 
 			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "package_revision_id", runtime.ParamLocationQuery, *params.PackageRevisionId); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "cursor", runtime.ParamLocationQuery, *params.Cursor); err != nil {
 				return nil, err
 			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
 				return nil, err

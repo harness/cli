@@ -231,6 +231,7 @@ commands:
     no_id: true
     allows_id: true
     completion_noun: workspace
+    no_auth: true
     handler_type: workflow
     workflow_id: execute_workspace
     flags:
@@ -272,6 +273,7 @@ commands:
     no_id: true
     allows_id: true
     completion_noun: workspace
+    no_auth: true
     handler_type: workflow
     workflow_id: execute_workspace_synth
     flags:
@@ -307,6 +309,7 @@ commands:
     no_id: true
     allows_id: true
     completion_noun: workspace
+    no_auth: true
     handler_type: workflow
     workflow_id: execute_workspace_diff
     flags:

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -250,6 +251,13 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 		if len(args) > 0 {
 			ctx.Id = args[0]
 			consumedIdArg = true
+			if cs.AllowMultiId {
+				if slices.Contains(args, "") {
+					return nil, fmt.Errorf("%s %s: ids must not be empty%s", cs.Verb, cs.Noun, cs.UsageLine())
+				}
+				ctx.IdList = args
+				ctx.Id = strings.Join(args, ",")
+			}
 		}
 	} else if vspec.AllowsId || cs.AllowsId {
 		// The id is optional here, so args[0] is only really the id if it
@@ -303,7 +311,7 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 	}
 	// --ui accepts a partial "a/" prefix that runSeqPicker completes; ensureIds parses afterwards.
 	deferIdFormats := uiFlag && cs.VerbHandler == VerbGet && len(cs.IdFormats) > 0
-	if !deferIdFormats {
+	if !deferIdFormats && !cs.AllowMultiId {
 		if err := validateIdParts(cs, vspec, ctx); err != nil {
 			return nil, err
 		}

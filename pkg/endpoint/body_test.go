@@ -4,6 +4,7 @@
 package endpoint
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/cmdctx"
@@ -75,7 +76,7 @@ func TestBuildBody_NilSkipped(t *testing.T) {
 		},
 	}
 	env := map[string]any{}
-	body := buildBody(ep, env)
+	body, _ := buildBody(ep, env)
 	if _, ok := body["options"]; ok {
 		t.Error("options key should be absent when expression returns nil")
 	}
@@ -87,11 +88,11 @@ func TestBuildBody_NilSkipped(t *testing.T) {
 func TestBuildBody_FlagIfProvided(t *testing.T) {
 	ep := &spec.EndpointSpec{BodyParams: map[string]string{"comment": `flagIfProvided("comment")`}}
 	ctx := &cmdctx.Ctx{FlagValues: map[string]any{"comment": ""}}
-	if body := buildBody(ep, exprenv.Make(ctx)); len(body) != 0 {
+	if body, _ := buildBody(ep, exprenv.Make(ctx)); len(body) != 0 {
 		t.Fatalf("omitted flag produced body %v, want empty object", body)
 	}
 	ctx.ProvidedFlags = map[string]bool{"comment": true}
-	if body := buildBody(ep, exprenv.Make(ctx)); body["comment"] != "" {
+	if body, _ := buildBody(ep, exprenv.Make(ctx)); body["comment"] != "" {
 		t.Errorf("explicit empty comment = %v, want empty string", body["comment"])
 	} else if _, ok := body["comment"]; !ok {
 		t.Error("explicit empty comment should be present in body")
@@ -106,7 +107,7 @@ func TestBuildBody_NestedParams(t *testing.T) {
 		},
 	}
 	env := map[string]any{}
-	body := buildBody(ep, env)
+	body, _ := buildBody(ep, env)
 	opts, ok := body["options"].(map[string]any)
 	if !ok {
 		t.Fatal("options should be a map")
@@ -142,4 +143,19 @@ func mapsEqual(a, b map[string]any) bool {
 		}
 	}
 	return true
+}
+
+func TestBuildBody_FailingExpressionIsError(t *testing.T) {
+	ctx := &cmdctx.Ctx{FlagValues: map[string]any{"applied-savings": "abc"}}
+	ep := &spec.EndpointSpec{BodyParams: map[string]string{
+		"appliedSavings": `float(flags["applied-savings"])`,
+		"skipped":        `nil`,
+	}}
+	body, err := buildBody(ep, exprenv.Make(ctx))
+	if err == nil || !strings.Contains(err.Error(), "appliedSavings") {
+		t.Fatalf("err = %v, want error naming appliedSavings", err)
+	}
+	if body != nil {
+		t.Errorf("body = %v, want nil when an expression fails", body)
+	}
 }

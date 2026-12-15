@@ -33,6 +33,39 @@ help_text: |
   `list ccm_unit_metric:record <id> --start-time <time> --end-time <time>`, and written
   with `create` or `update` from a file.
 
+  An anomaly (`list ccm_anomaly`) is a detected cost spike on a resource, with
+  its actual and expected spend. `get ccm_anomaly <id>` shows one, `list
+  ccm_anomaly:resource <id>` the resources behind it and `list
+  ccm_anomaly:cost_series <id>` its daily cost. Mark one as a true or false
+  anomaly with `update ccm_anomaly:feedback`. Times are dates (2026-12-01,
+  UTC) or RFC 3339.
+
+  A recommendation (`list ccm_recommendation`) is a suggested saving on one
+  resource, such as resizing a workload or node pool. The list shows the Open
+  tab: recommendations last processed within 4 days and saving at least 1 a
+  month. Widen `--days-back` and lower `--min-saving` to see older ones.
+  `get ccm_recommendation:count`, `:stats` and `list ccm_recommendation:type_stats`
+  total the same set.
+
+  A recommendation can be linked to a Jira issue. `execute ccm_recommendation:jira`
+  creates a new issue in Jira through the account's Jira connector and links it;
+  it does not create a recommendation. `update ccm_recommendation:jira_attach`
+  links an existing issue and `:jira_detach` unlinks it without deleting the issue.
+  The `:servicenow`, `:servicenow_attach` and `:servicenow_detach` commands do the
+  same with a ServiceNow ticket.
+
+  The ignore list (`list ccm_recommendation_ignore`) holds resources left out of
+  recommendations, unlike `update ccm_recommendation:state --state IGNORED`, which
+  ignores one recommendation. Add resources with `update ccm_recommendation_ignore:add`
+  and remove them with `update ccm_recommendation_ignore:remove`.
+
+  Commitments (`get ccm_commitment:coverage`, `:savings`, `:utilisation`,
+  `:analysis`) report AWS reserved instance and savings plan data for a date
+  window, from `--start-time` to `--end-time` (YYYY-MM-DD or RFC 3339, default the last 30
+  days). `:estimated_savings` estimates savings at a target coverage for one AWS
+  account. All need an AWS connector with commitment orchestration enabled;
+  otherwise they return empty data.
+
   ### Nouns
 
   {{nouns}}
@@ -132,6 +165,226 @@ nouns:
         expr: epochMs(it.time)
       - id: cost
         expr: it.value
+
+  - noun: perspective_breakdown
+    short_desc: Cost of one entity (a service, region, cluster, label value) in a perspective over a window.
+    noun_aliases: [perspective_breakdowns]
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: cost
+        expr: it.cost
+        align: right
+      - id: trend
+        label: Trend %
+        expr: it.costTrend
+        align: right
+
+  - noun: ccm_filter_value
+    short_desc: A distinct value of a cost field or label that can be used to filter or group a perspective.
+    noun_aliases: [ccm_filter_values]
+    fields:
+      - id: value
+        expr: it
+
+  - noun: perspective_timeseries
+    short_desc: Cost of one entity in a perspective at one point in time.
+    noun_aliases: [perspective_timeseries_points]
+    fields:
+      - id: time
+        expr: epochMs(it.time)
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: type
+        expr: it.type
+      - id: cost
+        expr: it.cost
+        align: right
+
+  - noun: perspective_summary
+    short_desc: Total cost of a perspective over a window and its change from the previous window.
+    noun_aliases: [perspective_summaries]
+    fields:
+      - id: amount
+        expr: it.value
+      - id: cost
+        expr: it.statsValue
+      - id: trend
+        label: Trend %
+        expr: it.statsTrend
+      - id: period
+        expr: it.statsDescription
+
+  - noun: ccm_account_overview
+    short_desc: Account-wide cloud cost for a window, its trend and open recommendations.
+    noun_aliases: [ccm_account_overviews]
+    fields:
+      - id: total_cost
+        expr: it.totalCost
+      - id: trend
+        label: Trend %
+        expr: it.totalCostTrend
+      - id: recommendations
+        expr: it.recommendationsCount
+      - id: days
+        expr: len(it.costPerDay ?? [])
+
+  - noun: ccm_commitment
+    short_desc: Reserved instance and savings plan coverage, savings, utilisation and spend for an AWS service.
+    noun_aliases: [ccm_commitments]
+    fields:
+      - id: data
+        expr: it
+
+  - noun: ai_budget
+    short_desc: A cap on AI spend for users, groups or an account, with alerts, approvals and override requests.
+    noun_aliases: [ai_budgets]
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+        width_max: 50
+      - id: period
+        expr: it.period?.period ?? it.document?.spec?.period
+      - id: amount
+        expr: it.totalPeriodBudget ?? it.document?.spec?.amount
+      - id: mode
+        expr: it.document?.spec?.mode
+      - id: subjects
+        expr: it.totalSubjects ?? len(it.document?.subjects?.users ?? [])
+      - id: pending_requests
+        label: Pending Requests
+        expr: it.pendingRequestsCount
+      - id: blocked
+        expr: it.blockedCount
+      - id: folder_id
+        label: Folder ID
+        expr: it.folderId
+      - id: created_at
+        label: Created At
+        expr: it.createdAt
+      - id: updated_at
+        label: Updated At
+        expr: it.updatedAt
+
+  - noun: ai_budget_overview
+    short_desc: Usage against an AI budget.
+    noun_aliases: [ai_budget_overviews]
+    fields:
+      - id: id
+        expr: it.policyId
+      - id: name
+        expr: it.policyName
+      - id: period
+        expr: it.period.period
+      - id: period_start
+        label: Period Start
+        expr: it.period.range.start
+      - id: period_end
+        label: Period End
+        expr: it.period.range.end
+      - id: budget
+        expr: it.totalPeriodBudget
+      - id: spend
+        expr: it.cumulativeSpend
+      - id: spend_percent
+        label: Spend %
+        expr: it.spendPercent
+      - id: subjects
+        expr: it.totalSubjects
+      - id: good
+        label: Users On Track
+        expr: it.userHealth.good
+      - id: at_risk
+        label: Users At Risk
+        expr: it.userHealth.atRisk
+      - id: over_budget
+        label: Users Over Budget
+        expr: it.userHealth.overBudget
+      - id: pending_requests
+        label: Pending Requests
+        expr: it.pendingRequestsCount
+      - id: blocked
+        expr: it.blockedCount
+
+  - noun: ai_budget_consumption
+    short_desc: Your own spend against an AI budget that applies to you.
+    noun_aliases: [ai_budget_consumptions]
+    fields:
+      - id: id
+        expr: it.policyId
+      - id: name
+        expr: it.policyName
+        width_max: 50
+      - id: period
+        expr: it.period
+      - id: mode
+        expr: it.mode
+      - id: amount
+        expr: it.effectiveAmount
+      - id: authored_amount
+        label: Authored Amount
+        expr: it.authoredAmount
+      - id: spend
+        expr: it.spendDollars
+      - id: spend_percent
+        label: Spend %
+        expr: it.spendPercent
+      - id: state
+        expr: it.state
+      - id: resets_at
+        label: Resets At
+        expr: it.resetsAt
+
+  - noun: ai_budget_override_request
+    short_desc: A request to raise an AI budget ceiling for the current period, reviewed by a budget admin.
+    noun_aliases: [ai_budget_override_requests]
+    fields:
+      - id: id
+        expr: it.id
+      - id: budget_id
+        label: Budget ID
+        expr: it.policyId
+      - id: status
+        expr: it.status
+      - id: requested_amount
+        label: Requested Amount
+        expr: it.requestedAmount
+      - id: previous_ceiling
+        label: Previous Ceiling
+        expr: it.previousCeiling
+      - id: approved_amount
+        label: Approved Amount
+        expr: it.approvedAmount
+      - id: reason
+        expr: it.reason
+        width_max: 50
+      - id: requested_by
+        label: Requested By
+        expr: it.subjectId
+      - id: decided_by
+        label: Decided By
+        expr: it.decidedBy
+      - id: created_at
+        label: Created At
+        expr: it.createdAt
+      - id: decided_at
+        label: Decided At
+        expr: it.decidedAt
+
+  - noun: ai_budget_override_result
+    short_desc: Outcome of submitting an AI budget override request.
+    noun_aliases: [ai_budget_override_results]
+    fields:
+      - id: message
+        expr: it.message
 
   - noun: ccm_budget
     short_desc: A spend target for a perspective, with alert thresholds that fire as cost approaches it.
@@ -468,6 +721,471 @@ nouns:
         expr: it.usageTimeStamp
       - id: value
         expr: it.value
+
+  - noun: ccm_anomaly
+    short_desc: A detected cloud cost spike on a resource or perspective.
+    noun_aliases: [ccm_anomalies]
+    fields:
+      - id: id
+        expr: it.id
+      - id: resource
+        expr: it.resourceName ?? it.perspectiveName
+        width_max: 40
+      - id: info
+        label: Resource info
+        expr: it.resourceInfo
+        width_max: 50
+      - id: cloud
+        expr: it.cloudProvider
+      - id: perspective
+        expr: it.perspectiveName
+      - id: perspective_id
+        label: Perspective ID
+        expr: it.perspectiveId
+      - id: time
+        expr: epochMs(it.time)
+      - id: end_time
+        label: End
+        expr: epochMs(it.endTime)
+      - id: actual
+        expr: it.actualAmount
+        align: right
+      - id: expected
+        expr: it.expectedAmount
+        align: right
+      - id: anomalous_spend
+        label: Anomalous spend
+        expr: it.anomalousSpend
+        align: right
+      - id: anomalous_pct
+        label: Anomalous %
+        expr: it.anomalousSpendPercentage
+        align: right
+      - id: status
+        expr: it.status
+      - id: feedback
+        expr: it.userFeedback
+      - id: criticality
+        expr: it.criticality
+      - id: score
+        expr: it.anomalyScore
+        align: right
+      - id: duration
+        label: Duration (days)
+        expr: it.duration
+        align: right
+      - id: ongoing
+        expr: it.ongoingAnomaly
+      - id: details
+        expr: it.details
+        width_max: 60
+      - id: comment
+        expr: it.comment
+        width_max: 60
+
+  - noun: ccm_anomaly_summary
+    short_desc: Account-wide anomaly totals.
+    noun_aliases: [ccm_anomaly_summaries]
+    fields:
+      - id: count
+        expr: it.count
+      - id: cost_impact
+        label: Cost impact
+        expr: it.costImpact
+
+  - noun: ccm_anomaly_cost_point
+    short_desc: One day of cost around an anomaly.
+    noun_aliases: [ccm_anomaly_cost_points]
+    fields:
+      - id: time
+        expr: epochMs(it.time)
+      - id: cost
+        expr: it.cost
+        align: right
+      - id: anomalous_cost
+        label: Anomalous cost
+        expr: it.anomalousCost
+        align: right
+
+  - noun: ccm_recommendation
+    short_desc: A cost optimisation recommendation for one cloud or Kubernetes resource.
+    noun_aliases: [ccm_recommendations]
+    fields:
+      - id: id
+        expr: it.id
+      - id: resource
+        expr: it.resourceName ?? it.resourceId
+        width_max: 40
+      - id: type
+        expr: it.resourceType
+      - id: cluster
+        expr: it.clusterName
+      - id: namespace
+        expr: it.namespace
+      - id: cloud
+        expr: it.cloudProvider
+      - id: state
+        expr: it.recommendationState
+      - id: saving
+        label: Monthly saving
+        expr: it.monthlySaving
+        align: right
+      - id: cost
+        label: Monthly cost
+        expr: it.monthlyCost
+        align: right
+      - id: jira
+        label: Jira
+        expr: it.jiraIssueKey
+      - id: servicenow
+        label: ServiceNow
+        expr: it.servicenowIssueKey
+      - id: last_processed
+        label: Last processed
+        expr: epochMs(it.lastProcessedAt)
+
+  - noun: ccm_recommendation_count
+    short_desc: Number of recommendations matching a filter.
+    noun_aliases: [ccm_recommendation_counts]
+    fields:
+      - id: count
+        expr: it.count
+        align: right
+
+  - noun: ccm_recommendation_stat
+    short_desc: Total monthly cost and saving of the recommendations matching a filter.
+    noun_aliases: [ccm_recommendation_stats]
+    fields:
+      - id: saving
+        label: Monthly saving
+        expr: it.totalMonthlySaving
+        align: right
+      - id: cost
+        label: Monthly cost
+        expr: it.totalMonthlyCost
+        align: right
+
+  - noun: ccm_recommendation_type_stat
+    short_desc: Recommendation count, monthly cost and saving of one resource type.
+    noun_aliases: [ccm_recommendation_type_stats]
+    fields:
+      - id: type
+        expr: it.resourceType
+      - id: count
+        expr: it.count
+        align: right
+      - id: saving
+        label: Monthly saving
+        expr: it.totalMonthlySaving
+        align: right
+      - id: cost
+        label: Monthly cost
+        expr: it.totalMonthlyCost
+        align: right
+
+  - noun: ccm_recommendation_detail
+    short_desc: Full detail of one recommendation; the shape depends on the resource type.
+    noun_aliases: [ccm_recommendation_details]
+    fields:
+      - id: id
+        expr: it.id
+      - id: state
+        expr: it.recommendationState
+      - id: jira
+        label: Jira
+        expr: it.jiraDetails.key
+      - id: servicenow
+        label: ServiceNow
+        expr: it.serviceNowDetails.ticketId
+
+  - noun: ccm_recommendation_ticket
+    short_desc: The Jira issue or ServiceNow ticket linked to a recommendation.
+    noun_aliases: [ccm_recommendation_tickets]
+    fields:
+      - id: id
+        expr: ctx.id
+      - id: key
+        expr: it.jiraIssue?.key ?? it.serviceNowTicket?.number
+      - id: url
+        expr: it.jiraIssue?.url ?? it.serviceNowTicket?.url
+
+  - noun: ccm_recommendation_ignore
+    short_desc: A resource whose recommendations are ignored.
+    noun_aliases: [ccm_recommendation_ignores]
+    fields:
+      - id: type
+        expr: it.type
+      - id: resource
+        expr: it.resource
+      - id: until
+        expr: 'it.until > 0 ? epochMs(it.until) : "forever"'
+      - id: by
+        expr: it.by
+      - id: comment
+        expr: it.comment
+
+  - noun: ccm_recommendation_ignore_total
+    short_desc: Size of the ignore list after a change.
+    noun_aliases: [ccm_recommendation_ignore_totals]
+    fields:
+      - id: total
+        label: Ignored resources
+        expr: it.total
+
+  - noun: ccm_recommendation_preset
+    short_desc: A recommendation preset, the sizing rules applied to one resource type.
+    noun_aliases: [ccm_recommendation_presets]
+    fields:
+      - id: id
+        expr: it.uuid
+      - id: name
+        expr: it.name
+        width_max: 40
+        mutable_path: name
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+        mutable_path: resourceType
+        mutable_on: create
+      - id: owner
+        expr: 'it.accountId == "__GLOBAL_ACCOUNT_ID__" ? "default" : "custom"'
+      - id: description
+        expr: it.description
+        width_max: 50
+        mutable_path: description
+      - id: qos
+        label: QoS
+        expr: it.qos
+        mutable_path: qos
+      - id: buffer_percentage
+        label: Buffer %
+        expr: it.bufferPercentage
+        mutable_path: bufferPercentage
+        field_type: int
+      - id: min_node_count
+        label: Min Nodes
+        expr: it.minNodeCount
+        mutable_path: minNodeCount
+        field_type: int
+      - id: family_preference
+        label: Family Preference
+        expr: it.familyPreference
+        mutable_path: familyPreference
+      - id: look_back_period
+        label: Look Back
+        expr: it.lookBackPeriod
+        mutable_path: lookBackPeriod
+      - id: preferred_instance_types
+        label: Preferred Instance Types
+        expr: 'join(it.preferredInstanceTypes ?? [], ", ")'
+
+  - noun: ccm_recommendation_preference
+    short_desc: The account's recommendation preferences, one record per account.
+    noun_aliases: [ccm_recommendation_preferences]
+    fields:
+      - id: workload_preset
+        label: Workload Preset
+        expr: it.appliedRecommendationPresets?.WORKLOAD?.name
+        mutable_path: appliedRecommendationPresets.WORKLOAD
+      - id: node_pool_preset
+        label: Node Pool Preset
+        expr: it.appliedRecommendationPresets?.NODE_POOL?.name
+        mutable_path: appliedRecommendationPresets.NODE_POOL
+      - id: ecs_service_preset
+        label: ECS Service Preset
+        expr: it.appliedRecommendationPresets?.ECS_SERVICE?.name
+        mutable_path: appliedRecommendationPresets.ECS_SERVICE
+      - id: ec2_instance_preset
+        label: EC2 Preset
+        expr: it.appliedRecommendationPresets?.EC2_INSTANCE?.name
+        mutable_path: appliedRecommendationPresets.EC2_INSTANCE
+      - id: ec2_instance_v2_preset
+        label: EC2 V2 Preset
+        expr: it.appliedRecommendationPresets?.EC2_INSTANCE_V2?.name
+        mutable_path: appliedRecommendationPresets.EC2_INSTANCE_V2
+      - id: workload_look_back_days
+        label: Workload Look Back (days)
+        expr: it.lookBackPeriod?.workloadPeriod
+        mutable_path: lookBackPeriod.workloadPeriod
+        field_type: int
+      - id: node_pool_look_back_days
+        label: Node Pool Look Back (days)
+        expr: it.lookBackPeriod?.nodepoolPeriod
+        mutable_path: lookBackPeriod.nodepoolPeriod
+        field_type: int
+      - id: ecs_service_look_back_days
+        label: ECS Service Look Back (days)
+        expr: it.lookBackPeriod?.ecsServicePeriod
+        mutable_path: lookBackPeriod.ecsServicePeriod
+        field_type: int
+      - id: ec2_instance_look_back_days
+        label: EC2 Look Back (days)
+        expr: it.lookBackPeriod?.ec2InstancePeriod
+        mutable_path: lookBackPeriod.ec2InstancePeriod
+        field_type: int
+      - id: ec2_instance_v2_look_back_days
+        label: EC2 V2 Look Back (days)
+        expr: it.lookBackPeriod?.ec2InstanceV2Period
+        mutable_path: lookBackPeriod.ec2InstanceV2Period
+        field_type: int
+      - id: include_ignored
+        label: Include Ignored
+        expr: it.includeIgnoredRecommendation
+        mutable_path: includeIgnoredRecommendation
+        field_type: bool
+      - id: parent_recommendation
+        label: Parent Recommendations
+        expr: it.parentRecommendation
+        mutable_path: parentRecommendation
+        field_type: bool
+      - id: child_recommendation
+        label: Child Recommendations
+        expr: it.childRecommendation
+        mutable_path: childRecommendation
+        field_type: bool
+      - id: inferences
+        label: Inferences
+        expr: it.enableRecommendationInferences
+        mutable_path: enableRecommendationInferences
+        field_type: bool
+
+  - noun: ccm_recommendation_ec2_preference
+    short_desc: The preset settings that apply to one EC2 instance.
+    noun_aliases: [ccm_recommendation_ec2_preferences]
+    fields:
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+      - id: look_back_period
+        label: Look Back
+        expr: it.lookBackPeriod
+      - id: family_preference
+        label: Family Preference
+        expr: it.familyPreference
+      - id: preferred_instance_types
+        label: Preferred Instance Types
+        expr: 'join(it.preferredInstanceTypes ?? [], ", ")'
+
+  - noun: ccm_recommendation_cost_setting
+    short_desc: The cost basis the account's recommendations use for savings, one record per account.
+    noun_aliases: [ccm_recommendation_cost_settings]
+    fields:
+      - id: azure_cost_source
+        label: Azure Cost Source
+        expr: it.azurePreferences?.costSource
+        mutable_path: azurePreferences.costSource
+      - id: workload_aws_cost_type
+        label: Workload AWS Cost Type
+        expr: it.workloadPreferences?.awsPreferences?.costType
+        mutable_path: workloadPreferences.awsPreferences.costType
+      - id: workload_azure_cost_type
+        label: Workload Azure Cost Type
+        expr: it.workloadPreferences?.azurePreferences?.costType
+        mutable_path: workloadPreferences.azurePreferences.costType
+      - id: workload_gcp_cost_type
+        label: Workload GCP Cost Type
+        expr: it.workloadPreferences?.gcpPreferences?.costType
+        mutable_path: workloadPreferences.gcpPreferences.costType
+      - id: aws_account_overrides
+        label: AWS Account Overrides
+        expr: len(it.awsPreferences?.accountScopedPreferences ?? [])
+
+  - noun: ccm_recommendation_account_override
+    short_desc: A preset applied to specific cloud accounts instead of the account-wide preset.
+    noun_aliases: [ccm_recommendation_account_overrides]
+    fields:
+      - id: id
+        label: Id
+        expr: it.uuid
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+      - id: preset
+        label: Preset
+        expr: it.preset?.name
+      - id: accounts
+        label: Accounts
+        expr: 'join(map(it.cloudAccounts ?? [], {#.id}), ", ")'
+
+  - noun: ccm_recommendation_account_override_overview
+    short_desc: Per resource type, the default preset and how many cloud accounts override it.
+    noun_aliases: [ccm_recommendation_account_override_overviews]
+    fields:
+      - id: resource_type
+        label: Resource Type
+        expr: it.resourceType
+      - id: default_preset
+        label: Default Preset
+        expr: it.defaultPreset?.name
+      - id: total_accounts
+        label: Total Accounts
+        expr: it.totalCloudAccounts
+      - id: accounts_with_overrides
+        label: Accounts With Overrides
+        expr: it.accountsWithOverrides
+
+  - noun: ccm_recommendation_tag
+    short_desc: The tags of one recommendation's resource.
+    noun_aliases: [ccm_recommendation_tags]
+    fields:
+      - id: id
+        expr: it.recommendationId
+      - id: tags
+        expr: it.tags
+
+  - noun: ccm_recommendation_jira_project
+    short_desc: A Jira project mapped to the account's CCM Jira connector.
+    noun_aliases: [ccm_recommendation_jira_projects]
+    fields:
+      - id: id
+        expr: it.projectId
+      - id: name
+        expr: it.projectName
+
+  - noun: ccm_recommendation_jira_transition
+    short_desc: A workflow transition available on a recommendation's linked Jira issue.
+    noun_aliases: [ccm_recommendation_jira_transitions]
+    fields:
+      - id: id
+        expr: it.id
+      - id: name
+        expr: it.name
+      - id: to
+        expr: it.to
+      - id: available
+        expr: it.available
+
+  - noun: ccm_recommendation_jira_issue_type
+    short_desc: A Jira issue type shared by the given projects.
+    noun_aliases: [ccm_recommendation_jira_issue_types]
+    fields:
+      - id: name
+        expr: it
+
+  - noun: ccm_recommendation_jira_field
+    short_desc: A Jira field shared by the given projects and issue types.
+    noun_aliases: [ccm_recommendation_jira_fields]
+    fields:
+      - id: key
+        expr: it.key
+      - id: name
+        expr: it.name
+      - id: type
+        expr: it.type
+
+  - noun: ccm_recommendation_tag_filter
+    short_desc: A tag key, or a value of one tag key, found on recommendations.
+    noun_aliases: [ccm_recommendation_tag_filters]
+    fields:
+      - id: name
+        expr: it
+
+  - noun: ccm_recommendation_filter
+    short_desc: A cost category or cost bucket usable in a recommendation filter.
+    noun_aliases: [ccm_recommendation_filters]
+    fields:
+      - id: name
+        expr: it
 
 commands:
   - command: list perspective
@@ -827,6 +1545,308 @@ commands:
         paging_strategy: flat_list
       columns: [time, cost]
 
+  - command: list perspective:breakdown
+    verb: list
+    noun: perspective
+    noun_variant: breakdown
+    fields_noun: perspective_breakdown
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "Cost of a perspective grouped by a field: harness list perspective:breakdown <id> --group-by AWS_SERVICE --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Costs are summed per --group-by value over the window, highest first by
+      default. Without --group-by the perspective's own default grouping is used.
+      Times are UTC dates (2026-11-01) or ISO 8601 datetimes; omitting both gives
+      the last 7 days.
+
+      --group-by accepts the API's field names; the common ones are listed in the
+      completion. Grouping by a label or tag key is not supported by this API.
+    handler_type: endpoint
+    flags:
+      - name: group-by
+        is_multi: true
+        comma_separated: true
+        description: "Field to group by (repeatable or comma-separated), for example AWS_SERVICE, CLUSTER_NAMESPACE, COMMON_REGION"
+        completion_values: [AWS_ACCOUNT, AWS_SERVICE, AWS_INSTANCE_TYPE, AWS_USAGE_TYPE, AWS_BILLING_ENTITY, AWS_LINE_ITEM_TYPE, GCP_PRODUCT, GCP_PROJECT, GCP_SKU_DESCRIPTION, AZURE_SUBSCRIPTION_NAME, AZURE_SERVICE_NAME, AZURE_METER_CATEGORY, AZURE_RESOURCE_GROUP_NAME, CLUSTER_NAME, CLUSTER_NAMESPACE, CLUSTER_WORKLOAD, CLUSTER_NODE, CLUSTER_ENVIRONMENT, COMMON_PRODUCT, COMMON_REGION, CLOUD_PROVIDER, COST_CATEGORY_NAME]
+      - name: start-time
+        description: "Window start, a UTC date (2026-11-01) or ISO 8601 datetime. Default: 7 days ago"
+      - name: end-time
+        description: "Window end, a UTC date or ISO 8601 datetime. Default: today"
+      - name: order
+        description: "Sort direction by cost: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+    endpoint:
+      method: POST
+      path: /ccm/api/costdetails/tabularformat
+      query_params:
+        perspectiveId: ctx.parentId
+        startTime: 'flags["start-time"] != "" ? flags["start-time"] : nil'
+        endTime: 'flags["end-time"] != "" ? flags["end-time"] : nil'
+      body_params:
+        groupBy: 'len(flags["group-by"]) > 0 ? flags["group-by"] : nil'
+        sortOrder: 'flags.order != "" ? flags.order : nil'
+      items_expr: it.data.data
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: offset
+        page_size_param: limit
+        page_size_max: 1000
+      columns: [name, cost, trend]
+
+  - command: list perspective:timeseries
+    verb: list
+    noun: perspective
+    noun_variant: timeseries
+    fields_noun: perspective_timeseries
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "Cost of a perspective over time: harness list perspective:timeseries <id> --resolution DAY --group-by AWS_SERVICE --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      One row per entity per time point. Without --group-by the perspective's own
+      default grouping is used. --top limits how many entities each time point
+      returns (the highest-cost ones). Times are UTC dates or ISO 8601 datetimes;
+      omitting both gives the last 7 days. Grouping by a label or tag key is not
+      supported by this API.
+    handler_type: endpoint
+    flags:
+      - name: group-by
+        is_multi: true
+        comma_separated: true
+        description: "Field to group by (repeatable or comma-separated), for example AWS_SERVICE, CLUSTER_NAMESPACE, COMMON_REGION"
+        completion_values: [AWS_ACCOUNT, AWS_SERVICE, AWS_INSTANCE_TYPE, AWS_USAGE_TYPE, AWS_BILLING_ENTITY, AWS_LINE_ITEM_TYPE, GCP_PRODUCT, GCP_PROJECT, GCP_SKU_DESCRIPTION, AZURE_SUBSCRIPTION_NAME, AZURE_SERVICE_NAME, AZURE_METER_CATEGORY, AZURE_RESOURCE_GROUP_NAME, CLUSTER_NAME, CLUSTER_NAMESPACE, CLUSTER_WORKLOAD, CLUSTER_NODE, CLUSTER_ENVIRONMENT, COMMON_PRODUCT, COMMON_REGION, CLOUD_PROVIDER, COST_CATEGORY_NAME]
+      - name: start-time
+        description: "Window start, a UTC date (2026-11-01) or ISO 8601 datetime. Default: 7 days ago"
+      - name: end-time
+        description: "Window end, a UTC date or ISO 8601 datetime. Default: today"
+      - name: resolution
+        description: "Time point size: HOUR, DAY, WEEK, MONTH, QUARTER, YEAR. Default DAY"
+        completion_values: [HOUR, DAY, WEEK, MONTH, QUARTER, YEAR]
+      - name: top
+        description: Entities returned per time point (highest cost first)
+      - name: order
+        description: "Sort direction by cost: ASCENDING, DESCENDING"
+        completion_values: [ASCENDING, DESCENDING]
+    endpoint:
+      method: POST
+      path: /ccm/api/costdetails/timeseriesformat
+      query_params:
+        perspectiveId: ctx.parentId
+        startTime: 'flags["start-time"] != "" ? flags["start-time"] : nil'
+        endTime: 'flags["end-time"] != "" ? flags["end-time"] : nil'
+      body_params:
+        groupBy: 'len(flags["group-by"]) > 0 ? flags["group-by"] : nil'
+        timeResolution: 'flags.resolution != "" ? flags.resolution : nil'
+        limit: 'flags.top != "" ? int(flags.top) : nil'
+        sortOrder: 'flags.order != "" ? flags.order : nil'
+      items_expr: 'flatten(map(it.data.stats, let t = #.time; map(#.values, ({"time": t, "id": #.key.id, "name": #.key.name, "type": #.key.type, "cost": #.value}))))'
+      paging:
+        paging_strategy: flat_list
+      columns: [time, name, cost]
+
+  - command: get perspective:summary
+    verb: get
+    noun: perspective
+    noun_variant: summary
+    fields_noun: perspective_summary
+    requires_id: true
+    short: "Total cost of a perspective and its trend: harness get perspective:summary <id> --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      The trend compares the window with the one before it. Times are UTC dates
+      or ISO 8601 datetimes; omitting both gives the last 7 days.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, a UTC date (2026-11-01) or ISO 8601 datetime. Default: 7 days ago"
+      - name: end-time
+        description: "Window end, a UTC date or ISO 8601 datetime. Default: today"
+    endpoint:
+      method: POST
+      path: /ccm/api/costdetails/overview
+      query_params:
+        perspectiveId: ctx.id
+        startTime: 'flags["start-time"] != "" ? flags["start-time"] : nil'
+        endTime: 'flags["end-time"] != "" ? flags["end-time"] : nil'
+      # the server answers 400 "Time cannot be null" when the body is empty
+      body_params:
+        timeResolution: '"DAY"'
+      item_expr: it.data
+
+  - command: get ccm_account_overview
+    verb: get
+    noun: ccm_account_overview
+    no_id: true
+    short: "Account-wide cost, trend and recommendation count: harness get ccm_account_overview --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Times are UTC dates or ISO 8601 datetimes. Default window: the last 60 days.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, a date (2026-11-01) or ISO 8601 datetime. Default: 60 days ago"
+      - name: end-time
+        description: "Window end, a date or ISO 8601 datetime. Default: now"
+      - name: resolution
+        description: "Granularity of the underlying daily series: HOUR, DAY, WEEK, MONTH, QUARTER, YEAR. Default DAY"
+        completion_values: [HOUR, DAY, WEEK, MONTH, QUARTER, YEAR]
+    endpoint:
+      method: GET
+      path: /ccm/api/overview
+      query_params:
+        startTime: 'flags["start-time"] != "" ? date(flags["start-time"]).Unix() * 1000 : now().Unix() * 1000 - 5184000000'
+        endTime: 'flags["end-time"] != "" ? date(flags["end-time"]).Unix() * 1000 : now().Unix() * 1000'
+        groupBy: 'flags.resolution != "" ? flags.resolution : "DAY"'
+      item_expr: it.data
+
+  - command: execute ccm_graphql
+    verb: execute
+    noun: ccm_graphql
+    no_id: true
+    short: "Run a read-only GraphQL query against CCM: harness execute ccm_graphql --query-file query.graphql"
+    long: |
+      Sends a GraphQL document to /ccm/api/graphql and prints its data. Queries only:
+      a document that defines a mutation or subscription is refused before any request
+      is sent. GraphQL errors, which the server returns with HTTP 200, exit non-zero.
+
+      The schema is not in the API reference. Start from these, which the typed commands use:
+
+        harness execute ccm_graphql --query 'query { ccmMetaData { cloudDataPresent clusterDataPresent } }'
+        harness execute ccm_graphql --query-file grid.graphql --operation-name FetchperspectiveGrid --variables '{"limit": 5}'
+    handler_type: workflow
+    workflow_id: ccm_graphql
+    flags:
+      - name: query
+        short: q
+        description: GraphQL document
+      - name: query-file
+        description: Read the GraphQL document from a file
+      - name: variables
+        description: Variables as a JSON object
+      - name: operation-name
+        description: Operation to run when the document defines several
+    endpoint:
+      method: POST
+      path: /ccm/api/graphql
+      body_fn: ccm_graphql_body
+      validators_endpoint: [ccm_graphql_query_only]
+      item_expr: it
+
+  - command: list perspective:grid
+    verb: list
+    noun: perspective
+    noun_variant: grid
+    fields_noun: perspective_breakdown
+    requires_parentid: true
+    parentid_label: perspective_id
+    short: "Cost of a perspective grouped by a field or label key: harness list perspective:grid <id> --group-by team"
+    long: |
+      Like list perspective:breakdown, but over GraphQL: --group-by takes a predefined
+      field (region, product, awsServicecode, cloudProvider, ...) or any label key
+      (team, env, ...), and the total number of groups is reported. Rows are ordered by
+      cost, highest first. Without --group-by rows are grouped by product.
+
+      The window is --time-filter (a preset, default LAST_30_DAYS) or an explicit
+      --start-time and --end-time pair (UTC date, RFC 3339 or epoch milliseconds; a
+      date-only end includes that whole day). The explicit pair wins over --time-filter.
+    handler_type: endpoint
+    flags:
+      - name: group-by
+        description: "Predefined field or label key. Default: product"
+        completion_values: [region, awsUsageaccountid, awsServicecode, awsBillingEntity, awsInstancetype, awsLineItemType, awspayeraccountid, awsUsageType, cloudProvider, product, genAIModel, genAIProvider]
+      - name: time-filter
+        description: "Relative window. Default LAST_30_DAYS"
+        completion_values: [LAST_7, THIS_MONTH, LAST_30_DAYS, THIS_QUARTER, THIS_YEAR, LAST_MONTH, LAST_QUARTER, LAST_YEAR, LAST_3_MONTHS, LAST_6_MONTHS, LAST_12_MONTHS]
+      - name: start-time
+        description: "Window start; needs --end-time"
+      - name: end-time
+        description: "Window end; needs --start-time"
+    endpoint:
+      method: POST
+      path: /ccm/api/graphql
+      body_fn: ccm_grid_body
+      validators_endpoint: [ccm_window]
+      fetch_fn: ccm_graphql_fetch
+      items_expr: it.data.perspectiveGrid.data
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: variables.offset
+        page_size_param: variables.limit
+        page_size_max: 1000
+        countable: true
+      columns: [name, cost, trend]
+
+  - command: get perspective:details
+    verb: get
+    noun: perspective
+    noun_variant: details
+    short: "Cost, forecast and idle/unallocated/utilized split of a perspective: harness get perspective:details <id>"
+    long: |
+      One row for the window: total cost and trend, forecast, efficiency score, and the
+      idle, unallocated and utilized cost. The last three are empty unless the perspective
+      has cluster data. Windows work as in list perspective:grid.
+    handler_type: workflow
+    workflow_id: ccm_perspective_details
+    flags:
+      - name: time-filter
+        description: "Relative window. Default LAST_30_DAYS"
+        completion_values: [LAST_7, THIS_MONTH, LAST_30_DAYS, THIS_QUARTER, THIS_YEAR, LAST_MONTH, LAST_QUARTER, LAST_YEAR, LAST_3_MONTHS, LAST_6_MONTHS, LAST_12_MONTHS]
+      - name: start-time
+        description: "Window start; needs --end-time"
+      - name: end-time
+        description: "Window end; needs --start-time"
+    endpoint:
+      method: POST
+      path: /ccm/api/graphql
+      body_fn: ccm_details_body
+      validators_endpoint: [ccm_window]
+      item_expr: it
+
+  - command: list ccm_filter_value
+    verb: list
+    noun: ccm_filter_value
+    no_id: true
+    short: "Distinct values to filter by: harness list ccm_filter_value --type label_key"
+    long: |
+      Lists the distinct values of one field in the window, sorted by name.
+
+        harness list ccm_filter_value --type label_key
+        harness list ccm_filter_value --type label_value --key team
+        harness list ccm_filter_value --type region --perspective <perspective_id>
+
+      --type is label_key, label_value (needs --key) or a field name such as region,
+      product or awsServicecode. Cost category values are listed by
+      harness list ccm_cost_category.
+    handler_type: endpoint
+    flags:
+      - name: type
+        description: "label_key, label_value, or a field name"
+        completion_values: [label_key, label_value, region, awsUsageaccountid, awsServicecode, awsBillingEntity, awsInstancetype, awsLineItemType, awspayeraccountid, awsUsageType, cloudProvider, product, genAIModel, genAIProvider]
+      - name: key
+        description: "Label key, with --type label_value"
+      - name: perspective
+        description: "Restrict to one perspective"
+      - name: time-filter
+        description: "Relative window. Default LAST_30_DAYS"
+        completion_values: [LAST_7, THIS_MONTH, LAST_30_DAYS, THIS_QUARTER, THIS_YEAR, LAST_MONTH, LAST_QUARTER, LAST_YEAR, LAST_3_MONTHS, LAST_6_MONTHS, LAST_12_MONTHS]
+      - name: start-time
+        description: "Window start; needs --end-time"
+      - name: end-time
+        description: "Window end; needs --start-time"
+    endpoint:
+      method: POST
+      path: /ccm/api/graphql
+      body_fn: ccm_filter_value_body
+      validators_endpoint: [ccm_window, ccm_filter_value_args]
+      fetch_fn: ccm_graphql_fetch
+      items_expr: it.data.perspectiveFilters.values
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: variables.offset
+        page_size_param: variables.limit
+        page_size_max: 1000
+      columns: [value]
+
   - command: list perspective_report
     verb: list
     noun: perspective_report
@@ -868,6 +1888,7 @@ commands:
       query_params:
         reportId: ctx.id
       item_expr: it.data[0]
+      not_found_expr: len(it.data ?? []) == 0
       yaml_pick_expr: it.data[0]
 
   - command: create perspective_report
@@ -1172,22 +2193,16 @@ commands:
     verb: execute
     noun: ccm_budget
     noun_variant: bulk_delete
-    no_id: true
+    allow_multi_id: true
     confirm_mode: prompt
-    short: "Delete several budgets in one asynchronous job: harness execute ccm_budget:bulk_delete --budget-id <id>"
+    short: "Delete several budgets in one asynchronous job: harness execute ccm_budget:bulk_delete <id>..."
     handler_type: endpoint
-    flags:
-      - name: budget-id
-        required: true
-        is_multi: true
-        comma_separated: true
-        description: Budget ids to delete (repeatable or comma-separated)
     endpoint:
       method: POST
       path: /ccm/api/budgets/bulk/delete
       body_params:
-        budgetIds: 'flags["budget-id"]'
-      item_expr: '{"id": join(flags["budget-id"], ",")}'
+        budgetIds: 'ctx.idList'
+      item_expr: '{"id": ctx.id}'
       text_header: "\nBulk delete accepted for\n"
       fields_subset: [id]
 
@@ -1267,6 +2282,7 @@ commands:
       method: GET
       path: /ccm/api/business-mapping/{{ctx.id}}
       item_expr: it.resource
+      not_found_expr: it.resource == nil
       yaml_pick_expr: it.resource
       fields_subset: [id, name, bucket_names, shared_costs, unallocated, unallocated_label, data_sources, last_updated, last_updated_by]
 
@@ -1420,6 +2436,7 @@ commands:
       method: GET
       path: /ccm/api/budgetGroups/{{ctx.id}}
       item_expr: it.data
+      not_found_expr: it.data == nil
       yaml_pick_expr: it.data
       fields_subset: [id, name, period, amount, actual_cost, forecast_cost, cascade_type, children, parent_id, start_time, message]
 
@@ -1732,3 +2749,1616 @@ commands:
         endTime: flags["end-time"]
       item_expr: it
       text_header: "\nDeleted records from unit metric {{ctx.id}}\n"
+
+  - command: list ccm_anomaly
+    verb: list
+    noun: ccm_anomaly
+    short: "List cost anomalies: harness list ccm_anomaly --status ACTIVE --start-time 2026-12-01"
+    long: |
+      Lists anomalies of the last 30 days, largest anomalous spend first.
+      --start-time and --end-time take a date (2026-12-01, UTC; an end date
+      includes the whole day) or an ISO 8601 time (2026-12-01T10:00:00Z). If you
+      give only one, the other side is open. An invalid time is an error.
+
+      Use --limit and --offset to page. The API returns no total, so --all
+      and --count are not available.
+    handler_type: endpoint
+    flags:
+      - name: perspective
+        description: Only anomalies of this perspective id
+      - name: status
+        is_multi: true
+        comma_separated: true
+        description: "Anomaly status (repeatable or comma-separated): ACTIVE, IGNORED, ARCHIVED, RESOLVED"
+        completion_values: [ACTIVE, IGNORED, ARCHIVED, RESOLVED]
+      - name: view
+        default: RESOURCE
+        description: "RESOURCE (default), COST_BUCKET or UNIT_COST"
+        completion_values: [RESOURCE, COST_BUCKET, UNIT_COST]
+      - name: search
+        description: Match anomalies by name or resource
+      - name: start-time
+        description: Start of the window, a date or ISO 8601 time (default 30 days ago)
+      - name: end-time
+        description: End of the window, a date or ISO 8601 time (default now)
+      - name: order-by
+        default: ANOMALOUS_SPEND
+        description: "Sort field: ANOMALOUS_SPEND (default), ANOMALY_TIME, ACTUAL_AMOUNT, ANOMALOUS_SPEND_PERCENTAGE, ANOMALY_STATUS"
+        completion_values: [ANOMALOUS_SPEND, ANOMALY_TIME, ACTUAL_AMOUNT, ANOMALOUS_SPEND_PERCENTAGE, ANOMALY_STATUS]
+      - name: order
+        default: DESCENDING
+        description: "Sort direction: DESCENDING (default), ASCENDING"
+        completion_values: [DESCENDING, ASCENDING]
+      - name: min-amount
+        description: Only anomalies with at least this actual amount
+      - name: min-anomalous-spend
+        description: Only anomalies with at least this anomalous spend
+    endpoint:
+      method: POST
+      path: /ccm/api/anomaly/v2/list
+      validators_endpoint: [ccm_anomaly_window, ccm_anomaly_numbers]
+      body_params:
+        anomalyFilterPropertiesDTO.filterType: '"Anomaly"'
+        anomalyFilterPropertiesDTO.perspectiveIds: 'flags.perspective != "" ? [flags.perspective] : nil'
+        anomalyFilterPropertiesDTO.anomalyView: flags.view
+        anomalyFilterPropertiesDTO.groupBy: '[]'
+        anomalyFilterPropertiesDTO.searchText: '[flags.search]'
+        anomalyFilterPropertiesDTO.timeFilters: >-
+          flags["start-time"] == "" && flags["end-time"] == ""
+          ? [{operator: "AFTER", timestamp: now().Unix() * 1000 - 2592000000}, {operator: "BEFORE", timestamp: now().Unix() * 1000}]
+          : concat(
+              flags["start-time"] != "" ? [{operator: "AFTER", timestamp: date(flags["start-time"]).Unix() * 1000}] : [],
+              flags["end-time"] != "" ? [{operator: "BEFORE", timestamp: date(flags["end-time"]).Unix() * 1000 + (len(flags["end-time"]) == 10 ? 86399999 : 0)}] : [])
+        anomalyFilterPropertiesDTO.status: 'len(flags.status) > 0 ? flags.status : nil'
+        anomalyFilterPropertiesDTO.minActualAmount: 'flags["min-amount"] != "" ? float(flags["min-amount"]) : nil'
+        anomalyFilterPropertiesDTO.minAnomalousSpend: 'flags["min-anomalous-spend"] != "" ? float(flags["min-anomalous-spend"]) : nil'
+        anomalyFilterPropertiesDTO.orderBy: '[{field: flags["order-by"], order: flags.order}]'
+      items_expr: it.data
+      get_id_expr: it.id
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: anomalyFilterPropertiesDTO.offset
+        page_size_param: anomalyFilterPropertiesDTO.limit
+        page_size_max: 100
+      columns: [id, resource, cloud, time, actual, expected, anomalous_spend, status, feedback]
+
+  - command: get ccm_anomaly
+    verb: get
+    noun: ccm_anomaly
+    short: "Get a cost anomaly: harness get ccm_anomaly <id>"
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/anomaly/v2/drill-down
+      query_params:
+        anomalyId: ctx.id
+      item_expr: it.data
+      not_found_expr: it.data == nil
+      fields_subset: [id, resource, info, cloud, perspective, perspective_id, time, end_time, actual, expected, anomalous_spend, anomalous_pct, status, feedback, criticality, score, duration, ongoing, details, comment]
+
+  - command: get ccm_anomaly:summary
+    verb: get
+    noun: ccm_anomaly
+    noun_variant: summary
+    fields_noun: ccm_anomaly_summary
+    no_id: true
+    short: "Totals of all anomalies: harness get ccm_anomaly:summary"
+    handler_type: endpoint
+    flags:
+      - name: min-amount
+        description: Only count anomalies with at least this actual amount
+      - name: min-anomalous-spend
+        description: Only count anomalies with at least this anomalous spend
+    endpoint:
+      method: POST
+      path: /ccm/api/anomaly/v2/summary
+      body_params:
+        anomalyFilterPropertiesDTO.filterType: '"Anomaly"'
+        anomalyFilterPropertiesDTO.minActualAmount: 'flags["min-amount"] != "" ? float(flags["min-amount"]) : nil'
+        anomalyFilterPropertiesDTO.minAnomalousSpend: 'flags["min-anomalous-spend"] != "" ? float(flags["min-anomalous-spend"]) : nil'
+      item_expr: it.data
+
+  - command: list ccm_anomaly:resource
+    verb: list
+    noun: ccm_anomaly
+    noun_variant: resource
+    requires_parentid: true
+    parentid_label: anomaly_id
+    short: "List the resources behind an anomaly: harness list ccm_anomaly:resource <anomaly_id>"
+    long: |
+      Returns the top contributing resources. When the drill-down is
+      inconclusive the API returns the anomaly itself instead, and the resource
+      fields are then empty. Use --format json to see every field.
+    handler_type: endpoint
+    endpoint:
+      method: GET
+      path: /ccm/api/anomaly/v2/drill-down/list
+      query_params:
+        anomalyId: ctx.parentId
+      items_expr: it.data ?? []
+      get_id_expr: 'it.id ?? "-"'
+      paging:
+        paging_strategy: flat_list
+      columns: [id, resource, info, cloud, actual, expected, anomalous_spend]
+
+  - command: list ccm_anomaly:cost_series
+    verb: list
+    noun: ccm_anomaly
+    noun_variant: cost_series
+    fields_noun: ccm_anomaly_cost_point
+    requires_parentid: true
+    parentid_label: anomaly_id
+    short: "Daily cost around an anomaly: harness list ccm_anomaly:cost_series <anomaly_id> --start-time 2026-12-01 --end-time 2026-12-08"
+    long: |
+      --start-time and --end-time take a date (2026-12-01, UTC; an end date
+      includes the whole day) or an RFC 3339 time (2026-12-01T10:00:00Z).
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        required: true
+        description: Start of the window, a date or RFC 3339 time
+      - name: end-time
+        required: true
+        description: End of the window, a date or RFC 3339 time
+    endpoint:
+      method: GET
+      path: /ccm/api/anomaly/v2/drill-down/cost/time-series
+      validators_endpoint: [ccm_anomaly_window]
+      query_params:
+        anomalyId: ctx.parentId
+        startTime: 'date(flags["start-time"]).Unix() * 1000'
+        endTime: 'date(flags["end-time"]).Unix() * 1000 + (len(flags["end-time"]) == 10 ? 86399999 : 0)'
+      items_expr: it.data ?? []
+      get_id_expr: "-"
+      paging:
+        paging_strategy: flat_list
+      columns: [time, cost, anomalous_cost]
+
+  - command: update ccm_anomaly:feedback
+    verb: update
+    noun: ccm_anomaly
+    noun_variant: feedback
+    short: "Mark an anomaly as true or false: harness update ccm_anomaly:feedback <id> --feedback FALSE_ANOMALY"
+    handler_type: endpoint
+    flags:
+      - name: feedback
+        required: true
+        description: "TRUE_ANOMALY, TRUE_EXPECTED_ANOMALY, FALSE_ANOMALY or NOT_RESPONDED"
+        completion_values: [TRUE_ANOMALY, TRUE_EXPECTED_ANOMALY, FALSE_ANOMALY, NOT_RESPONDED]
+    endpoint:
+      method: PUT
+      path: /ccm/api/anomaly/v2/update/feedback
+      validators_endpoint: [ccm_anomaly_exists]
+      query_params:
+        anomalyId: ctx.id
+        feedback: flags.feedback
+      item_expr: '{"id": ctx.id, "saved": it.data == true}'
+      text_header: "\n{{it.saved ? \"Set\" : \"NOT set\"}} feedback {{flags.feedback}} on anomaly {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: list ccm_recommendation
+    verb: list
+    noun: ccm_recommendation
+    no_id: true
+    short: "List cost recommendations: harness list ccm_recommendation --min-saving 0 --days-back 365"
+    long: |
+      Lists the recommendations of the Open tab: last processed within 4 days, saving
+      at least 1 a month, state OPEN, largest saving first. An account whose
+      recommendations were last processed longer ago lists nothing until you widen
+      --days-back (and lower --min-saving).
+
+      --state APPLIED lists the Applied tab instead; --start-time and --end-time
+      then bound when they were applied. Team or business-unit views use
+      --cost-category with --cost-bucket.
+
+      Use --limit and --offset to page. The API returns no total, so --all and
+      --count are not available here; harness get ccm_recommendation:count gives the total.
+    handler_type: endpoint
+    flags:
+      - name: state
+        is_multi: true
+        comma_separated: true
+        description: "Recommendation state (repeatable or comma-separated): OPEN (default), APPLIED, IGNORED, TEMPORARILY_IGNORED. IGNORED includes TEMPORARILY_IGNORED"
+        completion_values: [OPEN, APPLIED, IGNORED, TEMPORARILY_IGNORED]
+      - name: min-saving
+        description: "Only recommendations saving at least this much a month. Default 1; 0 with --state APPLIED"
+      - name: days-back
+        description: "Only recommendations last processed within this many days. Default 4; not used with --state APPLIED"
+      - name: perspective
+        description: Only recommendations of this perspective id
+      - name: cost-category
+        description: "Cost category name; needs --cost-bucket"
+      - name: cost-bucket
+        is_multi: true
+        comma_separated: true
+        description: "Bucket(s) of --cost-category (repeatable or comma-separated)"
+      - name: resource-type
+        is_multi: true
+        comma_separated: true
+        description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: start-time
+        description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
+      - name: end-time
+        description: "With --state APPLIED: applied until this time; a date includes the whole day"
+      - name: sort
+        default: MONTHLY_SAVING
+        description: "Sort field: MONTHLY_SAVING (default), MONTHLY_COST, RESOURCE_TYPE, APPLIED_AT"
+        completion_values: [MONTHLY_SAVING, MONTHLY_COST, RESOURCE_TYPE, APPLIED_AT]
+      - name: order
+        default: DESCENDING
+        description: "Sort direction: DESCENDING (default), ASCENDING"
+        completion_values: [DESCENDING, ASCENDING]
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/overview/list
+      body_fn: ccm_recommendation_filter_body
+      items_expr: it.data.items
+      get_id_expr: it.id
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: body
+        page_index_param: offset
+        page_size_param: limit
+        page_size_default: 20
+        page_size_max: 100
+      columns: [id, resource, type, cluster, state, saving, cost]
+
+  - command: get ccm_recommendation:count
+    verb: get
+    noun: ccm_recommendation
+    noun_variant: count
+    fields_noun: ccm_recommendation_count
+    no_id: true
+    short: "Number of recommendations: harness get ccm_recommendation:count --min-saving 0 --days-back 365"
+    long: |
+      Counts what harness list ccm_recommendation would list, with the same filters
+      and defaults.
+    handler_type: endpoint
+    flags:
+      - name: state
+        is_multi: true
+        comma_separated: true
+        description: "Recommendation state (repeatable or comma-separated): OPEN (default), APPLIED, IGNORED, TEMPORARILY_IGNORED. IGNORED includes TEMPORARILY_IGNORED"
+        completion_values: [OPEN, APPLIED, IGNORED, TEMPORARILY_IGNORED]
+      - name: min-saving
+        description: "Only recommendations saving at least this much a month. Default 1; 0 with --state APPLIED"
+      - name: days-back
+        description: "Only recommendations last processed within this many days. Default 4; not used with --state APPLIED"
+      - name: perspective
+        description: Only recommendations of this perspective id
+      - name: cost-category
+        description: "Cost category name; needs --cost-bucket"
+      - name: cost-bucket
+        is_multi: true
+        comma_separated: true
+        description: "Bucket(s) of --cost-category (repeatable or comma-separated)"
+      - name: resource-type
+        is_multi: true
+        comma_separated: true
+        description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: start-time
+        description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
+      - name: end-time
+        description: "With --state APPLIED: applied until this time; a date includes the whole day"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/overview/count
+      body_fn: ccm_recommendation_filter_body
+      item_expr: '{"count": it.data}'
+
+  - command: get ccm_recommendation:stats
+    verb: get
+    noun: ccm_recommendation
+    noun_variant: stats
+    fields_noun: ccm_recommendation_stat
+    no_id: true
+    short: "Total monthly cost and saving of recommendations: harness get ccm_recommendation:stats --min-saving 0 --days-back 365"
+    long: |
+      Totals over what harness list ccm_recommendation would list, with the same
+      filters and defaults. With --state APPLIED the saving is what was realised.
+    handler_type: endpoint
+    flags:
+      - name: state
+        is_multi: true
+        comma_separated: true
+        description: "Recommendation state (repeatable or comma-separated): OPEN (default), APPLIED, IGNORED, TEMPORARILY_IGNORED. IGNORED includes TEMPORARILY_IGNORED"
+        completion_values: [OPEN, APPLIED, IGNORED, TEMPORARILY_IGNORED]
+      - name: min-saving
+        description: "Only recommendations saving at least this much a month. Default 1; 0 with --state APPLIED"
+      - name: days-back
+        description: "Only recommendations last processed within this many days. Default 4; not used with --state APPLIED"
+      - name: perspective
+        description: Only recommendations of this perspective id
+      - name: cost-category
+        description: "Cost category name; needs --cost-bucket"
+      - name: cost-bucket
+        is_multi: true
+        comma_separated: true
+        description: "Bucket(s) of --cost-category (repeatable or comma-separated)"
+      - name: resource-type
+        is_multi: true
+        comma_separated: true
+        description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: start-time
+        description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
+      - name: end-time
+        description: "With --state APPLIED: applied until this time; a date includes the whole day"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/overview/stats
+      body_fn: ccm_recommendation_filter_body
+      item_expr: it.data
+
+  - command: list ccm_recommendation:type_stats
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: type_stats
+    fields_noun: ccm_recommendation_type_stat
+    no_id: true
+    short: "Recommendations per resource type: harness list ccm_recommendation:type_stats --min-saving 0 --days-back 365"
+    long: |
+      Count, monthly cost and saving per resource type, over what harness list
+      ccm_recommendation would list, with the same filters and defaults.
+    handler_type: endpoint
+    flags:
+      - name: state
+        is_multi: true
+        comma_separated: true
+        description: "Recommendation state (repeatable or comma-separated): OPEN (default), APPLIED, IGNORED, TEMPORARILY_IGNORED. IGNORED includes TEMPORARILY_IGNORED"
+        completion_values: [OPEN, APPLIED, IGNORED, TEMPORARILY_IGNORED]
+      - name: min-saving
+        description: "Only recommendations saving at least this much a month. Default 1; 0 with --state APPLIED"
+      - name: days-back
+        description: "Only recommendations last processed within this many days. Default 4; not used with --state APPLIED"
+      - name: perspective
+        description: Only recommendations of this perspective id
+      - name: cost-category
+        description: "Cost category name; needs --cost-bucket"
+      - name: cost-bucket
+        is_multi: true
+        comma_separated: true
+        description: "Bucket(s) of --cost-category (repeatable or comma-separated)"
+      - name: resource-type
+        is_multi: true
+        comma_separated: true
+        description: "Resource type (repeatable or comma-separated): WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, AZURE_VM, ..."
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: start-time
+        description: "With --state APPLIED: applied since this date, RFC 3339 time or epoch milliseconds"
+      - name: end-time
+        description: "With --state APPLIED: applied until this time; a date includes the whole day"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/overview/resource-type/stats
+      body_fn: ccm_recommendation_filter_body
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [type, count, saving, cost]
+
+  - command: get ccm_recommendation:detail
+    verb: get
+    noun: ccm_recommendation
+    noun_variant: detail
+    fields_noun: ccm_recommendation_detail
+    short: "Full detail of one recommendation: harness get ccm_recommendation:detail <id> --resource-type NODE_POOL --format json"
+    long: |
+      --resource-type must match the type shown by harness list ccm_recommendation.
+      The detail differs per type, so use --format json or yaml to see all of it.
+      An id the server does not know can come back as an empty detail, not an error.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2 or AZURE_VM"
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM]
+    endpoint:
+      path: /ccm/api/recommendation/details/{{lower(replace(replace(flags["resource-type"], "_V2", ""), "_", "-"))}}
+      query_params_fn: ccm_recommendation_detail_query
+      item_expr: it.data
+
+  - command: list ccm_recommendation:filter
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: filter
+    fields_noun: ccm_recommendation_filter
+    no_id: true
+    short: "Cost categories (or the buckets of one) for --cost-category: harness list ccm_recommendation:filter [--cost-category <name>]"
+    long: |
+      Without --cost-category, lists cost category names. With it, lists that
+      category's buckets. Both feed the --cost-category and --cost-bucket filters
+      of harness list ccm_recommendation.
+    handler_type: endpoint
+    flags:
+      - name: cost-category
+        description: Cost category name; lists its buckets
+      - name: search
+        description: Only names containing this text
+    endpoint:
+      path: /ccm/api/business-mapping/filter-panel
+      query_params:
+        costCategory: 'flags["cost-category"] != "" ? flags["cost-category"] : nil'
+        search: 'flags.search != "" ? flags.search : nil'
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [name]
+
+  - command: update ccm_recommendation:state
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: state
+    short: "Open, apply or ignore a recommendation: harness update ccm_recommendation:state <id> --state IGNORED"
+    long: |
+      --applied-savings records the saving realised when marking a recommendation
+      APPLIED. The state can be set back to OPEN.
+    handler_type: endpoint
+    flags:
+      - name: state
+        required: true
+        description: "OPEN, APPLIED, IGNORED or TEMPORARILY_IGNORED"
+        completion_values: [OPEN, APPLIED, IGNORED, TEMPORARILY_IGNORED]
+      - name: applied-savings
+        description: "Monthly saving realised, with --state APPLIED"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/overview/change-state
+      validators_endpoint: [ccm_recommendation_numbers]
+      query_params:
+        recommendationId: ctx.id
+        state: flags.state
+      body_params:
+        appliedSavings: 'flags["applied-savings"] != "" ? float(flags["applied-savings"]) : nil'
+      item_expr: '{"id": ctx.id, "state": flags.state}'
+      fields_subset: [id, state]
+
+  - command: update ccm_recommendation:savings
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: savings
+    short: "Override the estimated monthly saving: harness update ccm_recommendation:savings <id> --savings 120.5"
+    handler_type: endpoint
+    flags:
+      - name: savings
+        required: true
+        description: Monthly saving to record instead of the estimate
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/overview/override-savings
+      validators_endpoint: [ccm_recommendation_numbers]
+      query_params:
+        recommendationId: ctx.id
+        overriddenSavings: flags.savings
+      item_expr: '{"id": ctx.id, "saved": it.data == true}'
+      text_header: "\n{{it.saved ? \"Set\" : \"NOT set\"}} saving {{flags.savings}} on recommendation {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: execute ccm_recommendation:jira
+    verb: execute
+    noun: ccm_recommendation
+    noun_variant: jira
+    fields_noun: ccm_recommendation_ticket
+    requires_id: true
+    short: "Create a Jira issue for a recommendation: harness execute ccm_recommendation:jira <recommendation_id> --resource-type NODE_POOL --project-key OPS --issue-type Task --field summary=\"Resize pool\""
+    long: |
+      Creates a new issue in Jira, through the account's Jira connector, and links it
+      to the recommendation. It does not create a recommendation. Use
+      harness update ccm_recommendation:jira_attach to link an existing issue.
+
+      --resource-type is the type shown by harness list ccm_recommendation.
+      --field sets Jira issue fields (repeatable, key=value), for example summary
+      and description.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "Resource type of the recommendation, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE"
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: project-key
+        required: true
+        description: Jira project key
+      - name: issue-type
+        required: true
+        description: "Jira issue type, e.g. Task"
+      - name: field
+        is_multi: true
+        required: true
+        description: "Jira issue field as key=value (repeatable), e.g. summary=..."
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/create
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: it.data
+      text_header: "\nCreated Jira issue {{it.jiraIssue.key}} for recommendation {{ctx.id}}\n"
+
+  - command: update ccm_recommendation:jira_attach
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: jira_attach
+    fields_noun: ccm_recommendation_ticket
+    short: "Link an existing Jira issue to a recommendation: harness update ccm_recommendation:jira_attach <recommendation_id> --issue-key OPS-12"
+    handler_type: endpoint
+    flags:
+      - name: issue-key
+        required: true
+        description: "Key of the existing Jira issue, e.g. OPS-12"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/attach
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: it.data
+
+  - command: update ccm_recommendation:jira_detach
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: jira_detach
+    short: "Unlink the Jira issue from a recommendation: harness update ccm_recommendation:jira_detach <recommendation_id>"
+    long: |
+      Only removes the link; the Jira issue is not deleted.
+    handler_type: endpoint
+    flags:
+      - name: transition-id
+        description: Jira transition to apply to the issue when unlinking
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/detach
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: '{"id": ctx.id, "detached": it.data == true}'
+      text_header: "\n{{it.detached ? \"Unlinked\" : \"NOT unlinked\"}} the Jira issue from recommendation {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: execute ccm_recommendation:servicenow
+    verb: execute
+    noun: ccm_recommendation
+    noun_variant: servicenow
+    fields_noun: ccm_recommendation_ticket
+    requires_id: true
+    short: "Create a ServiceNow ticket for a recommendation: harness execute ccm_recommendation:servicenow <recommendation_id> --resource-type NODE_POOL --ticket-type incident --field short_description=\"Resize pool\""
+    long: |
+      Creates a new ticket in ServiceNow, through the account's ServiceNow connector,
+      and links it to the recommendation. It does not create a recommendation. Use
+      harness update ccm_recommendation:servicenow_attach to link an existing ticket.
+
+      --resource-type is the type shown by harness list ccm_recommendation.
+      --field sets ticket fields (repeatable, key=value), for example
+      short_description and description.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "Resource type of the recommendation, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE"
+        completion_values: [WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2, AZURE_VM, AZURE_VMSS, AZURE_INSTANCE, EC2_AUTO_SCALING_GROUP, EBS_VOLUME, RDS_DB_INSTANCE]
+      - name: ticket-type
+        required: true
+        description: "ServiceNow ticket table, e.g. incident"
+      - name: field
+        is_multi: true
+        required: true
+        description: "ServiceNow ticket field as key=value (repeatable), e.g. short_description=..."
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/servicenow/create
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: it.data
+      text_header: "\nCreated ServiceNow ticket {{it.serviceNowTicket.number}} for recommendation {{ctx.id}}\n"
+
+  - command: update ccm_recommendation:servicenow_attach
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: servicenow_attach
+    fields_noun: ccm_recommendation_ticket
+    short: "Link an existing ServiceNow ticket to a recommendation: harness update ccm_recommendation:servicenow_attach <recommendation_id> --ticket-type incident --ticket-number INC0010001"
+    handler_type: endpoint
+    flags:
+      - name: ticket-type
+        required: true
+        description: "ServiceNow ticket table, e.g. incident"
+      - name: ticket-number
+        required: true
+        description: "Number of the existing ticket, e.g. INC0010001"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/servicenow/attach
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: it.data
+
+  - command: update ccm_recommendation:servicenow_detach
+    verb: update
+    noun: ccm_recommendation
+    noun_variant: servicenow_detach
+    short: "Unlink the ServiceNow ticket from a recommendation: harness update ccm_recommendation:servicenow_detach <recommendation_id> [--field key=value]"
+    long: |
+      Only removes the link; the ServiceNow ticket is not deleted. --field sets ticket
+      fields to apply when unlinking (repeatable, key=value).
+    handler_type: endpoint
+    flags:
+      - name: field
+        is_multi: true
+        description: "Ticket field to set when unlinking, as key=value (repeatable)"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/servicenow/detach
+      body_fn: ccm_recommendation_ticket_body
+      item_expr: '{"id": ctx.id, "detached": it.data == true}'
+      text_header: "\n{{it.detached ? \"Unlinked\" : \"NOT unlinked\"}} the ServiceNow ticket from recommendation {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: list ccm_recommendation_ignore
+    verb: list
+    noun: ccm_recommendation_ignore
+    no_id: true
+    short: "Resources left out of recommendations: harness list ccm_recommendation_ignore"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/ignore-list
+      items_expr: >-
+        concat(
+        map(it.data.workloadIgnoreList ?? [], {{"type": "WORKLOAD", "resource": #.clusterName + "/" + #.namespace + "/" + #.workloadName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.nodepoolIgnoreList ?? [], {{"type": "NODE_POOL", "resource": #.clusterName + "/" + #.nodepoolName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.ecsServiceIgnoreList ?? [], {{"type": "ECS_SERVICE", "resource": #.clusterName + "/" + #.ecsServiceName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.ec2InstanceIgnoreList ?? [], {{"type": "EC2_INSTANCE", "resource": #.awsAccountId + "/" + #.instanceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.azureVmIgnoreList ?? [], {{"type": "AZURE_VM", "resource": #.subscriptionId + "/" + #.resourceGroupId + "/" + #.vmName, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.governanceRuleIgnoreList ?? [], {{"type": "GOVERNANCE", "resource": #.ruleId + "/" + #.targetId + "/" + #.targetRegion + "/" + #.resourceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}}),
+        map(it.data.awsPassthroughV2IgnoreList ?? [], {{"type": "AWS_PASSTHROUGH", "resource": #.awsAccountId + "/" + #.resourceId, "until": #.ignoreUntilEpochMillis ?? 0, "by": #.ignoredByUserName, "comment": #.ignoreComments}})
+        )
+      paging:
+        paging_strategy: flat_list
+      columns: [type, resource, until, by, comment]
+
+  - command: update ccm_recommendation_ignore:add
+    verb: update
+    noun: ccm_recommendation_ignore
+    noun_variant: add
+    no_id: true
+    fields_noun: ccm_recommendation_ignore_total
+    short: "Leave resources out of recommendations: harness update ccm_recommendation_ignore:add --workload prod/default/api --days 30 --comment \"migrating\""
+    long: |
+      Adds resources to the ignore list so they get no recommendations. This differs
+      from harness update ccm_recommendation:state --state IGNORED, which ignores one
+      recommendation. Give at least one resource flag; each takes a /-separated id and
+      can be repeated. Without --days the resources are ignored until removed.
+    handler_type: endpoint
+    flags:
+      - name: workload
+        is_multi: true
+        description: "Workload as <cluster>/<namespace>/<name> (repeatable)"
+      - name: nodepool
+        is_multi: true
+        description: "Node pool as <cluster>/<name> (repeatable)"
+      - name: ecs-service
+        is_multi: true
+        description: "ECS service as <cluster>/<name> (repeatable)"
+      - name: ec2-instance
+        is_multi: true
+        description: "EC2 instance as <aws-account>/<instance> (repeatable)"
+      - name: azure-vm
+        is_multi: true
+        description: "Azure VM as <subscription>/<resource-group>/<vm> (repeatable)"
+      - name: aws-passthrough
+        is_multi: true
+        description: "AWS passthrough resource as <aws-account>/<resource> (repeatable)"
+      - name: days
+        description: Ignore for this many days; default until removed
+      - name: comment
+        description: Why the resources are ignored
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/ignore-list/add
+      body_fn: ccm_recommendation_ignore_body
+      item_expr: '{"total": len(it.data.workloadIgnoreList ?? []) + len(it.data.nodepoolIgnoreList ?? []) + len(it.data.ecsServiceIgnoreList ?? []) + len(it.data.ec2InstanceIgnoreList ?? []) + len(it.data.azureVmIgnoreList ?? []) + len(it.data.governanceRuleIgnoreList ?? []) + len(it.data.awsPassthroughV2IgnoreList ?? [])}'
+      text_header: "\nAdded to the ignore list. List it with: harness list ccm_recommendation_ignore\n"
+
+  - command: update ccm_recommendation_ignore:remove
+    verb: update
+    noun: ccm_recommendation_ignore
+    noun_variant: remove
+    no_id: true
+    fields_noun: ccm_recommendation_ignore_total
+    short: "Stop ignoring resources: harness update ccm_recommendation_ignore:remove --workload prod/default/api"
+    long: |
+      Removes resources from the ignore list so they get recommendations again.
+      Give at least one resource flag, as for harness update ccm_recommendation_ignore:add.
+    handler_type: endpoint
+    flags:
+      - name: workload
+        is_multi: true
+        description: "Workload as <cluster>/<namespace>/<name> (repeatable)"
+      - name: nodepool
+        is_multi: true
+        description: "Node pool as <cluster>/<name> (repeatable)"
+      - name: ecs-service
+        is_multi: true
+        description: "ECS service as <cluster>/<name> (repeatable)"
+      - name: ec2-instance
+        is_multi: true
+        description: "EC2 instance as <aws-account>/<instance> (repeatable)"
+      - name: azure-vm
+        is_multi: true
+        description: "Azure VM as <subscription>/<resource-group>/<vm> (repeatable)"
+      - name: aws-passthrough
+        is_multi: true
+        description: "AWS passthrough resource as <aws-account>/<resource> (repeatable)"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/ignore-list/remove
+      body_fn: ccm_recommendation_ignore_body
+      item_expr: '{"total": len(it.data.workloadIgnoreList ?? []) + len(it.data.nodepoolIgnoreList ?? []) + len(it.data.ecsServiceIgnoreList ?? []) + len(it.data.ec2InstanceIgnoreList ?? []) + len(it.data.azureVmIgnoreList ?? []) + len(it.data.governanceRuleIgnoreList ?? []) + len(it.data.awsPassthroughV2IgnoreList ?? [])}'
+      text_header: "\nRemoved from the ignore list\n"
+
+  - command: get ccm_recommendation:tags
+    verb: get
+    noun: ccm_recommendation
+    noun_variant: tags
+    fields_noun: ccm_recommendation_tag
+    short: "Tags of a recommendation's resource: harness get ccm_recommendation:tags <recommendation_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/tags
+      query_params:
+        recommendationId: ctx.id
+      item_expr: it.data
+
+  - command: list ccm_recommendation:tag
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: tag
+    fields_noun: ccm_recommendation_tag_filter
+    no_id: true
+    short: "Tag keys (or the values of one key) found on recommendations: harness list ccm_recommendation:tag [--tag-key <key>]"
+    long: |
+      Without --tag-key, lists tag keys. With it, lists that key's values.
+    handler_type: endpoint
+    flags:
+      - name: tag-key
+        description: Tag key; lists its values
+      - name: search
+        description: Only names containing this text
+    endpoint:
+      path: /ccm/api/recommendation/tags/filter-panel
+      query_params:
+        tagKey: 'flags["tag-key"] != "" ? flags["tag-key"] : nil'
+        search: 'flags.search != "" ? flags.search : nil'
+      items_expr: it.data
+      paging:
+        paging_strategy: offset_limit
+        page_params_in: query
+        page_index_param: offset
+        page_size_param: limit
+        page_size_default: 20
+        page_size_max: 100
+      columns: [name]
+
+  - command: list ccm_recommendation:jira_project
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_project
+    fields_noun: ccm_recommendation_jira_project
+    requires_parentid: true
+    short: "Jira projects mapped for a recommendation: harness list ccm_recommendation:jira_project <recommendation_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/jira/mapped-projects
+      query_params:
+        recommendationId: ctx.parentId
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name]
+
+  - command: list ccm_recommendation:jira_transition
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_transition
+    fields_noun: ccm_recommendation_jira_transition
+    requires_parentid: true
+    short: "Workflow transitions of the Jira issue linked to a recommendation: harness list ccm_recommendation:jira_transition <recommendation_id>"
+    long: |
+      Fails if no Jira issue is linked to the recommendation.
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/jira/transitions
+      query_params:
+        recommendationId: ctx.parentId
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, to, available]
+
+  - command: list ccm_recommendation:jira_issue_type
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_issue_type
+    fields_noun: ccm_recommendation_jira_issue_type
+    no_id: true
+    short: "Issue types common to Jira projects: harness list ccm_recommendation:jira_issue_type --connector <ref> --project-key OPS"
+    handler_type: endpoint
+    flags:
+      - name: connector
+        required: true
+        description: Jira connector reference
+      - name: project-key
+        is_multi: true
+        required: true
+        description: Jira project key (repeatable)
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/common-issue-types
+      body_params:
+        connectorRef: flags.connector
+        projectKeys: flags["project-key"]
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [name]
+
+  - command: list ccm_recommendation:jira_field
+    verb: list
+    noun: ccm_recommendation
+    noun_variant: jira_field
+    fields_noun: ccm_recommendation_jira_field
+    no_id: true
+    short: "Fields common to Jira projects and issue types: harness list ccm_recommendation:jira_field --connector <ref> --project-key OPS --issue-type Task"
+    handler_type: endpoint
+    flags:
+      - name: connector
+        required: true
+        description: Jira connector reference
+      - name: project-key
+        is_multi: true
+        required: true
+        description: Jira project key (repeatable)
+      - name: issue-type
+        is_multi: true
+        required: true
+        description: Jira issue type (repeatable)
+      - name: field-type
+        description: Only fields of this type
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/jira/common-fields
+      body_params:
+        connectorRef: flags.connector
+        projectKeys: flags["project-key"]
+        issueTypes: flags["issue-type"]
+        fieldType: 'flags["field-type"] != "" ? flags["field-type"] : nil'
+      items_expr: it.data
+      paging:
+        paging_strategy: flat_list
+      columns: [key, name, type]
+
+  - command: list ccm_recommendation_preset
+    verb: list
+    noun: ccm_recommendation_preset
+    no_id: true
+    short: "Recommendation presets: harness list ccm_recommendation_preset [--resource-type WORKLOAD]"
+    long: |
+      Lists the account's presets and the built-in default for each resource type.
+      The owner column is "default" for built-in presets, which are shared and
+      should not be changed.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        description: "Only presets for this resource type, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE, EC2_INSTANCE_V2"
+    endpoint:
+      path: /ccm/api/recommendation/preset
+      query_params:
+        resourceType: 'flags["resource-type"] != "" ? flags["resource-type"] : nil'
+      items_expr: it.data
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, resource_type, owner, description]
+
+  - command: create ccm_recommendation_preset
+    verb: create
+    noun: ccm_recommendation_preset
+    short: "Create a preset: harness create ccm_recommendation_preset --set resource_type=WORKLOAD --set name=<n> --set qos=BURSTABLE --set buffer_percentage=10"
+    long: |
+      Fields are given with --set (see --list-fields). resource_type and name are
+      required. Which other fields apply depends on the resource type: WORKLOAD
+      needs qos (BURSTABLE or GUARANTEED) and buffer_percentage, NODE_POOL buffer_percentage and
+      min_node_count, ECS_SERVICE buffer_percentage, EC2_INSTANCE
+      family_preference, EC2_INSTANCE_V2 look_back_period. The server ignores a
+      field its resource type does not use. Presets only take effect once applied
+      through the account preferences.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/preset
+      create_strategy: set-fields
+      create_body_init:
+        accountId: auth.account
+      item_expr: it
+      text_header: "\nCreated preset. Find it with: harness list ccm_recommendation_preset\n"
+
+  - command: update ccm_recommendation_preset
+    verb: update
+    noun: ccm_recommendation_preset
+    short: "Update a preset: harness update ccm_recommendation_preset <preset_id> --set buffer_percentage=20"
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+      del: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/preset/{{pathEscape(ctx.id)}}
+      get_path: /ccm/api/recommendation/preset
+      update_strategy: get-then-put
+      update_body_pick: 'first(filter(it.data ?? [], #.uuid == ctx.id))'
+      item_expr: '{"uuid": ctx.id}'
+      text_header: "\nUpdated preset {{ctx.id}}\n"
+      fields_subset: [id]
+
+  - command: delete ccm_recommendation_preset
+    verb: delete
+    noun: ccm_recommendation_preset
+    confirm_mode: prompt
+    short: "Delete a preset: harness delete ccm_recommendation_preset <preset_id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/recommendation/preset/{{pathEscape(ctx.id)}}
+      item_expr: it
+      text_header: "\nDeleted preset {{ctx.id}}\n"
+
+  - command: get ccm_recommendation_preference
+    verb: get
+    noun: ccm_recommendation_preference
+    no_id: true
+    short: "Show the recommendation preferences: harness get ccm_recommendation_preference"
+    long: |
+      Shows the preset applied to each resource type, the look-back periods and the
+      recommendation toggles. Jira and ServiceNow settings are kept as they are when
+      the preferences are updated, but cannot be edited here.
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/preference
+      item_expr: it.data
+
+  - command: update ccm_recommendation_preference
+    verb: update
+    noun: ccm_recommendation_preference
+    no_id: true
+    short: "Update the recommendation preferences: harness update ccm_recommendation_preference --set workload_preset=<preset_id> --set workload_look_back_days=14"
+    long: |
+      Changes the account's preferences; --list-fields shows what can be set. A
+      *_preset field takes a preset id from harness list ccm_recommendation_preset.
+      This changes the recommendations the whole account sees.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/preference
+      update_strategy: get-then-put
+      update_body_pick: it.data
+      body_transform: ccm_recommendation_preference_body
+      item_expr: it
+      text_header: "\nUpdated the recommendation preferences\n"
+
+  - command: get ccm_recommendation_cost_setting
+    verb: get
+    noun: ccm_recommendation_cost_setting
+    no_id: true
+    short: "Show the recommendation cost settings: harness get ccm_recommendation_cost_setting"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation-cost-settings
+      item_expr: it.data
+
+  - command: update ccm_recommendation_cost_setting
+    verb: update
+    noun: ccm_recommendation_cost_setting
+    no_id: true
+    short: "Update the recommendation cost settings: harness update ccm_recommendation_cost_setting --set workload_aws_cost_type=AMORTISED"
+    long: |
+      Changes the cost basis the account's savings estimates use; --list-fields shows
+      what can be set. Per-AWS-account overrides are kept as they are but cannot be
+      edited here. This changes the savings the whole account sees.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation-cost-settings
+      update_strategy: get-then-put
+      update_body_pick: it.data
+      item_expr: it.data
+      text_header: "\nUpdated the recommendation cost settings\n"
+
+  - command: get ccm_recommendation_preference:ec2
+    verb: get
+    noun: ccm_recommendation_preference
+    noun_variant: ec2
+    fields_noun: ccm_recommendation_ec2_preference
+    requires_id: true
+    id_formats: ["<aws_account>/<instance_id>"]
+    short: "EC2 preference for one instance: harness get ccm_recommendation_preference:ec2 <aws_account>/<instance_id>"
+    long: |
+      Shows the preset settings that apply to one EC2 instance in one AWS account.
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/preference/ec2
+      query_params:
+        resourceId: 'ctx.ids.instance_id'
+        awsAccountId: 'ctx.ids.aws_account'
+      item_expr: it.data
+
+  - command: list ccm_recommendation_account_override
+    verb: list
+    noun: ccm_recommendation_account_override
+    no_id: true
+    short: "Cloud account overrides: harness list ccm_recommendation_account_override --resource-type WORKLOAD"
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "Resource type, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE_V2"
+    endpoint:
+      path: /ccm/api/recommendation/preference/cloud-account-override
+      query_params:
+        resourceType: 'flags["resource-type"]'
+      items_expr: it.data
+      get_id_expr: it.uuid
+      paging:
+        paging_strategy: flat_list
+      columns: [id, resource_type, preset, accounts]
+
+  - command: list ccm_recommendation_account_override:overview
+    verb: list
+    noun: ccm_recommendation_account_override
+    noun_variant: overview
+    no_id: true
+    fields_noun: ccm_recommendation_account_override_overview
+    short: "Overrides per resource type: harness list ccm_recommendation_account_override:overview"
+    handler_type: endpoint
+    endpoint:
+      path: /ccm/api/recommendation/preference/cloud-account-override/overview
+      items_expr: it.data
+      get_id_expr: it.resourceType
+      paging:
+        paging_strategy: flat_list
+      columns: [resource_type, default_preset, total_accounts, accounts_with_overrides]
+
+  - command: create ccm_recommendation_account_override
+    verb: create
+    noun: ccm_recommendation_account_override
+    no_id: true
+    short: "Apply a preset to cloud accounts: harness create ccm_recommendation_account_override --resource-type WORKLOAD --preset <preset_id> --account <id>=<name>"
+    long: |
+      Applies a preset to the given cloud accounts instead of the account-wide one.
+      If an override for the same resource type and preset exists, the accounts are
+      merged into it. --account is repeatable and takes <id> or <id>=<name>.
+    handler_type: endpoint
+    flags:
+      - name: resource-type
+        required: true
+        description: "Resource type, e.g. WORKLOAD, NODE_POOL, ECS_SERVICE, EC2_INSTANCE_V2"
+      - name: preset
+        required: true
+        description: Preset id from harness list ccm_recommendation_preset
+      - name: account
+        is_multi: true
+        required: true
+        description: "Cloud account as <id> or <id>=<name> (repeatable)"
+    endpoint:
+      method: POST
+      path: /ccm/api/recommendation/preference/cloud-account-override
+      body_fn: ccm_recommendation_account_override_create_body
+      item_expr: '{}'
+      fields_subset: []
+      text_header: "\nCreated the override. List it with: harness list ccm_recommendation_account_override --resource-type <type>\n"
+
+  - command: update ccm_recommendation_account_override
+    verb: update
+    noun: ccm_recommendation_account_override
+    requires_id: true
+    short: "Replace the accounts of an override: harness update ccm_recommendation_account_override <override_id> --account <id>=<name>"
+    long: |
+      Replaces the whole set of cloud accounts on the override, so repeat --account for
+      every account that should remain.
+    handler_type: endpoint
+    flags:
+      - name: account
+        is_multi: true
+        required: true
+        description: "Cloud account as <id> or <id>=<name> (repeatable)"
+    endpoint:
+      method: PUT
+      path: /ccm/api/recommendation/preference/cloud-account-override/{{pathEscape(ctx.id)}}
+      body_fn: ccm_recommendation_account_override_update_body
+      item_expr: '{"uuid": ctx.id}'
+      fields_subset: [id]
+      text_header: "\nUpdated override {{ctx.id}}\n"
+
+  - command: delete ccm_recommendation_account_override
+    verb: delete
+    noun: ccm_recommendation_account_override
+    requires_id: true
+    confirm_mode: prompt
+    short: "Remove an override: harness delete ccm_recommendation_account_override <override_id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /ccm/api/recommendation/preference/cloud-account-override/{{pathEscape(ctx.id)}}
+      item_expr: '{}'
+      fields_subset: []
+      text_header: "\nDeleted override {{ctx.id}}\n"
+
+  - command: get ccm_commitment:coverage
+    verb: get
+    noun: ccm_commitment
+    noun_variant: coverage
+    no_id: true
+    short: "Commitment coverage of compute spend: harness get ccm_commitment:coverage --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
+      connector that has commitment orchestration enabled return empty data.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: cloud-account-id
+        is_multi: true
+        comma_separated: true
+        description: Only these AWS account ids (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/compute_coverage
+      validators_endpoint: [ccm_commitment_window]
+      query_params:
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
+      body_params:
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+      item_expr: it.response
+
+  - command: get ccm_commitment:savings
+    verb: get
+    noun: ccm_commitment
+    noun_variant: savings
+    no_id: true
+    short: "Savings from commitments: harness get ccm_commitment:savings --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
+      connector that has commitment orchestration enabled return empty data.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: cloud-account-id
+        is_multi: true
+        comma_separated: true
+        description: Only these AWS account ids (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/savings
+      validators_endpoint: [ccm_commitment_window]
+      query_params:
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
+      body_params:
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+      item_expr: it.response
+
+  - command: get ccm_commitment:utilisation
+    verb: get
+    noun: ccm_commitment
+    noun_variant: utilisation
+    no_id: true
+    short: "Utilisation of savings plans and reserved instances: harness get ccm_commitment:utilisation --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
+      connector that has commitment orchestration enabled return empty data.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: cloud-account-id
+        is_multi: true
+        comma_separated: true
+        description: Only these AWS account ids (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v1/detail/commitment_utilisation
+      validators_endpoint: [ccm_commitment_window]
+      query_params:
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
+      body_params:
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
+      item_expr: it.response
+
+  - command: get ccm_commitment:analysis
+    verb: get
+    noun: ccm_commitment
+    noun_variant: analysis
+    no_id: true
+    short: "Spend breakdown by commitment type: harness get ccm_commitment:analysis --start-time 2026-11-01 --end-time 2026-11-30"
+    long: |
+      Times are YYYY-MM-DD or RFC 3339 (only the date part is used). Default window: the last 30 days. Accounts without an AWS
+      connector that has commitment orchestration enabled return empty data.
+    handler_type: endpoint
+    flags:
+      - name: start-time
+        description: "Window start, YYYY-MM-DD or RFC 3339. Default: 30 days ago"
+      - name: end-time
+        description: "Window end, YYYY-MM-DD or RFC 3339. Default: today"
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: cloud-account-id
+        is_multi: true
+        comma_separated: true
+        description: Only these AWS account ids (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v2/spend/detail
+      validators_endpoint: [ccm_commitment_window]
+      query_params:
+        start_date: 'flags["start-time"] != "" ? date(flags["start-time"]).Format("2006-01-02") : now().AddDate(0, 0, -30).Format("2006-01-02")'
+        end_date: 'flags["end-time"] != "" ? date(flags["end-time"]).Format("2006-01-02") : now().Format("2006-01-02")'
+      body_params:
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        cloud_account_ids: 'len(flags["cloud-account-id"]) > 0 ? flags["cloud-account-id"] : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+      item_expr: it.response
+
+  - command: get ccm_commitment:estimated_savings
+    verb: get
+    noun: ccm_commitment
+    noun_variant: estimated_savings
+    no_id: true
+    short: "Estimated savings at a target coverage: harness get ccm_commitment:estimated_savings --cloud-account-id <id> --target-coverage 70"
+    long: |
+      Estimates savings if the commitment coverage of one AWS account reached the target
+      percentage (0 to 100). Needs an AWS connector with commitment orchestration enabled.
+    handler_type: endpoint
+    flags:
+      - name: cloud-account-id
+        required: true
+        description: AWS account id to estimate for
+      - name: target-coverage
+        required: true
+        description: Target coverage percentage, 0 to 100
+      - name: service
+        description: "AWS service. Default: Amazon Elastic Compute Cloud - Compute"
+        completion_values: ["Amazon Elastic Compute Cloud - Compute", "Amazon Relational Database Service"]
+      - name: region
+        is_multi: true
+        comma_separated: true
+        description: Only these regions (repeatable or comma-separated)
+      - name: instance-type
+        is_multi: true
+        comma_separated: true
+        description: Only these instance types (repeatable or comma-separated)
+      - name: linked-account
+        is_multi: true
+        comma_separated: true
+        description: Only these linked accounts (repeatable or comma-separated)
+    endpoint:
+      method: POST
+      path: /gateway/lw/co/api/accounts/{{auth.account}}/v2/setup/{{pathEscape(flags["cloud-account-id"])}}/estimated_savings
+      validators_endpoint: [ccm_commitment_coverage]
+      body_params:
+        target_coverage: 'float(flags["target-coverage"])'
+        service: 'flags.service != "" ? flags.service : "Amazon Elastic Compute Cloud - Compute"'
+        regions: 'len(flags.region) > 0 ? flags.region : nil'
+        instance_types: 'len(flags["instance-type"]) > 0 ? flags["instance-type"] : nil'
+        linked_accounts: 'len(flags["linked-account"]) > 0 ? flags["linked-account"] : nil'
+      item_expr: it.response
+
+  - command: list ai_budget
+    verb: list
+    noun: ai_budget
+    short: "List AI budgets: harness list ai_budget --search <text> --folder <folder_id>"
+    handler_type: endpoint
+    flags:
+      - name: search
+        description: Only budgets whose name contains this text
+      - name: folder
+        description: Only budgets in this folder id
+      - name: sort
+        description: Field to sort by (default name)
+      - name: order
+        description: "Sort direction: ASC, DESC"
+        completion_values: [ASC, DESC]
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/list
+      body_params:
+        query: 'flags.search != "" ? flags.search : nil'
+        sort: 'flags.sort != "" || flags.order != "" ? {"field": flags.sort != "" ? flags.sort : "name", "type": flags.order != "" ? flags.order : "ASC"} : nil'
+        filters: 'flags.folder != "" ? [{"field": "folder_id", "operator": "equals", "values": [flags.folder]}] : nil'
+      items_expr: it.response.items
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_params_in: body
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 10
+        page_size_max: 100
+        total_expr: it.response.total
+      columns: [id, name, period, amount, mode, subjects, pending_requests]
+
+  - command: get ai_budget
+    verb: get
+    noun: ai_budget
+    short: "Show an AI budget: harness get ai_budget <budget_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.id)}}
+      item_expr: it.response
+      fields_subset: [id, name, period, amount, mode, subjects, created_at, updated_at]
+
+  - command: get ai_budget:overview
+    verb: get
+    noun: ai_budget
+    noun_variant: overview
+    fields_noun: ai_budget_overview
+    short: "Show usage against an AI budget: harness get ai_budget:overview <budget_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.id)}}/overview
+      item_expr: it.response
+
+  - command: list ai_budget:mine
+    verb: list
+    noun: ai_budget
+    noun_variant: mine
+    fields_noun: ai_budget_consumption
+    short: "List the AI budgets that apply to you: harness list ai_budget:mine"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/me/budgets
+      items_expr: it.response.budgets
+      paging:
+        paging_strategy: flat_list
+      columns: [id, name, period, amount, spend, spend_percent, state]
+
+  - command: delete ai_budget
+    verb: delete
+    noun: ai_budget
+    confirm_mode: prompt
+    short: "Delete an AI budget: harness delete ai_budget <budget_id>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.id)}}
+      item_expr: it
+      text_header: "\nDeleted AI budget {{ctx.id}}\n"
+
+  - command: create ai_budget
+    verb: create
+    noun: ai_budget
+    short: "Create an AI budget from a file: harness create ai_budget -f budget.yaml"
+    long: |
+      The file is JSON or YAML in one of two shapes:
+        rawYaml: <the budget document as a YAML string>
+        policy:  {name, beginsAt, subjects: {account, users, userGroups, perspective, costCategory, exclude},
+                  spec: {type: budget-cap, amount, mode, period, evaluationSchedule, actions, approvals, approvalSettings}}
+      Add folderId next to either to place the budget in a folder.
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies
+      file_body: required
+      item_expr: it.response
+      text_header: "\nCreated AI budget\n"
+      fields_subset: [id, name, period, amount, mode, subjects, created_at, updated_at]
+
+  - command: update ai_budget
+    verb: update
+    noun: ai_budget
+    requires_id: true
+    short: "Replace an AI budget from a file: harness update ai_budget <budget_id> -f budget.yaml"
+    long: |
+      The file replaces the whole budget, so include every field, not just the changes.
+      It has the same shape as for create ai_budget.
+    handler_type: endpoint
+    endpoint:
+      method: PUT
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.id)}}
+      file_body: required
+      item_expr: it.response
+      text_header: "\nUpdated AI budget {{ctx.id}}\n"
+      fields_subset: [id, name, period, amount, mode, subjects, created_at, updated_at]
+
+  - command: list ai_budget_override_request
+    verb: list
+    noun: ai_budget_override_request
+    short: "List your own override requests: harness list ai_budget_override_request --status pending"
+    flags:
+      - name: status
+        description: Only requests with this status, for example pending
+      - name: sort
+        description: Field to sort by, for example created_at
+      - name: order
+        description: "Sort direction: ASC, DESC"
+        completion_values: [ASC, DESC]
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/me/budgets/override/requests
+      body_params:
+        sort: 'flags.sort != "" || flags.order != "" ? {"field": flags.sort != "" ? flags.sort : "created_at", "type": flags.order != "" ? flags.order : "DESC"} : nil'
+        filters: 'flags.status != "" ? [{"field": "status", "operator": "equals", "values": [flags.status]}] : nil'
+      items_expr: it.response.items
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_params_in: body
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 10
+        page_size_max: 100
+        total_expr: it.response.total
+      columns: [id, budget_id, status, requested_amount, approved_amount, reason, created_at]
+
+  - command: list ai_budget_override_request:inbox
+    verb: list
+    noun: ai_budget_override_request
+    noun_variant: inbox
+    requires_parentid: true
+    parentid_label: budget_id
+    short: "List the override requests waiting on a budget: harness list ai_budget_override_request:inbox <budget_id> --status pending"
+    flags:
+      - name: status
+        description: Only requests with this status, for example pending
+      - name: sort
+        description: Field to sort by, for example created_at
+      - name: order
+        description: "Sort direction: ASC, DESC"
+        completion_values: [ASC, DESC]
+    handler_type: endpoint
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.parentId)}}/override/requests
+      body_params:
+        sort: 'flags.sort != "" || flags.order != "" ? {"field": flags.sort != "" ? flags.sort : "created_at", "type": flags.order != "" ? flags.order : "DESC"} : nil'
+        filters: 'flags.status != "" ? [{"field": "status", "operator": "equals", "values": [flags.status]}] : nil'
+      items_expr: concat(it.response.requests ?? [], it.response.history ?? [])
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_params_in: body
+        page_index_param: page
+        page_size_param: limit
+        page_size_default: 10
+        page_size_max: 100
+        total_expr: len(it.response.requests ?? []) + (it.response.total ?? 0)
+      columns: [id, budget_id, status, requested_amount, approved_amount, reason, created_at]
+
+  - command: get ai_budget_override_request
+    verb: get
+    noun: ai_budget_override_request
+    id_formats: ["<budget_id>/<request_id>"]
+    short: "Show an override request: harness get ai_budget_override_request <budget_id>/<request_id>"
+    handler_type: endpoint
+    endpoint:
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.ids.budget_id)}}/override/requests/{{pathEscape(ctx.ids.request_id)}}
+      item_expr: it.response
+
+  - command: create ai_budget_override_request
+    verb: create
+    noun: ai_budget_override_request
+    fields_noun: ai_budget_override_result
+    requires_id: true
+    id_formats: ["<budget_id>"]
+    short: "Ask for a higher ceiling on one of your budgets: harness create ai_budget_override_request <budget_id> --amount 100 --reason <text>"
+    long: |
+      <budget_id> is a budget that applies to you; see harness list ai_budget:mine.
+    handler_type: endpoint
+    flags:
+      - name: amount
+        required: true
+        description: The ceiling you are asking for
+      - name: reason
+        required: true
+        description: Business justification
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/me/budgets/override/request
+      validators_endpoint: [ccm_ai_budget_amounts]
+      body_params:
+        policy_id: ctx.ids.budget_id
+        amount: float(flags.amount)
+        reason: flags.reason
+      item_expr: it.response
+
+  - command: execute ai_budget_override_request:approve
+    verb: execute
+    noun: ai_budget_override_request
+    noun_variant: approve
+    id_formats: ["<budget_id>/<request_id>"]
+    short: "Approve an override request: harness execute ai_budget_override_request:approve <budget_id>/<request_id> --approved-amount 100"
+    long: |
+      Without --approved-amount the amount that was asked for is approved.
+    handler_type: workflow
+    workflow_id: ccm_ai_budget_approve
+    flags:
+      - name: approved-amount
+        description: Ceiling to grant, when different from the amount requested
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.ids.budget_id)}}/override/requests/review
+      validators_endpoint: [ccm_ai_budget_amounts]
+      body_params:
+        items: 'flags["approved-amount"] != "" ? [{"request_id": ctx.ids.request_id, "action": "approve", "approved_amount": float(flags["approved-amount"])}] : [{"request_id": ctx.ids.request_id, "action": "approve"}]'
+      item_expr: 'it.response.results[0].request ?? it.response.results[0]'
+      text_header: "\nReviewed override request {{ctx.ids.request_id}}\n"
+
+  - command: execute ai_budget_override_request:reject
+    verb: execute
+    noun: ai_budget_override_request
+    noun_variant: reject
+    id_formats: ["<budget_id>/<request_id>"]
+    short: "Reject an override request: harness execute ai_budget_override_request:reject <budget_id>/<request_id>"
+    handler_type: workflow
+    workflow_id: ccm_ai_budget_reject
+    endpoint:
+      method: POST
+      path: /gateway/lw/api/accounts/{{auth.account}}/ai-governance/policies/{{pathEscape(ctx.ids.budget_id)}}/override/requests/review
+      body_params:
+        items: '[{"request_id": ctx.ids.request_id, "action": "reject"}]'
+      item_expr: 'it.response.results[0].request ?? it.response.results[0]'
+      text_header: "\nReviewed override request {{ctx.ids.request_id}}\n"

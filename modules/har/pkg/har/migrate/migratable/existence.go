@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
@@ -12,17 +13,20 @@ import (
 	"github.com/harness/cli/modules/har/pkg/har/migrate/types"
 )
 
-var existenceCheckBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
+// existenceCheckBackoff is the base wait before each retry: exponential, with up to 50% jitter added
+// when used so parallel checks do not retry in step. Jitter only lengthens a wait, never shortens it.
+var existenceCheckBackoff = []time.Duration{2 * time.Second, 4 * time.Second}
 
 // checkExistsWithRetry retries a destination existence check. A returned error means
 // existence is unknown: callers must record a failure rather than upload, because a
 // re-upload silently overwrites the destination artifact.
 func checkExistsWithRetry[T any](ctx context.Context, logger zerolog.Logger, check func() (T, error)) (T, error) {
 	result, err := check()
-	for _, wait := range existenceCheckBackoff {
+	for _, base := range existenceCheckBackoff {
 		if err == nil || isPermanentCheckError(err) {
 			return result, err
 		}
+		wait := base + rand.N(base/2+1)
 		logger.Warn().Err(err).Msgf("Destination existence check failed, retrying in %s", wait)
 		select {
 		case <-ctx.Done():

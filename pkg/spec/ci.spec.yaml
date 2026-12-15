@@ -25,7 +25,7 @@ help_text: |
 
   A **coverage** report is parsed from local Go/LCOV/JaCoCo/Clover/
   Cobertura/Coveralls files. `execute coverage:analyze` prints a local
-  summary; `execute coverage:upload` sends it to the Harness coverage
+  summary; `push coverage` sends it to the Harness coverage
   service; `execute coverage:wait_until` polls and gates on a threshold.
 
   A **pipeline_artifact** is a generic build artifact pushed to or pulled from
@@ -35,7 +35,7 @@ help_text: |
   running inside a pipeline step — auth is resolved from CI-injected env
   vars only, with no profile fallback.
 
-  `coverage:upload`/`wait_until` need auth too, resolved from CI-injected
+  `push coverage` and `execute coverage:wait_until` need auth too, resolved from CI-injected
   env vars inside a pipeline step or the active CLI profile outside one;
   everything else needs none.
 
@@ -246,10 +246,9 @@ commands:
       - name: head
         description: "Head revision for patch coverage (optional, defaults to current HEAD)"
 
-  - command: execute coverage:upload
-    verb: execute
+  - command: push coverage
+    verb: push
     noun: coverage
-    noun_variant: upload
     short: "Upload a coverage report to Harness"
     long: |
       Parse local coverage report file(s) and upload them to the Harness
@@ -262,9 +261,9 @@ commands:
       request) and can be overridden with the matching flag.
 
       Examples:
-        harness execute coverage:upload --file coverage.out
-        harness execute coverage:upload --file coverage.out --base origin/main
-        harness execute coverage:upload --file coverage.out --target-scope myAccount/myOrg/myProject
+        harness push coverage --file coverage.out
+        harness push coverage --file coverage.out --base origin/main
+        harness push coverage --file coverage.out --target-scope myAccount/myOrg/myProject
     no_id: true
     has_args: true
     pipeline_auth:

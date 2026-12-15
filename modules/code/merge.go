@@ -44,5 +44,7 @@ func mergePRBodyFn(ctx *cmdctx.Ctx) (any, error) {
 		"method":               cmdctx.GetString(ctx.FlagValues, "method"),
 		"delete_source_branch": cmdctx.GetBool(ctx.FlagValues, "delete-branch"),
 		"dry_run":              cmdctx.GetBool(ctx.FlagValues, "dry-run"),
+		"title":                cmdctx.GetString(ctx.FlagValues, "title"),
+		"message":              cmdctx.GetString(ctx.FlagValues, "message"),
 	}, nil
 }

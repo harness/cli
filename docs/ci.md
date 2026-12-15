@@ -165,14 +165,14 @@ harness execute coverage:analyze --patch --base origin/main
 | `--patch` | Show patch coverage for changed lines only (requires `--base`) |
 | `--base` / `--head` | Revisions to diff for patch coverage |
 
-### `harness execute coverage:upload`
+### `harness push coverage`
 
 Parses local coverage report file(s) and uploads them to the Harness coverage service: registers the repository if needed, resolves exclude settings (coverage repository settings override `--exclude`), encodes each file, and uploads via a presigned URL. Most identifying fields (account, SCM provider/owner/identifier/commit/branch, pipeline, execution, pull request) are auto-detected from the CI environment and can be overridden.
 
 ```
-harness execute coverage:upload --file coverage.out
-harness execute coverage:upload --file coverage.out --base origin/main
-harness execute coverage:upload --file coverage.out --target-scope <account>/<org>/<project>
+harness push coverage --file coverage.out
+harness push coverage --file coverage.out --base origin/main
+harness push coverage --file coverage.out --target-scope <account>/<org>/<project>
 ```
 
 Auth: `pipeline_auth` resolves `HARNESS_COVERAGE_SERVICE_TOKEN` / `HARNESS_COVERAGE_SERVICE_ENDPOINT` inside a pipeline step.
@@ -188,7 +188,7 @@ harness execute coverage:wait_until --patch-gt 80
 harness execute coverage:wait_until --gt 70 --patch-gte 80
 ```
 
-`--wait-timeout` (default `5m`) is this command's own polling timeout, distinct from the global `--timeout` flag (which hard-kills the whole process). `--interval` (default `10s`) controls poll frequency. Account/execution auto-detect from the CI environment the same way as `coverage:upload`.
+`--wait-timeout` (default `5m`) is this command's own polling timeout, distinct from the global `--timeout` flag (which hard-kills the whole process). `--interval` (default `10s`) controls poll frequency. Account/execution auto-detect from the CI environment the same way as `push coverage`.
 
 ---
 
@@ -198,7 +198,7 @@ harness execute coverage:wait_until --gt 70 --patch-gte 80
 
 ### Auth
 
-Both commands require running inside a Harness pipeline step and reject any other auth source. Auth is resolved from `HARNESS_HAR_TOKEN` (token) and `HARNESS_HAR_URL` (registry base URL), sent as `Authorization: CIManager <token>`. Unlike `coverage:upload`/`coverage:wait_until`, there is deliberately **no fallback to the active CLI profile** — running either command outside a pipeline step (no `HARNESS_PIPELINE_ID`) fails fast with an error instead of silently authenticating with the profile's PAT.
+Both commands require running inside a Harness pipeline step and reject any other auth source. Auth is resolved from `HARNESS_HAR_TOKEN` (token) and `HARNESS_HAR_URL` (registry base URL), sent as `Authorization: CIManager <token>`. Unlike `push coverage`/`execute coverage:wait_until`, there is deliberately **no fallback to the active CLI profile** — running either command outside a pipeline step (no `HARNESS_PIPELINE_ID`) fails fast with an error instead of silently authenticating with the profile's PAT.
 
 ### Artifact identity
 

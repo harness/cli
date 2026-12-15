@@ -223,6 +223,59 @@ nouns:
         expr: it.createdAt ?? ""
       - id: key
         expr: it.key ?? ""
+  - noun: impression
+    short_desc: A raw Harness FME impression (one feature flag evaluation, read-only).
+    noun_aliases: [impressions]
+    fields:
+      - id: key
+        expr: it.key
+      - id: treatment
+        expr: it.treatment
+      - id: label
+        expr: it.label ?? ""
+      - id: evaluated_at
+        label: Evaluated At
+        expr: it.evaluatedAt
+      - id: received_at
+        label: Received At
+        expr: it.receivedAt
+      - id: bucketing_key
+        label: Bucketing Key
+        expr: it.bucketingKey ?? ""
+      - id: change_number
+        label: Change Number
+        expr: string(it.changeNumber)
+      - id: sdk
+        expr: (it.sdk ?? "") + " " + (it.sdkVersion ?? "")
+      - id: machine_name
+        label: Machine Name
+        expr: it.machineName ?? ""
+
+  - noun: event
+    short_desc: A raw Harness FME tracked event (read-only).
+    noun_aliases: [events]
+    fields:
+      - id: key
+        expr: it.key
+      - id: event_type
+        label: Event Type
+        expr: it.eventTypeId
+      - id: traffic_type
+        label: Traffic Type
+        expr: it.trafficType.name ?? ""
+      - id: value
+        expr: string(it.value ?? "")
+      - id: tracked_at
+        label: Tracked At
+        expr: it.trackedAt
+      - id: received_at
+        label: Received At
+        expr: it.receivedAt
+      - id: sdk
+        expr: (it.sdk ?? "") + " " + (it.sdkVersion ?? "")
+      - id: machine_name
+        label: Machine Name
+        expr: it.machineName ?? ""
 
   - noun: rollout_status
     short_desc: Harness FME rollout status (read-only lookup).
@@ -466,6 +519,9 @@ nouns:
       - id: resource_type
         label: Resource Type
         expr: it.resourceType
+      - id: operation_type
+        label: Operation Type
+        expr: it.operationType ?? ""
       - id: resource
         expr: it.resourceName ?? it.resourceId
       - id: resource_id
@@ -482,7 +538,17 @@ nouns:
       - id: submitter
         expr: it.createdBy?.name ?? it.createdBy?.email ?? it.createdBy?.id ?? ""
       - id: approvers
-        expr: 'join(map(it.approvalConfig?.approvers ?? [], {#.name ?? #.email ?? #.id}), ", ")'
+        expr: 'join(map(it.approvalConfig?.approvers ?? [], {(#.name ?? #.email ?? #.id) + (#.status != nil ? " (" + #.status + ")" : "")}), ", ")'
+      - id: reviewed_by
+        label: Reviewed By
+        expr: it.approvalConfig?.reviewedBy?.name ?? it.approvalConfig?.reviewedBy?.email ?? it.approvalConfig?.reviewedBy?.id ?? ""
+      - id: reviewed_at
+        label: Reviewed At
+        expr: it.approvalConfig?.reviewedAt ?? ""
+      - id: review_comment
+        label: Review Comment
+        expr: it.approvalConfig?.comment ?? ""
+        width_max: 60
       - id: comment
         expr: it.comment ?? ""
         width_max: 60
@@ -494,6 +560,15 @@ nouns:
         expr: it.createdAt ?? ""
       - id: modified
         expr: it.modifiedAt ?? ""
+      - id: published_at
+        label: Published At
+        expr: it.publishedAt ?? ""
+      - id: applied_by
+        label: Applied By
+        expr: it.publishedMetadata?.appliedBy?.name ?? it.publishedMetadata?.appliedBy?.email ?? it.publishedMetadata?.appliedBy?.id ?? ""
+      - id: changes
+        expr: 'join(map(it.diff?.changes ?? [], {#.type + " " + #.path}), ", ")'
+        width_max: 80
 
 commands:
   # ── feature_flag ─────────────────────────────────────────────────────────────
@@ -1618,6 +1693,100 @@ commands:
       item_expr: it
       yaml_pick_expr: it
 
+  # ── impression / event (raw data) ────────────────────────────────────────────
+  # Newest first, no server-side pagination. The window defaults to the last hour, spans
+  # at most 24h, and must end within the last 7 days. There is no server-side paging: a
+  # response with hasMore=true means narrow the window or filters. The API has no cursor;
+  # next_cursor_expr is always empty, so each list is one request, and cursor paging only
+  # sends the wanted item count as the API's limit (max 500).
+  # Both endpoints share a 60 requests/minute per-account rate limit.
+
+  - command: list impression
+    verb: list
+    noun: impression
+    short: "List raw impressions for a feature flag: harness list impression --flag <name> --env <environment-id>"
+    handler_type: endpoint
+    flags:
+      - name: flag
+        description: Feature flag name (required)
+        required: true
+      - name: env
+        description: Environment identifier (required)
+        required: true
+      - name: start-time
+        description: Window start, ISO-8601 (default end-time minus 1h)
+      - name: end-time
+        description: Window end, ISO-8601 (default now)
+      - name: key
+        description: Filter by a single key
+      - name: treatment
+        description: Filter by a single treatment (repeatable in the API; the CLI sends one value)
+    endpoint:
+      path: /fme/api/v4/impressions
+      items_expr: it.data
+      item_item_expr: it
+      get_id_expr: "-"
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        feature_flag_name: flags.flag
+        environment_id: flags.env
+        start_time: flags["start-time"]
+        end_time: flags["end-time"]
+        key: flags.key
+        treatment: flags.treatment
+      paging:
+        paging_strategy: cursor
+        page_size_param: limit
+        page_size_max: 500
+        cursor_param: cursor
+        next_cursor_expr: '""'
+      columns: [key, treatment, label, evaluated_at, received_at, sdk]
+
+  - command: list event
+    verb: list
+    noun: event
+    short: "List raw tracked events for an event type: harness list event --event-type <id> --env <environment-id>"
+    handler_type: endpoint
+    flags:
+      - name: event-type
+        description: Event type id (required)
+        required: true
+      - name: env
+        description: Environment identifier (required)
+        required: true
+      - name: start-time
+        description: Window start, ISO-8601 (default end-time minus 1h)
+      - name: end-time
+        description: Window end, ISO-8601 (default now)
+      - name: key
+        description: Filter by a single key
+      - name: traffic-type
+        description: Filter by traffic type name
+    endpoint:
+      path: /fme/api/v4/events
+      items_expr: it.data
+      item_item_expr: it
+      get_id_expr: "-"
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        event_type_id: flags["event-type"]
+        environment_id: flags.env
+        start_time: flags["start-time"]
+        end_time: flags["end-time"]
+        key: flags.key
+        traffic_type: flags["traffic-type"]
+      paging:
+        paging_strategy: cursor
+        page_size_param: limit
+        page_size_max: 500
+        cursor_param: cursor
+        next_cursor_expr: '""'
+      columns: [key, event_type, traffic_type, value, tracked_at, received_at]
+
   # ── traffic_type ──────────────────────────────────────────────────────────────
 
   - command: list sdk_api_key
@@ -2115,13 +2284,13 @@ commands:
     handler_type: endpoint
     fields_noun: experiment_summary
     endpoint:
-      path: /fme/api/v4/experiments/{{ctx.id}}/summary
+      path: /fme/api/v4/experiments/{{ctx.id}}
       query_params:
         account_id: auth.account
         organization_identifier: auth.org
         project_identifier: auth.project
-      item_expr: it
-      yaml_pick_expr: it
+      item_expr: it.summary
+      yaml_pick_expr: it.summary
 
   # ── change_request ───────────────────────────────────────────────────────────
 
@@ -2172,4 +2341,106 @@ commands:
         page_size_max: 100
         total_expr: it.totalCount
         countable: true
-      columns: [id, resource, resource_type, status, environment, submitter, created]
+      columns: [id, resource, resource_type, operation_type, status, environment, submitter, created]
+
+  - command: get change_request
+    verb: get
+    noun: change_request
+    short: "Get a change request: harness get change_request <id>"
+    handler_type: endpoint
+    endpoint:
+      path: /fme/api/v4/change-requests/{{ctx.id}}
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+      item_expr: it
+      yaml_pick_expr: it
+
+  - command: create change_request
+    verb: create
+    noun: change_request
+    short: "Submit a change request: harness create change_request --env <env-id> -f cr.json (resourceType, operationType, resourceName, title, comment, approvers; change is required for CREATE/UPDATE and omitted for DELETE/KILL/RESTORE). With no approval gate, the change applies immediately."
+    handler_type: endpoint
+    flags:
+      - name: env
+        description: Environment identifier (required)
+        required: true
+    endpoint:
+      method: POST
+      file_body: required
+      path: /fme/api/v4/change-requests
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        environment_id: flags.env
+      item_expr: it
+      text_header: "\nSubmitted change request {{it.id}} ({{it.status}}, governance {{it.governance.status}}) in {{flags.env}}\n"
+
+  - command: execute change_request:approve
+    verb: execute
+    noun: change_request
+    noun_variant: approve
+    confirm_mode: prompt
+    short: "Approve a change request and apply its change, including a DELETE: harness execute cr:approve <id> [--comment <text>]"
+    handler_type: endpoint
+    fields_noun: change_request
+    flags:
+      - name: comment
+        description: Comment recorded with the approval (max 480 characters)
+    endpoint:
+      method: POST
+      path: /fme/api/v4/change-requests/{{ctx.id}}/approve
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+      body_params:
+        comment: 'flags.comment != "" ? flags.comment : nil'
+      item_expr: it
+      text_header: "\nApproved change request {{ctx.id}} ({{it.status}})\n"
+
+  - command: execute change_request:reject
+    verb: execute
+    noun: change_request
+    noun_variant: reject
+    short: "Reject a change request: harness execute cr:reject <id> [--comment <text>]"
+    handler_type: endpoint
+    fields_noun: change_request
+    flags:
+      - name: comment
+        description: Comment recorded with the rejection (max 480 characters)
+    endpoint:
+      method: POST
+      path: /fme/api/v4/change-requests/{{ctx.id}}/reject
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+      body_params:
+        comment: 'flags.comment != "" ? flags.comment : nil'
+      item_expr: it
+      text_header: "\nRejected change request {{ctx.id}} ({{it.status}})\n"
+
+  - command: execute change_request:withdraw
+    verb: execute
+    noun: change_request
+    noun_variant: withdraw
+    short: "Withdraw a change request: harness execute cr:withdraw <id> [--comment <text>]"
+    handler_type: endpoint
+    fields_noun: change_request
+    flags:
+      - name: comment
+        description: Comment recorded with the withdrawal (max 480 characters)
+    endpoint:
+      method: POST
+      path: /fme/api/v4/change-requests/{{ctx.id}}/withdraw
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+      body_params:
+        comment: 'flags.comment != "" ? flags.comment : nil'
+      item_expr: it
+      text_header: "\nWithdrew change request {{ctx.id}} ({{it.status}})\n"
