@@ -103,6 +103,22 @@ func TestParseIdFormatsRejects(t *testing.T) {
 	}
 }
 
+func TestParseIdEmptyParts(t *testing.T) {
+	formats := mustFormats(t, "<repo>/<branch...>", "<repo>")
+	for _, in := range []string{"repo/", "/main", "repo//main", "repo/a//b", "repo/a/"} {
+		if _, err := ParseId(formats, in); err == nil || !strings.Contains(err.Error(), "empty part") {
+			t.Errorf("ParseId(%q) err = %v, want empty part error", in, err)
+		}
+	}
+	p, err := ParseId(formats, `["repo",""]`)
+	if err != nil {
+		t.Fatalf("JSON form with empty part rejected: %v", err)
+	}
+	if !reflect.DeepEqual(p.Values, []string{"repo", ""}) {
+		t.Errorf("Values = %v, want [repo \"\"]", p.Values)
+	}
+}
+
 func TestIdJoinRoundTrip(t *testing.T) {
 	tests := []struct {
 		formats   []string
