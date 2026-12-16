@@ -2697,3 +2697,45 @@ func TestRunEndpoint_NotFoundExpr(t *testing.T) {
 		})
 	}
 }
+
+func TestRunEndpoint_FailExpr(t *testing.T) {
+	const denied = `it.governanceMetadata.deny == true ? it.governanceMetadata.message : nil`
+	tests := []struct {
+		name    string
+		resp    string
+		expr    string
+		wantErr string
+		wantOut string
+	}{
+		{name: "deny_surfaces_message", resp: `{"secret":null,"governanceMetadata":{"deny":true,"message":"secret is missing Owner tag"}}`, expr: denied, wantErr: "secret is missing Owner tag"},
+		{name: "allowed_renders", resp: `{"secret":{"identifier":"s1"},"governanceMetadata":{"deny":false}}`, expr: denied, wantOut: "s1"},
+		{name: "empty_string_is_success", resp: `{"secret":{"identifier":"s1"}}`, expr: `""`, wantOut: "s1"},
+		{name: "unset_keeps_silent_exit", resp: `{"secret":null}`},
+		{name: "failing_expr_is_reported", resp: `{"secret":null}`, expr: `len(it.secret) > 0 ? "x" : nil`, wantErr: "fail_expr:"},
+		{name: "non_string_expr", resp: `{"secret":null}`, expr: `true`, wantErr: "want string"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := captureServer(t, tc.resp)
+			ctx := testCtx(srv.URL, nil)
+			ctx.Noun, ctx.Id = "secret", "s1"
+			out := outFile(t)
+			ctx.FormatFlags.OutFile = out
+			ep := &spec.EndpointSpec{Path: "/x", Method: "POST", ItemExpr: "it.secret", FailExpr: tc.expr}
+
+			_, err := RunEndpoint(ctx, ep)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantOut != "" && !strings.Contains(readOut(t, out), tc.wantOut) {
+				t.Errorf("output %q missing %q", readOut(t, out), tc.wantOut)
+			}
+		})
+	}
+}
