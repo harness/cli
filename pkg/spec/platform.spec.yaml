@@ -1567,7 +1567,7 @@ commands:
       create_body_wrap: secret
       fail_expr: >-
         it.data?.governanceMetadata?.deny == true
-        ? coalesce(it.data.governanceMetadata.message, join(flatten(map(it.data.governanceMetadata.details ?? [], {.denyMessages ?? []})), "; "), "governance policy denied the create")
+        ? coalesce(it.data.governanceMetadata.message, join(flatten(map(it.data.governanceMetadata.details ?? [], {map(.policyMetadata ?? [], {.denyMessages ?? []})})), "; "), "governance policy denied the create")
         : nil
       query_params:
         accountIdentifier: auth.account
