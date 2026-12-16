@@ -29,9 +29,6 @@ func pullArtifactHandler(ctx *cmdctx.Ctx) error {
 	if ctx.Auth != nil && ctx.Auth.AuthType == auth.AuthTypeSSO {
 		return pullFileSSO(ctx, nil)
 	}
-	if cmdctx.GetBool(ctx.FlagValues, "sso-scoped-token") {
-		return fmt.Errorf("--sso-scoped-token requires an SSO profile")
-	}
 	if err := resolvePackageHost(ctx); err != nil {
 		return err
 	}

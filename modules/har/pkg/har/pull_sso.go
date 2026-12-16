@@ -23,7 +23,6 @@ import (
 
 	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
-	"github.com/harness/cli/v3/pkg/hbase"
 )
 
 type ssoFileSelector struct {
@@ -74,10 +73,6 @@ func pullFileSSO(ctx *cmdctx.Ctx, transport http.RoundTripper) error {
 	if err != nil {
 		return err
 	}
-	scoped := cmdctx.GetBool(ctx.FlagValues, "sso-scoped-token")
-	if scoped && s.kind != "" && s.kind != "generic" {
-		return errors.New("--sso-scoped-token only supports Generic packages")
-	}
 	if len(ctx.Args) != 1 {
 		return errors.New("pull artifact requires one destination directory")
 	}
@@ -93,9 +88,6 @@ func pullFileSSO(ctx *cmdctx.Ctx, transport http.RoundTripper) error {
 		if id != "" && (!validSSOPath(id) || strings.Contains(id, "/")) {
 			return errors.New("invalid SSO scope")
 		}
-	}
-	if scoped && a.APIUrl != pullGateway {
-		return errors.New("--sso-scoped-token requires the Harness SaaS SSO gateway")
 	}
 	base, err := url.Parse(a.APIUrl)
 	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
@@ -114,35 +106,7 @@ func pullFileSSO(ctx *cmdctx.Ctx, transport http.RoundTripper) error {
 	hc.CheckRedirect = ssoStorageRedirect
 	// Only the caller's leaf filename is used on disk. Remote subdirectories
 	// never become local paths, even if the destination contains symlinks.
-	out := filepath.Join(dest, path.Base(s.filename))
-	digest, err := ssoDigest(file)
-	if err != nil {
-		return err
-	}
-	if scoped {
-		if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("expected an unused destination path %q", out)
-		}
-		// The package endpoint accepts a registry token. The CLI JWT stays
-		// on the gateway for metadata, issuance, verification and revocation.
-		hc.Timeout = 5 * time.Minute
-		return withSSOPullToken(ctx.Context, a, s.registry, transport, func(token string) error {
-			return downloadScopedFile(ctx, hc, a.AccountID, s.registry, file.Path, token, out, digest)
-		})
-	}
-	q := url.Values{
-		"routingId":           {a.AccountID},
-		"account_identifier":  {a.AccountID},
-		"registry_identifier": {s.registry},
-		"path":                {file.Path},
-	}
-	// The gateway takes the canonical path as a query value and a flattened display name.
-	filename := url.PathEscape(strings.ReplaceAll(file.Name, "/", "_"))
-	req, err := ssoFilesRequest(ctx, a, "v2/files/"+filename, q)
-	if err != nil {
-		return err
-	}
-	return downloadSSOFile(hc, req, out, digest)
+	return downloadSSOFile(ctx, hc, a, s.registry, file, filepath.Join(dest, path.Base(s.filename)))
 }
 
 type ssoFile struct {
@@ -303,13 +267,12 @@ func findSSOFile(ctx *cmdctx.Ctx, hc *http.Client, a *auth.ResolvedAuth, s ssoFi
 
 var ssoStorageS3Host = regexp.MustCompile(`^([a-z0-9.-]+\.)?s3([.-][a-z0-9-]+)?\.amazonaws\.com$`)
 
-// The API gateway uses 302 and the Generic package endpoint uses 307.
-// Only follow one signed HTTPS storage redirect, stripping all CLI headers.
+// A 302 may point to signed storage. Allow one HTTPS hop with no CLI headers.
+// Do not include signed URLs in logs or returned network errors.
 func ssoStorageRedirect(req *http.Request, via []*http.Request) error {
 	u := req.URL
 	host := strings.ToLower(u.Hostname())
-	if len(via) != 1 || req.Response == nil ||
-		(req.Response.StatusCode != http.StatusFound && req.Response.StatusCode != http.StatusTemporaryRedirect) ||
+	if len(via) != 1 || req.Response == nil || req.Response.StatusCode != http.StatusFound ||
 		u.Scheme != "https" || u.User != nil || u.Fragment != "" || (u.Port() != "" && u.Port() != "443") {
 		return http.ErrUseLastResponse
 	}
@@ -325,44 +288,37 @@ func ssoStorageRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-func ssoDigest(f ssoFile) (string, error) {
+func downloadSSOFile(ctx *cmdctx.Ctx, hc *http.Client, a *auth.ResolvedAuth, registry string, f ssoFile, out string) error {
 	var expected string
 	for _, checksum := range f.Checksums {
 		algorithm, digest, ok := strings.Cut(checksum, ":")
 		if ok && strings.EqualFold(strings.TrimSpace(algorithm), "SHA-256") {
 			if expected != "" || strings.TrimSpace(digest) == "" {
-				return "", errors.New("missing or ambiguous SHA-256 digest")
+				return errors.New("missing or ambiguous SHA-256 digest")
 			}
 			expected = strings.TrimSpace(digest)
 		}
 	}
 	if sum, err := hex.DecodeString(expected); err != nil || len(sum) != sha256.Size {
-		return "", errors.New("registry did not supply a valid SHA-256 digest")
+		return errors.New("registry did not supply a valid SHA-256 digest")
 	}
-	return expected, nil
-}
-
-func downloadScopedFile(ctx *cmdctx.Ctx, hc *http.Client, account, registry, filePath, token, out, digest string) error {
-	subpath := registry + "/files/" + strings.TrimPrefix(filePath, "/")
-	endpoint, err := buildPkgURL(hbase.DefaultRegistryURL, account, subpath)
+	// Same path-based download as the registry UI. Preserve the original path
+	// including its leading slash, and encode it as a single query value.
+	q := url.Values{
+		"routingId":           {a.AccountID},
+		"account_identifier":  {a.AccountID},
+		"registry_identifier": {registry},
+		"path":                {f.Path},
+	}
+	// Match the registry UI's display filename. The path query remains exact.
+	req, err := ssoFilesRequest(ctx, a, "v2/files/"+url.PathEscape(strings.ReplaceAll(f.Name, "/", "_")), q)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx.Context, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("x-api-key", token)
-	auth.SetAccountHeader(req, account)
-	req.Header.Set("Accept-Encoding", "identity")
-	return downloadSSOFile(hc, req, out, digest)
-}
-
-func downloadSSOFile(hc *http.Client, req *http.Request, out, expected string) error {
 	resp, err := hc.Do(req)
 	if err != nil {
-		if req.Context().Err() != nil {
-			return req.Context().Err()
+		if ctx.Context.Err() != nil {
+			return ctx.Context.Err()
 		}
 		return errors.New("SSO file download failed during transport")
 	}
