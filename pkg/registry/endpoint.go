@@ -6,6 +6,7 @@ package registry
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -342,6 +343,9 @@ func RunEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (any, error) {
 	if err := checkNotFound(ctx, ep, result, exprEnv); err != nil {
 		return nil, err
 	}
+	if err := checkFail(ep, result, exprEnv); err != nil {
+		return nil, err
+	}
 
 	// list_transform_fn is checked before the nil-result guard: a command that declares it
 	// is unconditionally list-shaped, so even a nil/empty response must
@@ -446,6 +450,27 @@ func checkNotFound(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, result any, exprEnv m
 		return fmt.Errorf("%s not found", ctx.Noun)
 	}
 	return fmt.Errorf("%s %s not found", ctx.Noun, ctx.Id)
+}
+
+func checkFail(ep *spec.EndpointSpec, result any, exprEnv map[string]any) error {
+	if ep.FailExpr == "" {
+		return nil
+	}
+	v, err := exprenv.EvalExprAnyErr(exprenv.WithIt(exprEnv, result), ep.FailExpr)
+	if err != nil {
+		return fmt.Errorf("fail_expr: %w", err)
+	}
+	switch msg := v.(type) {
+	case nil:
+		return nil
+	case string:
+		if msg == "" {
+			return nil
+		}
+		return errors.New(msg)
+	default:
+		return fmt.Errorf("fail_expr: expression returned %T, want string", v)
+	}
 }
 
 // RenderSingleItem renders a single "get"-shaped result according to ep's field/text-formatter
