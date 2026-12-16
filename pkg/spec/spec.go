@@ -544,7 +544,7 @@ type EndpointSpec struct {
 	// response ("it"). When it is true the command fails with "<noun> <id> not found" instead of
 	// rendering. Use it for APIs that answer 200 with an empty body, e.g. `len(it.data) == 0`.
 	NotFoundExpr string `yaml:"not_found_expr,omitempty"`
-	// FailExpr, on create, update and execute commands, is an expr-lang expression evaluated
+	// FailExpr, on any non-list command, is an expr-lang expression evaluated
 	// against the full response ("it"). When it yields a non-empty string the command fails with
 	// that string as the error; nil or "" lets the command render normally. Use it for APIs that
 	// answer 200 but report a rejection in the body, e.g. a governance deny.
