@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
@@ -21,8 +22,19 @@ const pullArtifactHandlerID = "pull_artifact"
 // ctx.Id      = "<registry>/<name>", e.g. "my-registry/myapp"
 // ctx.Args[0] = local destination directory
 //
-// The download endpoint is GET {registryURL}/pkg/{account}/{registry}/files/{name}/{version}/{filename}
+// For SSO, use the Files API on the authenticated gateway.
+// Package credentials use the registry /files endpoint.
 func pullArtifactHandler(ctx *cmdctx.Ctx) error {
+	// CLI SSO credentials belong at the gateway, never on package requests.
+	if ctx.Auth != nil && ctx.Auth.AuthType == auth.AuthTypeSSO {
+		return pullFileSSO(ctx, nil)
+	}
+	if cmdctx.GetBool(ctx.FlagValues, "sso-scoped-token") {
+		return fmt.Errorf("--sso-scoped-token requires an SSO profile")
+	}
+	if err := resolvePackageHost(ctx); err != nil {
+		return err
+	}
 	// Determine package type.
 	// For pull we default to "generic" when --package-type is not set, because
 	// the most common pull use-case is generic artifacts. Users can override
@@ -147,7 +159,7 @@ func pullGenericArtifact(ctx *cmdctx.Ctx) error {
 	return nil
 }
 
-// Stub handlers for package types not yet implemented.
+// Non-SSO handlers for package types not yet implemented.
 
 func pullMavenArtifact(_ *cmdctx.Ctx) error {
 	return fmt.Errorf("pull maven artifact: not yet implemented")
