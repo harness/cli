@@ -137,6 +137,8 @@ func projectOverview(v any) map[string]any {
 			out[k] = m[k]
 		}
 	}
+	// Mirrors AICR backend resolveStatus: pre-status overview rows omit status and
+	// use a non-empty risk to distinguish a completed overview from a running one.
 	if !nonBlank("status") && (nonBlank("risk") || len(out) > 0) {
 		out["status"] = "running"
 		if nonBlank("risk") {

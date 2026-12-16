@@ -26,7 +26,7 @@ func TestSplitRepoPath(t *testing.T) {
 			t.Errorf("splitRepoPath(%q) = %+v, %v; want %+v", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "repo", "a/b/c/d/e", "acc//repo", "acc/org/ ", "/acc/repo", "acc/repo/", "acc/./repo", "acc/org/../repo", "acc/repo/.."} {
+	for _, in := range []string{"", "repo", "a/b/c/d/e", "acc//repo", "acc/org/ ", " acc/repo", "acc /repo", "/acc/repo", "acc/repo/", "acc/./repo", "acc/org/../repo", "acc/repo/.."} {
 		if _, err := splitRepoPath(in); err == nil {
 			t.Errorf("splitRepoPath(%q) accepted, want error", in)
 		}
@@ -149,26 +149,52 @@ func TestWarnWhenNoSuccessfulReview(t *testing.T) {
 	}
 }
 
+func TestRepoExists_EscapesSegments(t *testing.T) {
+	f := newFake(t, map[string]reply{"GET /gateway/code/api/v1/repos/acc/org/repo%3Fx=1%23f/+/": ok(`{}`)})
+	if err := repoExists(testCtx(t, f, nil, nil), "acc/org/repo?x=1#f"); err != nil {
+		t.Fatalf("repoExists escaped path failed: %v", err)
+	}
+	if len(f.reqs) != 1 || f.reqs[0].path != "/gateway/code/api/v1/repos/acc/org/repo%3Fx=1%23f/+/" || strings.Contains(f.reqs[0].query, "x=1") {
+		t.Fatalf("unexpected request: %+v", f.reqs)
+	}
+}
+
 func TestRepoConfigIDFor(t *testing.T) {
 	const route = "GET /gateway/aicr/api/v1/config/repo"
 	const repoRoute = "GET /gateway/code/api/v1/repos/acc/org/repo/+/"
 	cases := map[string]struct {
-		rep     reply
-		repo    reply
-		want    int64
-		wantErr string
+		rep      reply
+		repo     reply
+		want     int64
+		wantErr  string
+		wantIs   error
 	}{
-		"zero id":      {ok(`{"id":0}`), ok(`{}`), 0, "AI code review is not enabled for acc/org/repo"},
-		"404":          {resp(404, `{}`), ok(`{}`), 0, "AI code review is not enabled for acc/org/repo"},
-		"missing repo": {resp(404, `{}`), resp(404, `{}`), 0, "no repository acc/org/repo"},
-		"positive id":  {ok(`{"id":42}`), resp(404, `{}`), 42, ""},
+		"zero id":      {ok(`{"id":0}`), ok(`{}`), 0, "AI code review is not enabled for acc/org/repo", nil},
+		"404":          {resp(404, `{}`), ok(`{}`), 0, "AI code review is not enabled for acc/org/repo", nil},
+		"missing repo": {resp(404, `{}`), resp(404, `{}`), 0, "no repository acc/org/repo", errNoRepository},
+		"positive id":  {ok(`{"id":42}`), resp(404, `{}`), 42, "", nil},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t, map[string]reply{route: c.rep, repoRoute: c.repo})
 			id, err := repoConfigIDFor(testCtx(t, f, nil, nil), "acc/org/repo")
-			if c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) || c.wantErr == "" && (err != nil || id != c.want) {
-				t.Fatalf("id=%d err=%v, want id %d err %q", id, err, c.want, c.wantErr)
+			if c.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("err=%v, want substring %q", err, c.wantErr)
+				}
+				if c.wantIs != nil && !errors.Is(err, c.wantIs) {
+					t.Fatalf("err=%v, want errors.Is(_, %v)", err, c.wantIs)
+				}
+				if id != 0 {
+					t.Fatalf("id=%d on error, want 0", id)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if id != c.want {
+				t.Fatalf("id=%d, want %d", id, c.want)
 			}
 		})
 	}

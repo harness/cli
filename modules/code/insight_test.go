@@ -174,23 +174,40 @@ func TestGetPRWorkflow_BasePRFails(t *testing.T) {
 }
 
 func TestGetPRWorkflow_MachineFormatsMakeExactlyOneRequest(t *testing.T) {
-	for _, format := range []string{"json", "jsonl", "yaml", "csv", "tsv", "markdown", "ui"} {
-		t.Run(format, func(t *testing.T) {
+	cases := []struct {
+		format  string
+		wantErr bool
+	}{
+		{"json", false},
+		{"yaml", false},
+		{"jsonl", true},
+		{"csv", true},
+		{"tsv", true},
+		{"markdown", true},
+		{"ui", true},
+	}
+	for _, c := range cases {
+		t.Run(c.format, func(t *testing.T) {
 			var hits atomic.Int32
+			var gotPath atomic.Value
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits.Add(1)
+				gotPath.Store(r.URL.Path)
 				w.Header().Set("Content-Type", "application/json")
 				w.Write([]byte(`{"number":1}`))
 			}))
 			defer srv.Close()
 
 			// Formats the single-item renderer rejects still fetch the base PR once.
-			err := GetPRWorkflow(insightTestCtx(srv.URL, format))
-			if err != nil && (format == "json" || format == "yaml") {
-				t.Fatalf("unexpected error: %v", err)
+			err := GetPRWorkflow(insightTestCtx(srv.URL, c.format))
+			if (err != nil) != c.wantErr {
+				t.Fatalf("err=%v, wantErr=%v", err, c.wantErr)
 			}
 			if got := hits.Load(); got != 1 {
-				t.Fatalf("%d requests for --format %s, want exactly 1", got, format)
+				t.Fatalf("%d requests for --format %s, want exactly 1", got, c.format)
+			}
+			if p, _ := gotPath.Load().(string); p != "/pr" {
+				t.Fatalf("request path = %q, want /pr", p)
 			}
 		})
 	}
@@ -239,6 +256,9 @@ func TestGetPRWorkflow_AICRFailureStillPrintsPR(t *testing.T) {
 	}
 	if !strings.Contains(out, "Fix the thing") {
 		t.Fatalf("base PR output missing:\n%s", out)
+	}
+	if strings.Contains(out, "AI Review") {
+		t.Fatalf("output must omit AI Review section when AICR fails, got:\n%s", out)
 	}
 }
 

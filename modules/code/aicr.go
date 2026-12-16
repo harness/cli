@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -80,11 +81,19 @@ func splitRepoPath(p string) (repoPath, error) {
 		return repoPath{}, fmt.Errorf("invalid repo_path %q: expected <account>/<org>/<project>/<repo> (org and project optional)", p)
 	}
 	for _, s := range segs {
-		if s = strings.TrimSpace(s); s == "" || s == "." || s == ".." {
-			return repoPath{}, fmt.Errorf("invalid repo_path %q: empty, . or .. path segment", p)
+		if s == "" || s == "." || s == ".." || strings.TrimSpace(s) != s {
+			return repoPath{}, fmt.Errorf("invalid repo_path %q: empty, whitespace, . or .. path segment", p)
 		}
 	}
 	return repoPath{Full: p, Leaf: segs[len(segs)-1], SpacePath: strings.Join(segs[:len(segs)-1], "/")}, nil
+}
+
+func escapeRepoPath(repo string) string {
+	segs := strings.Split(repo, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	return strings.Join(segs, "/")
 }
 
 func aicrNotEnabledError(repo string) error {
@@ -105,7 +114,7 @@ func isNotFound(err error) bool {
 // AICR answers a wrong repo_path with the same empty result as an unknown PR or an
 // unconfigured repository, so empty results are cross-checked against Harness Code.
 func repoExists(ctx *cmdctx.Ctx, repo string) error {
-	_, _, err := client.New(ctx).Get("/gateway/code/api/v1/repos/"+repo+"/+/", nil)
+	_, _, err := client.New(ctx).Get("/gateway/code/api/v1/repos/"+escapeRepoPath(repo)+"/+/", nil)
 	if isNotFound(err) {
 		return fmt.Errorf("%w %s", errNoRepository, repo)
 	}

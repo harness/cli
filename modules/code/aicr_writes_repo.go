@@ -38,7 +38,7 @@ func registerAICRRepoWrites(reg registry.ModuleRegistrar) {
 }
 
 func codeSettingsGeneralPath(repo string) string {
-	return "/gateway/code/api/v1/repos/" + repo + "/+/settings/general"
+	return "/gateway/code/api/v1/repos/" + escapeRepoPath(repo) + "/+/settings/general"
 }
 
 func aicrPRIDs(ctx *cmdctx.Ctx) (repo, pr string, err error) {
@@ -186,7 +186,7 @@ func dismissAICRFindingWorkflow(ctx *cmdctx.Ctx) error {
 		body["note"] = note
 	}
 	raw, _, err := client.New(ctx).Post(aicrFindingPath(pr, key, "dismiss"), map[string]string{"repo_path": repo}, body)
-	if e := apiError(err); e != nil && e.Status == http.StatusConflict {
+	if e := apiError(err); e != nil && e.Status == http.StatusConflict && strings.Contains(e.Msg, "already dismissed") {
 		err = fmt.Errorf("finding %s is already dismissed", key)
 	}
 	return finishWrite(ctx, "update", "aicr_finding:dismiss", raw, func(v any) any {

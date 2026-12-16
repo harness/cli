@@ -77,11 +77,11 @@ func fetchPRAICRReview(ctx *cmdctx.Ctx) map[string]any {
 	}
 	review, err := fetchAICRReview(ctx, strings.Join(scope, "/"), parts[1])
 	if err != nil {
-		hlog.Warn("AI review fetch failed, omitting it from get pr", "err", err)
 		if errors.Is(err, errNoPR) {
 			return nil
 		}
-		return map[string]any{"unavailable": map[string]any{"review": err.Error()}}
+		hlog.Warn("AI review fetch failed, omitting it from get pr", "err", err)
+		return nil
 	}
 	return review
 }

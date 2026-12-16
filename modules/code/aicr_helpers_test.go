@@ -78,6 +78,8 @@ func (f *fakeAICR) set(route string, r reply) {
 }
 
 func (f *fakeAICR) unsafe() []recordedReq {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []recordedReq
 	for _, r := range f.reqs {
 		if r.method != http.MethodGet {
@@ -88,6 +90,8 @@ func (f *fakeAICR) unsafe() []recordedReq {
 }
 
 func (f *fakeAICR) count(pathPart string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	n := 0
 	for _, r := range f.reqs {
 		if strings.Contains(r.path, pathPart) {
@@ -103,8 +107,9 @@ type aicrSpecFile struct {
 }
 
 var (
-	specOnce   sync.Once
-	loadedSpec aicrSpecFile
+	specOnce      sync.Once
+	loadedSpec    aicrSpecFile
+	loadedSpecErr error
 )
 
 // specResolver answers spec, noun, field-type and validator lookups for real endpoints.
@@ -153,10 +158,11 @@ func loadCodeSpec(t *testing.T) {
 		if err == nil {
 			err = yaml.Unmarshal(data, &loadedSpec)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		loadedSpecErr = err
 	})
+	if loadedSpecErr != nil {
+		t.Fatal(loadedSpecErr)
+	}
 }
 
 func testCtx(t *testing.T, f *fakeAICR, ids map[string]string, flags map[string]any) *cmdctx.Ctx {

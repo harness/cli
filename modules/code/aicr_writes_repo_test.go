@@ -140,7 +140,8 @@ func TestDismissAndUndo_KeyEscapingAndErrorMapping(t *testing.T) {
 		run     func() error
 		wantErr string
 	}{
-		{"dismiss 409", dismiss, resp(409, `{"message":"dup"}`), func() error { return dismissAICRFindingWorkflow(ctx) }, "finding a/b is already dismissed"},
+		{"dismiss 409 already dismissed", dismiss, resp(409, `{"message":"finding \"a/b\" is already dismissed"}`), func() error { return dismissAICRFindingWorkflow(ctx) }, "finding a/b is already dismissed"},
+		{"dismiss other 409 passes through", dismiss, resp(409, `{"message":"stale review run"}`), func() error { return dismissAICRFindingWorkflow(ctx) }, "stale review run"},
 		{"undo not dismissed", undo, resp(404, `{"message":"finding \"a/b\" is not dismissed"}`), func() error { return undoDismissAICRFindingWorkflow(ctx) }, "finding a/b is not dismissed"},
 		{"undo other 404 passes through", undo, resp(404, `{"message":"pull request 7 has no AI review"}`), func() error { return undoDismissAICRFindingWorkflow(ctx) }, "has no AI review"},
 	}

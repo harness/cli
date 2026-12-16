@@ -3078,6 +3078,7 @@ commands:
         completion_values: [security, reliability, complexity, hygiene]
       - name: reported
         description: "Required: report findings of this category on the pull request (true or false)"
+        required: true
         completion_values: [true, false]
       - name: fail-at
         description: "Required: severity that fails the gate (never, critical, major_and_above or any)"
@@ -3194,6 +3195,7 @@ commands:
         required: true
       - name: enabled
         description: "Required: whether the rule runs on this repository (true or false)"
+        required: true
         completion_values: [true, false]
       - name: preview-request
         description: "Print the write request without sending it"

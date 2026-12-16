@@ -125,9 +125,16 @@ func TestUpdateGate_RequiresExplicitReportedAndFailAt(t *testing.T) {
 	}
 	for reported, want := range map[string]bool{"false": false, "true": true} {
 		qp, body, err := aicrGateRequest(testCtx(t, f, nil, map[string]any{"category": "security", "fail-at": "critical", "reported": reported}))
-		cat := body["categories"].([]any)[0].(map[string]any)
-		if err != nil || cat["reported"] != want || cat["fail_at"] != "critical" || qp["space_path"] != "acct" {
-			t.Errorf("reported=%s: qp=%v body=%v err=%v", reported, qp, body, err)
+		if err != nil {
+			t.Fatalf("reported=%s: unexpected err: %v", reported, err)
+		}
+		cats, ok := body["categories"].([]any)
+		if !ok || len(cats) != 1 {
+			t.Fatalf("reported=%s: categories = %#v", reported, body["categories"])
+		}
+		cat, ok := cats[0].(map[string]any)
+		if !ok || cat["reported"] != want || cat["fail_at"] != "critical" || qp["space_path"] != "acct" {
+			t.Errorf("reported=%s: qp=%v body=%v", reported, qp, body)
 		}
 	}
 	if len(f.reqs) != 0 {
