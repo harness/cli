@@ -342,6 +342,7 @@ paths:
         - $ref: "#/components/parameters/ConanPackageRevisionOptionalParam"
         - $ref: "#/components/parameters/PageNumber"
         - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/CursorParam"
         - $ref: "#/components/parameters/SortParam"
         - $ref: "#/components/parameters/SearchTerm"
       responses:
@@ -472,6 +473,11 @@ components:
                       $ref: "#/components/schemas/FileMetadata"
                   meta:
                     $ref: "#/components/schemas/Meta"
+                  nextCursor:
+                    type: string
+                    description: |
+                      Opaque cursor for the next page, to send as `cursor`. Present only when `hasMore`
+                      is true and the server has cursor signing configured.
     ListVersionResponse:
       description: Response containing list of versions
       content:
@@ -1755,6 +1761,16 @@ components:
       in: path
       required: true
       description: "Name of file to download"
+      schema:
+        type: string
+    CursorParam:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque, signed cursor from a previous page's `nextCursor`. Omit for the first page and send the
+        same filters and sort with every page. Cursors are returned only when the server has cursor
+        signing configured; otherwise page with `page` and `size`.
       schema:
         type: string
     PageNumber:

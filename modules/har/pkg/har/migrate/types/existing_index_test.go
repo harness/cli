@@ -264,3 +264,14 @@ func TestExistingIndex_HasFile_SourceToHARLayouts(t *testing.T) {
 		})
 	}
 }
+
+// JFrog derives PYTHON package names from tree folders ("requests/"); HAR stores "requests".
+func TestExistingIndex_LookupFile_IgnoresEdgeSlashesInCoordinates(t *testing.T) {
+	idx := NewExistingIndex()
+	idx.AddFileDigest("requests", "2.28.0", "/requests/2.28.0/requests-2.28.0.tar.gz", FileDigest{SHA1: "AB"})
+
+	d, ok := idx.LookupFile("requests/", "2.28.0", "/requests/2.28.0/requests-2.28.0.tar.gz", PYTHON)
+	if !ok || d.SHA1 != "ab" {
+		t.Fatalf("LookupFile = %+v, %v; want the file with its lowercased sha1", d, ok)
+	}
+}

@@ -1,10 +1,10 @@
 # CI Module
 
-Commands under `harness ... local_annotation` / `... error` / `... coverage` / `... managed_artifact` are meant to run inside a Harness pipeline step (invoked by lite-engine or a Run step script), though most also work from a developer workstation. They split into two groups:
+Commands under `harness ... local_annotation` / `... error` / `... coverage` / `... pipeline_artifact` are meant to run inside a Harness pipeline step (invoked by lite-engine or a Run step script), though most also work from a developer workstation. They split into two groups:
 
 - **Local annotation, error categorization, and coverage analysis** are local-only — they read/write local files and make no Harness API call, so they need no auth.
 - **Coverage upload/wait_until** talk to a Harness service over HTTP and need auth — resolved automatically from pipeline env vars inside a step, or from the active CLI profile outside one.
-- **`managed_artifact` push/pull** also talk to a Harness service over HTTP, but only run inside a pipeline step — there is no profile fallback.
+- **`pipeline_artifact` push/pull** also talk to a Harness service over HTTP, but only run inside a pipeline step — there is no profile fallback.
 
 ---
 
@@ -165,14 +165,14 @@ harness execute coverage:analyze --patch --base origin/main
 | `--patch` | Show patch coverage for changed lines only (requires `--base`) |
 | `--base` / `--head` | Revisions to diff for patch coverage |
 
-### `harness execute coverage:upload`
+### `harness push coverage`
 
 Parses local coverage report file(s) and uploads them to the Harness coverage service: registers the repository if needed, resolves exclude settings (coverage repository settings override `--exclude`), encodes each file, and uploads via a presigned URL. Most identifying fields (account, SCM provider/owner/identifier/commit/branch, pipeline, execution, pull request) are auto-detected from the CI environment and can be overridden.
 
 ```
-harness execute coverage:upload --file coverage.out
-harness execute coverage:upload --file coverage.out --base origin/main
-harness execute coverage:upload --file coverage.out --target-scope <account>/<org>/<project>
+harness push coverage --file coverage.out
+harness push coverage --file coverage.out --base origin/main
+harness push coverage --file coverage.out --target-scope <account>/<org>/<project>
 ```
 
 Auth: `pipeline_auth` resolves `HARNESS_COVERAGE_SERVICE_TOKEN` / `HARNESS_COVERAGE_SERVICE_ENDPOINT` inside a pipeline step.
@@ -188,17 +188,17 @@ harness execute coverage:wait_until --patch-gt 80
 harness execute coverage:wait_until --gt 70 --patch-gte 80
 ```
 
-`--wait-timeout` (default `5m`) is this command's own polling timeout, distinct from the global `--timeout` flag (which hard-kills the whole process). `--interval` (default `10s`) controls poll frequency. Account/execution auto-detect from the CI environment the same way as `coverage:upload`.
+`--wait-timeout` (default `5m`) is this command's own polling timeout, distinct from the global `--timeout` flag (which hard-kills the whole process). `--interval` (default `10s`) controls poll frequency. Account/execution auto-detect from the CI environment the same way as `push coverage`.
 
 ---
 
-## Artifacts (`managed_artifact`)
+## Artifacts (`pipeline_artifact`)
 
-`push managed_artifact` / `pull managed_artifact` move a generic build artifact in and out of Harness Artifact Registry (HAR) for the current pipeline's artifact version.
+`push pipeline_artifact` / `pull pipeline_artifact` move a generic build artifact in and out of Harness Artifact Registry (HAR) for the current pipeline's artifact version.
 
 ### Auth
 
-Both commands require running inside a Harness pipeline step and reject any other auth source. Auth is resolved from `HARNESS_HAR_TOKEN` (token) and `HARNESS_HAR_URL` (registry base URL), sent as `Authorization: CIManager <token>`. Unlike `coverage:upload`/`coverage:wait_until`, there is deliberately **no fallback to the active CLI profile** — running either command outside a pipeline step (no `HARNESS_PIPELINE_ID`) fails fast with an error instead of silently authenticating with the profile's PAT.
+Both commands require running inside a Harness pipeline step and reject any other auth source. Auth is resolved from `HARNESS_HAR_TOKEN` (token) and `HARNESS_HAR_URL` (registry base URL), sent as `Authorization: CIManager <token>`. Unlike `push coverage`/`execute coverage:wait_until`, there is deliberately **no fallback to the active CLI profile** — running either command outside a pipeline step (no `HARNESS_PIPELINE_ID`) fails fast with an error instead of silently authenticating with the profile's PAT.
 
 ### Artifact identity
 
@@ -212,12 +212,12 @@ Every push/pull targets `{name}/{version}` in a registry:
 
 `--name`/`--version`/`--registry` override the env-var defaults within a pipeline step; they don't make the command runnable outside one — see [Auth](#auth) above.
 
-### `harness push managed_artifact <source>...`
+### `harness push pipeline_artifact <source>...`
 
 ```
-harness push managed_artifact ./build/app.zip
-harness push managed_artifact ./cache-dir --destination cache
-harness push managed_artifact './dist/*.tar.gz,./reports/*.xml'
+harness push pipeline_artifact ./build/app.zip
+harness push pipeline_artifact ./cache-dir --destination cache
+harness push pipeline_artifact './dist/*.tar.gz,./reports/*.xml'
 ```
 
 Each `<source>` may be:
@@ -248,14 +248,14 @@ On full success, prints a summary and writes a merged JSON record to `$HARNESS_A
 }
 ```
 
-If `$HARNESS_ARTIFACT_FILE_PATH` already exists (a prior `push managed_artifact` call in the same step wrote it), entries are merged by `destination` — the newest upload for a given destination wins — so parallel matrix jobs or multiple pushes in one step accumulate into one unified record. An exclusive advisory lock on a companion `.lock` file serializes the merge across concurrent processes. If any file fails to upload, the whole command fails and the output file is **not** written for that invocation.
+If `$HARNESS_ARTIFACT_FILE_PATH` already exists (a prior `push pipeline_artifact` call in the same step wrote it), entries are merged by `destination` — the newest upload for a given destination wins — so parallel matrix jobs or multiple pushes in one step accumulate into one unified record. An exclusive advisory lock on a companion `.lock` file serializes the merge across concurrent processes. If any file fails to upload, the whole command fails and the output file is **not** written for that invocation.
 
-### `harness pull managed_artifact <path-in-version>`
+### `harness pull pipeline_artifact <path-in-version>`
 
 ```
-harness pull managed_artifact files/Dockerfile
-harness pull managed_artifact files/Dockerfile --destination ./downloads/
-harness pull managed_artifact reports/coverage.html --destination /tmp/coverage.html
+harness pull pipeline_artifact files/Dockerfile
+harness pull pipeline_artifact files/Dockerfile --destination ./downloads/
+harness pull pipeline_artifact reports/coverage.html --destination /tmp/coverage.html
 ```
 
 `<path-in-version>` is the path relative to the version root — the same value supplied as `--destination` (joined with the filename) during the corresponding push. `--destination` controls where the file lands locally:

@@ -27,6 +27,7 @@ type packument struct {
 	Versions map[string]struct {
 		Dist struct {
 			Tarball string `json:"tarball"`
+			Shasum  string `json:"shasum"`
 		} `json:"dist"`
 	} `json:"versions"`
 	Time map[string]string `json:"time"`

@@ -80,8 +80,8 @@ var VerbOrder = []string{
 // To add a verb: add a const above and a row here.
 var verbRegistry = map[string]VerbSpec{
 	// Module-approved verbs
-	VerbPush:      {Kind: VerbKindCore, Gerund: "pushing", ShortDesc: "Push an artifact to a Harness registry", RequiresId: true},
-	VerbPull:      {Kind: VerbKindCore, Gerund: "pulling", ShortDesc: "Pull an artifact from a Harness registry", RequiresId: true},
+	VerbPush:      {Kind: VerbKindCore, Gerund: "pushing", ShortDesc: "Upload raw files to Harness", RequiresId: true},
+	VerbPull:      {Kind: VerbKindCore, Gerund: "pulling", ShortDesc: "Download stored content to the local filesystem", RequiresId: true},
 	VerbInstall:   {Kind: VerbKindCore, Gerund: "installing", ShortDesc: "Install a Harness component", AllowsId: true},
 	VerbConfigure: {Kind: VerbKindCore, Gerund: "configuring", ShortDesc: "Configure a local package manager client for a Harness registry", RequiresId: true},
 

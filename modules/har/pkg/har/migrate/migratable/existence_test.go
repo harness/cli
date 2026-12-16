@@ -26,6 +26,7 @@ func TestCheckExistsWithRetryStopsOnPermanentErrors(t *testing.T) {
 		{"rate limited", types.NewStatusError(429, "429 Too Many Requests"), 3},
 		{"request timeout", types.NewStatusError(408, "408 Request Timeout"), 3},
 		{"server error", fmt.Errorf("lookup: %w", types.NewStatusError(503, "503 Service Unavailable")), 3},
+		{"already retried by the producer", fmt.Errorf("page 5: %w after 3 attempts: %w", types.ErrRetriesExhausted, errors.New("context deadline exceeded")), 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

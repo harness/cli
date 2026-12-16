@@ -25,17 +25,17 @@ help_text: |
 
   A **coverage** report is parsed from local Go/LCOV/JaCoCo/Clover/
   Cobertura/Coveralls files. `execute coverage:analyze` prints a local
-  summary; `execute coverage:upload` sends it to the Harness coverage
+  summary; `push coverage` sends it to the Harness coverage
   service; `execute coverage:wait_until` polls and gates on a threshold.
 
-  A **managed_artifact** is a generic build artifact pushed to or pulled from
-  Harness Artifact Registry (HAR). `push managed_artifact <source>...` uploads
+  A **pipeline_artifact** is a generic build artifact pushed to or pulled from
+  Harness Artifact Registry (HAR). `push pipeline_artifact <source>...` uploads
   file(s)/directories to the current pipeline's artifact version; `pull
-  managed_artifact <path-in-version>` downloads one back out. Both require
+  pipeline_artifact <path-in-version>` downloads one back out. Both require
   running inside a pipeline step — auth is resolved from CI-injected env
   vars only, with no profile fallback.
 
-  `coverage:upload`/`wait_until` need auth too, resolved from CI-injected
+  `push coverage` and `execute coverage:wait_until` need auth too, resolved from CI-injected
   env vars inside a pipeline step or the active CLI profile outside one;
   everything else needs none.
 
@@ -81,9 +81,9 @@ nouns:
         label: Coverage
         expr: it.overallpercentage
 
-  - noun: managed_artifact
+  - noun: pipeline_artifact
     short_desc: "A generic build artifact pushed to or pulled from Harness Artifact Registry (HAR) from a CI pipeline step."
-    noun_aliases: [managed_artifacts]
+    noun_aliases: [pipeline_artifacts]
     fields:
       - id: artifactName
         label: Artifact Name
@@ -246,10 +246,9 @@ commands:
       - name: head
         description: "Head revision for patch coverage (optional, defaults to current HEAD)"
 
-  - command: execute coverage:upload
-    verb: execute
+  - command: push coverage
+    verb: push
     noun: coverage
-    noun_variant: upload
     short: "Upload a coverage report to Harness"
     long: |
       Parse local coverage report file(s) and upload them to the Harness
@@ -262,9 +261,9 @@ commands:
       request) and can be overridden with the matching flag.
 
       Examples:
-        harness execute coverage:upload --file coverage.out
-        harness execute coverage:upload --file coverage.out --base origin/main
-        harness execute coverage:upload --file coverage.out --target-scope myAccount/myOrg/myProject
+        harness push coverage --file coverage.out
+        harness push coverage --file coverage.out --base origin/main
+        harness push coverage --file coverage.out --target-scope myAccount/myOrg/myProject
     no_id: true
     has_args: true
     pipeline_auth:
@@ -367,9 +366,9 @@ commands:
         description: "Polling interval, e.g. 10s"
         default: "10s"
 
-  - command: push managed_artifact
+  - command: push pipeline_artifact
     verb: push
-    noun: managed_artifact
+    noun: pipeline_artifact
     short: "Push artifacts to Harness Artifact Registry"
     long: |
       Push one or more local files or directories to Harness Artifact
@@ -391,9 +390,9 @@ commands:
       record of everything pushed in the step.
 
       Examples:
-        harness push managed_artifact ./build/app.zip
-        harness push managed_artifact ./cache-dir --destination cache
-        harness push managed_artifact './dist/*.tar.gz,./reports/*.xml'
+        harness push pipeline_artifact ./build/app.zip
+        harness push pipeline_artifact ./cache-dir --destination cache
+        harness push pipeline_artifact './dist/*.tar.gz,./reports/*.xml'
     no_id: true
     has_args: true
     args_label: "<source>..."
@@ -414,9 +413,9 @@ commands:
       - name: registry
         description: "Target registry name (default: $CI_NATIVE_HAR_REGISTRY)"
 
-  - command: pull managed_artifact
+  - command: pull pipeline_artifact
     verb: pull
-    noun: managed_artifact
+    noun: pipeline_artifact
     short: "Pull a single artifact file from Harness Artifact Registry"
     long: |
       Pull a single file from the current pipeline's artifact version in
@@ -429,15 +428,15 @@ commands:
       during the corresponding push.
 
       For example, if pushed with:
-        harness push managed_artifact Dockerfile --destination files
+        harness push pipeline_artifact Dockerfile --destination files
 
       then pull with:
-        harness pull managed_artifact files/Dockerfile
+        harness pull pipeline_artifact files/Dockerfile
 
       Examples:
-        harness pull managed_artifact files/Dockerfile
-        harness pull managed_artifact files/Dockerfile --destination ./downloads/
-        harness pull managed_artifact reports/coverage.html --destination /tmp/coverage.html
+        harness pull pipeline_artifact files/Dockerfile
+        harness pull pipeline_artifact files/Dockerfile --destination ./downloads/
+        harness pull pipeline_artifact reports/coverage.html --destination /tmp/coverage.html
     no_id: true
     has_args: true
     args_label: "<path-in-version>"

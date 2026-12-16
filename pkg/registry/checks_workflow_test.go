@@ -459,6 +459,34 @@ func TestValidateEndpointConstraints_PagingOnNonList(t *testing.T) {
 	}
 }
 
+func TestValidateEndpointConstraints_FailExprVerbs(t *testing.T) {
+	tests := []struct {
+		verb    string
+		ep      spec.EndpointSpec
+		wantErr string
+	}{
+		{verb: VerbDelete, ep: spec.EndpointSpec{Method: "DELETE"}},
+		{verb: VerbCreate, ep: spec.EndpointSpec{Method: "POST"}},
+		{verb: VerbList, ep: spec.EndpointSpec{Method: "GET", ItemsExpr: "it"}, wantErr: "not allowed on list"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.verb, func(t *testing.T) {
+			tc.ep.FailExpr = `it.msg`
+			cs := &spec.CommandSpec{
+				Command: tc.verb + " thing", Verb: tc.verb, VerbHandler: tc.verb, Noun: "thing", Module: "test",
+				HandlerType: spec.HandlerEndpoint, Endpoint: &tc.ep,
+			}
+			err := validateEndpointConstraints(cs)
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestValidateEndpointConstraints_BodyPagingNeedsBodyMethod(t *testing.T) {
 	cs := &spec.CommandSpec{
 		Command: "list thing", Verb: VerbList, VerbHandler: VerbList, Noun: "thing", Module: "test",
@@ -886,6 +914,43 @@ func TestValidateEndpointConstraints_UpdateBodyInit(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("error = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateSpec_AllowMultiId(t *testing.T) {
+	tests := []struct {
+		name    string
+		verb    string
+		cs      spec.CommandSpec
+		wantErr string
+	}{
+		{"valid on delete", VerbDelete, spec.CommandSpec{}, ""},
+		{"valid on execute", VerbExecute, spec.CommandSpec{}, ""},
+		{"on get", VerbGet, spec.CommandSpec{}, "only supported on delete and execute"},
+		{"with no_id", VerbDelete, spec.CommandSpec{NoId: true}, "cannot be combined"},
+		{"with id_parts", VerbDelete, spec.CommandSpec{IdParts: 2}, "cannot be combined"},
+		{"with id_formats", VerbDelete, spec.CommandSpec{IdFormats: []string{"<a>"}}, "cannot be combined"},
+		{"with has_args", VerbDelete, spec.CommandSpec{HasArgs: true}, "cannot be combined"},
+		{"with flags_builtin.set", VerbDelete, spec.CommandSpec{BuiltinFlags: spec.BuiltinFlags{Set: true}}, "cannot be combined"},
+		{"with confirm_id", VerbDelete, spec.CommandSpec{ConfirmMode: spec.ConfirmID}, "cannot be combined"},
+		{"with confirm prompt", VerbDelete, spec.CommandSpec{ConfirmMode: spec.ConfirmPrompt}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cs := tt.cs
+			cs.Command, cs.Verb, cs.VerbHandler, cs.Noun, cs.Module = tt.verb+" thing", tt.verb, tt.verb, "thing", "test"
+			cs.AllowMultiId = true
+			err := validateVerbNounShape(&cs, verbRegistry[tt.verb])
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
 		})
 	}

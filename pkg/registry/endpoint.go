@@ -6,6 +6,7 @@ package registry
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -182,10 +183,15 @@ func callEndpointFull(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, extraQueryParams m
 			if len(ep.CreateBodyInit) > 0 {
 				exprEnv := exprenv.Make(ctx)
 				for dotPath, exprStr := range ep.CreateBodyInit {
-					if _, exists := inner[dotPath]; !exists {
-						if result, ok := exprenv.EvalExprAny(exprEnv, exprStr); ok && result != nil {
-							setDotPath(inner, dotPath, result)
-						}
+					if _, exists := inner[dotPath]; exists {
+						continue
+					}
+					result, err := exprenv.EvalExprAnyErr(exprEnv, exprStr)
+					if err != nil {
+						return nil, nil, fmt.Errorf("create_body_init[%q]: %w", dotPath, err)
+					}
+					if result != nil {
+						setDotPath(inner, dotPath, result)
 					}
 				}
 			}
@@ -334,6 +340,13 @@ func RunEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (any, error) {
 
 	exprEnv := exprenv.Make(ctx)
 
+	if err := checkNotFound(ctx, ep, result, exprEnv); err != nil {
+		return nil, err
+	}
+	if err := checkFail(ep, result, exprEnv); err != nil {
+		return nil, err
+	}
+
 	// list_transform_fn is checked before the nil-result guard: a command that declares it
 	// is unconditionally list-shaped, so even a nil/empty response must
 	// go through the transform fn (to render as an empty list) rather than fall into the
@@ -416,6 +429,48 @@ func RunEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (any, error) {
 	}
 
 	return result, RenderSingleItem(ctx, ep, result)
+}
+
+func checkNotFound(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, result any, exprEnv map[string]any) error {
+	if ep.NotFoundExpr == "" {
+		return nil
+	}
+	v, err := exprenv.EvalExprAnyErr(exprenv.WithIt(exprEnv, result), ep.NotFoundExpr)
+	if err != nil {
+		return fmt.Errorf("not_found_expr: %w", err)
+	}
+	notFound, ok := v.(bool)
+	if !ok {
+		return fmt.Errorf("not_found_expr: expression returned %T, want bool", v)
+	}
+	if !notFound {
+		return nil
+	}
+	if ctx.Id == "" {
+		return fmt.Errorf("%s not found", ctx.Noun)
+	}
+	return fmt.Errorf("%s %s not found", ctx.Noun, ctx.Id)
+}
+
+func checkFail(ep *spec.EndpointSpec, result any, exprEnv map[string]any) error {
+	if ep.FailExpr == "" {
+		return nil
+	}
+	v, err := exprenv.EvalExprAnyErr(exprenv.WithIt(exprEnv, result), ep.FailExpr)
+	if err != nil {
+		return fmt.Errorf("fail_expr: %w", err)
+	}
+	switch msg := v.(type) {
+	case nil:
+		return nil
+	case string:
+		if msg == "" {
+			return nil
+		}
+		return errors.New(msg)
+	default:
+		return fmt.Errorf("fail_expr: expression returned %T, want string", v)
+	}
 }
 
 // RenderSingleItem renders a single "get"-shaped result according to ep's field/text-formatter
@@ -592,7 +647,7 @@ func resolveBody(ep *spec.EndpointSpec, ctx *cmdctx.Ctx) (any, error) {
 		return bf(ctx)
 	}
 	if ep.BodyParams != nil {
-		return evalBodyParams(ctx, ep.BodyParams), nil
+		return evalBodyParams(ctx, ep.BodyParams)
 	}
 	return nil, nil
 }
@@ -635,30 +690,41 @@ func evalQueryParams(ctx *cmdctx.Ctx, exprs map[string]string, withScope bool, e
 
 // evalBodyParams evaluates a dot-path→expr map against ctx, returning a nested map[string]any.
 // Dot-path keys (e.g. "config.type") create nested objects via setDotPath.
-func evalBodyParams(ctx *cmdctx.Ctx, exprs map[string]string) map[string]any {
+func evalBodyParams(ctx *cmdctx.Ctx, exprs map[string]string) (map[string]any, error) {
 	body := make(map[string]any)
-	mergeBodyParams(exprenv.Make(ctx), body, exprs)
-	return body
+	if err := mergeBodyParams(exprenv.Make(ctx), body, exprs); err != nil {
+		return nil, err
+	}
+	return body, nil
 }
 
 // mergeBodyParams writes each non-nil body_params result into dst, so it can add to a body
 // that already has content (e.g. a subtree picked from a GET). Expressions evaluating to
 // nil are skipped rather than written as null: a caller that omitted the flag wants the key
 // absent, and under a merge patch null means "delete this field".
-func mergeBodyParams(env map[string]any, dst map[string]any, exprs map[string]string) {
-	for dotPath, result := range evalBodyParamValues(env, exprs) {
+func mergeBodyParams(env map[string]any, dst map[string]any, exprs map[string]string) error {
+	values, err := evalBodyParamValues(env, exprs)
+	if err != nil {
+		return err
+	}
+	for dotPath, result := range values {
 		setDotPath(dst, dotPath, result)
 	}
+	return nil
 }
 
-func evalBodyParamValues(env map[string]any, exprs map[string]string) map[string]any {
+func evalBodyParamValues(env map[string]any, exprs map[string]string) (map[string]any, error) {
 	values := make(map[string]any)
 	for dotPath, exprStr := range exprs {
-		if result, ok := exprenv.EvalExprAny(env, exprStr); ok && result != nil {
+		result, err := exprenv.EvalExprAnyErr(env, exprStr)
+		if err != nil {
+			return nil, fmt.Errorf("body_params[%q]: %w", dotPath, err)
+		}
+		if result != nil {
 			values[dotPath] = result
 		}
 	}
-	return values
+	return values, nil
 }
 
 // parseArrayFlag parses a string flag value as []string.
@@ -890,7 +956,11 @@ func runGetThenUpdate(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, c *client.Client, 
 
 	contentType := resolveContentType(ep, method)
 	omitDeleted := contentType == "application/yaml" || ep.FileBodyYamlEnvelope != ""
-	body, err := mutationBodyForCtx(ctx, VerbUpdate, base, ep.UpdateBodyWrap, evalBodyParamValues(exprEnv, ep.BodyParams), ep.UpdateBodyPick != "", method == "PATCH", omitDeleted, ep.PatchAlwaysFields)
+	bodyParams, err := evalBodyParamValues(exprEnv, ep.BodyParams)
+	if err != nil {
+		return nil, err
+	}
+	body, err := mutationBodyForCtx(ctx, VerbUpdate, base, ep.UpdateBodyWrap, bodyParams, ep.UpdateBodyPick != "", method == "PATCH", omitDeleted, ep.PatchAlwaysFields)
 	if err != nil {
 		return nil, err
 	}
@@ -1034,9 +1104,9 @@ func runGetThenPutKV(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, c *client.Client, p
 	}
 
 	// Start with any body_params (e.g. registryIdentifier, package), then add the kv array.
-	putBody := evalBodyParams(ctx, ep.BodyParams)
-	if putBody == nil {
-		putBody = map[string]any{}
+	putBody, err := evalBodyParams(ctx, ep.BodyParams)
+	if err != nil {
+		return nil, err
 	}
 	if ep.UpdateBodyWrap != "" {
 		putBody[ep.UpdateBodyWrap] = pairs
@@ -1059,7 +1129,11 @@ func runSetFields(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, c *client.Client, path
 
 	// Seed initial values from create_body_init (evaluated as exprs).
 	for dotPath, exprStr := range ep.CreateBodyInit {
-		if result, ok := exprenv.EvalExprAny(exprEnv, exprStr); ok {
+		result, err := exprenv.EvalExprAnyErr(exprEnv, exprStr)
+		if err != nil {
+			return nil, fmt.Errorf("create_body_init[%q]: %w", dotPath, err)
+		}
+		if result != nil {
 			setDotPath(base, dotPath, result)
 		}
 	}

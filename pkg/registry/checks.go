@@ -421,6 +421,14 @@ func validateVerbNounShape(cs *spec.CommandSpec, vs VerbSpec) error {
 			return fmt.Errorf("command %q: id_formats: %w", cs.Command, err)
 		}
 	}
+	if cs.AllowMultiId {
+		if cs.VerbHandler != VerbDelete && cs.VerbHandler != VerbExecute {
+			return fmt.Errorf("command %q: allow_multi_id is only supported on delete and execute commands", cs.Command)
+		}
+		if cs.NoId || cs.IdParts != 0 || cs.IdAllowSlash || len(cs.IdFormats) > 0 || cs.HasArgs || cs.BuiltinFlags.Set || cs.ConfirmMode == spec.ConfirmID {
+			return fmt.Errorf("command %q: allow_multi_id cannot be combined with no_id, id_parts, id_allow_slash, id_formats, has_args, flags_builtin.set or confirm_mode confirm_id", cs.Command)
+		}
+	}
 	return nil
 }
 
@@ -456,6 +464,12 @@ func validateEndpointConstraints(cs *spec.CommandSpec) error {
 	}
 	if cs.VerbHandler == VerbGet && ep.ItemExpr == "" {
 		return fmt.Errorf("get endpoint %q requires item_expr (use \"it\" for bare item responses)", cs.FullNoun())
+	}
+	if ep.NotFoundExpr != "" && cs.VerbHandler != VerbGet {
+		return fmt.Errorf("command %q: not_found_expr is only allowed on get verbs", cs.Command)
+	}
+	if ep.FailExpr != "" && cs.VerbHandler == VerbList {
+		return fmt.Errorf("command %q: fail_expr is not allowed on list verbs", cs.Command)
 	}
 	if ep.ListTransformFn != "" && cs.VerbHandler == VerbList {
 		return fmt.Errorf("command %q: list_transform_fn is not allowed on list verbs (use items_expr instead)", cs.Command)
@@ -585,6 +599,8 @@ func validatePaging(command string, pg *spec.PagingSpec) error {
 		// valid, fall through to server-paging checks below
 	case spec.PagingStrategyFlatList:
 		return validatePageParamsIn(command, pg)
+	case spec.PagingStrategyCursor:
+		return validateCursorPaging(command, pg)
 	default:
 		return fmt.Errorf("command %q: unknown paging model %q", command, pg.PagingStrategy)
 	}
@@ -612,6 +628,22 @@ func validatePaging(command string, pg *spec.PagingSpec) error {
 		return fmt.Errorf("command %q: page_index paging requires total_expr", command)
 	}
 	return nil
+}
+
+func validateCursorPaging(command string, pg *spec.PagingSpec) error {
+	switch {
+	case pg.PageSizeMax <= 0:
+		return fmt.Errorf("command %q: cursor paging requires page_size_max > 0", command)
+	case pg.PageSizeParam == "":
+		return fmt.Errorf("command %q: cursor paging requires page_size_param", command)
+	case pg.CursorParam == "":
+		return fmt.Errorf("command %q: cursor paging requires cursor_param", command)
+	case pg.NextCursorExpr == "":
+		return fmt.Errorf("command %q: cursor paging requires next_cursor_expr", command)
+	case pg.Countable:
+		return fmt.Errorf("command %q: cursor paging cannot be countable", command)
+	}
+	return validatePageParamsIn(command, pg)
 }
 
 func validatePageParamsIn(command string, pg *spec.PagingSpec) error {

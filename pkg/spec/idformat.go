@@ -139,6 +139,9 @@ func ParseId(formats []IdFormat, input string) (*ParsedId, error) {
 		return parseJSONId(formats, input)
 	}
 	segs := strings.Split(input, "/")
+	if slices.Contains(segs, "") {
+		return nil, fmt.Errorf("id %q has an empty part; pass the parts exactly as a JSON array, e.g. '[\"a\",\"\"]'", input)
+	}
 	for i := range formats {
 		f := &formats[i]
 		if !f.acceptsSegments(len(segs)) {

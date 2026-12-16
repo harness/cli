@@ -1,13 +1,13 @@
 ---
 name: aievals
-description: Conversational Harness AI Evals skill. The coding agent scans the repository and checks with the user before every write, run, or upload. The Harness CLI validates and writes the .harness/evals tree, runs the eval, and uploads it. This file can be served as an MCP prompt or resource.
+description: Conversational Harness AI Evals skill. The coding agent scans the repository and checks with the user before every write, run, or upload. The pinned ai-evals runner validates and writes the .harness/evals tree, runs the eval, and uploads it. This file can be served as an MCP prompt or resource.
 version: 1
 schema: onboarding/v1
 ---
 
 # AI Evals
 
-The onboarding commands use the CLI's existing `install`, `list`, `execute`, and `create` verbs with `eval_onboarding` variants.
+The onboarding workflow uses `harness configure eval_onboarding:skill` only to install this skill. The pinned `ai-evals` runner owns metric discovery, staging, local/live runs, and archive upload.
 
 This file is the single AI Evals skill. The Harness CLI embeds it, the product copy-prompt includes it, and a Harness MCP server can serve this same file as a prompt or resource.
 
@@ -16,20 +16,20 @@ The coding agent scans the repository. The slightest sign of an agent counts. No
 Do not write a standalone Python runner.
 Do not create eval.yaml.
 
-The hosted Harness MCP server (https://mcp.harness.io/mcp) cannot read this repository, call localhost, build the upload zip, or call import-archive. Discover, Stage files, Local run, a live run against an endpoint that is not public, and Upload stay on the coding agent and the Harness CLI. Use the Harness CLI command named for each of those steps.
+The hosted Harness MCP server (https://mcp.harness.io/mcp) cannot read this repository, call localhost, build the upload zip, or call import-archive. Discover, Stage files, Local run, a live run against an endpoint that is not public, and Upload stay on the coding agent and the pinned `ai-evals` runner.
 
-If the user approves archive upload, use the prompt header's `harness auth login` command for that account, organization, and project. If no header was provided, ask for the account, organization, and project before authenticating. Do not change profiles automatically. To use an existing profile, pass `--profile <name>` on commands that need Harness credentials, or set `HARNESS_PROFILE`. An explicit `--profile` takes precedence over `HARNESS_PROFILE`.
+If the user approves archive upload, use the prompt header's `harness auth login` command for that account, organization, and project, then export the selected profile's environment with `eval "$(harness auth env --export)"`. If no header was provided, ask for the account, organization, and project before authenticating. Do not change profiles automatically. An explicit `--profile <name>` takes precedence over `HARNESS_PROFILE`.
 
 ## Commands
 
 - `harness configure eval_onboarding:skill` writes or prints this skill. It does not scan and it does not write eval files. Optional `--skill-dir` chooses the destination. With no coding-agent skills directory and no `--skill-dir`, it prints the skill to stdout.
-- `harness execute eval_onboarding:scan` is an optional hint. It prints an `onboarding/v1` candidate with id, confidence, evidence, and typed value sources. It writes nothing and does not generate a tree. `--route '<METHOD path>'` narrows the hint. The agent's own reading of the repository is the source of truth. If the hint and the agent disagree, show both and let the user choose.
-- `harness list eval_onboarding:metrics` reads the full metric catalog from the Harness Evals SDK in the pinned runner. It prints every catalog entry, including descriptions, constructor options and required options, default thresholds, LLM/embedding requirements, execution scope, and onboarding support. It does not scan the repository, install packages, call an agent or judge, or write files.
-- Write the .harness/evals tree only with the Harness CLI validate-and-write command `harness execute eval_onboarding:stage`. Pass `--repo "<repository>"` to scope staging to that repository; the selected tree root is `<repository>/.harness/evals`. Pass `--confirm --file <path>` pointing at a temporary JSON file, or pass legacy flags that map unambiguously onto `onboarding/v1`. `--confirm` is required after the user says yes. Without it, the command writes nothing. The file uses `schema_version: "onboarding/v1"`. Value sources are `literal`, `input`, `env`, and `harness_secret` with D2 field names (`name`, `ref`, `env`). Do not use `env_name` or `secret_ref`. Never put a secret value in the file. Flags override the same legacy fields in a legacy file. They cannot be combined with an `onboarding/v1` file. Staging requires an explicit non-empty `cases` list with unique case identities; if scan has no cases, ask the user to confirm or add a sample case before staging.
-- `harness execute eval_onboarding:run <agent-id> --root "<repository>/.harness/evals" [--environment local|<live-name>] [--env NAME]` runs a staged agent under that selected root. `local` is the default. Repeat `--env NAME` for each approved application variable. The command checks the pinned runner and does not upgrade it. If the runner does not support `onboarding/v1`, it stops without modifying the tree. Do not remove query parameters or auth headers to work around this. Harness credentials are not passed to the runner.
-- `harness create eval_onboarding:archive --root "<repository>/.harness/evals"` validates and uploads that selected root, then prints Agent and Eval links. Git sync is not applied by the upload.
+- `ai-evals onboard-metrics` prints the full SDK metric catalog as JSON, including constructor options, requirements, execution scope, and onboarding support. It does not scan, install packages, call providers, or write files.
+- `ai-evals onboard-stage --repo "<repository>" --file <path> --confirm` validates the complete candidate and writes only new or identical files under `<repository>/.harness/evals`. `--confirm` is required after the user says yes. The file uses `schema_version: "onboarding/v1"` with `literal`, `input`, `env`, and `harness_secret` value sources. Never put a secret value in the file. Staging requires explicit non-empty `cases` and `metrics` lists with unique identities.
 
-`execute eval_onboarding:stage` accepts `--confirm` plus `--agent`, `--endpoint`, `--method`, `--request-field`, `--request-fields`, `--response-path`, `--auth-header`, `--auth-env`, `--input-text`, and `--expected` for a legacy file. `--auth-header` is a header name. `--auth-env` is an environment-variable name. Never pass a secret value. A header name without an environment-variable name does not map to `onboarding/v1`, and the command writes nothing.
+`onboard-stage` also accepts legacy candidate files and the legacy flags `--agent`, `--endpoint`, `--method`, `--request-field`, `--request-fields`, `--response-path`, `--auth-header`, `--auth-env`, `--input-text`, and `--expected`. Legacy flags override legacy file fields and cannot be combined with an onboarding/v1 file. Header and environment-variable flags contain names only, never secret values.
+
+- `ai-evals onboard-run --agent <agent-id> --root "<repository>/.harness/evals" [--environment local|<live-name>] [--env NAME]` runs a staged agent. Repeat `--env NAME` for each approved application variable. Harness credentials and unselected application variables are not exposed to the target run.
+- `ai-evals onboard-upload --root "<repository>/.harness/evals"` validates and uploads the selected root without following redirects, then prints Agent and Eval links. Git sync is not applied by the upload.
 
 Metric selections go in the candidate file's `metrics` list. Each selection has an SDK `kind`, optional numeric `threshold`, optional unique `score_name`, constructor `options`, and optional `config`. Use `config.metadata` for non-secret provider/model settings and `config.criteria` for judge criteria. Never put keys or credentials in metric options or config. The stager derives metric type and dimension from the SDK catalog and checks construction without calling providers. This does not verify credentials, provider connectivity, or dataset suitability.
 
@@ -51,7 +51,6 @@ Example candidate file, illustrating the `onboarding/v1` shape only. Replace the
     "method": "POST",
     "response_path": "output.text",
     "request_template": {"text": {"source": "input", "selector": "text"}},
-    "query_params": {"region": {"source": "env", "name": "REGION"}},
     "auth_headers": {"Authorization": {"source": "env", "name": "SUPPORT_TOKEN"}}
   },
   "environments": {"local": {"endpoint": "https://agent.example.com/api/chat", "secrets": {}}},
@@ -64,33 +63,34 @@ Example candidate file, illustrating the `onboarding/v1` shape only. Replace the
 }
 ```
 
-The tree the command writes is `.harness/evals/agents/<identifier>/agent.yaml`, `.harness/evals/datasets/<identifier>.jsonl`, and `.harness/evals/metric-sets/<identifier>.yaml`. The agent file references that dataset and metric set and declares the suite. Include every user-selected metric, its options, threshold, and score name in the candidate. A missing or empty metrics list is rejected rather than defaulting to exact match. If `execute eval_onboarding:stage` reports that a destination differs and was left unchanged, show that message and ask how to proceed. Do not overwrite the file by hand, delete existing files, or promise that re-staging will replace a non-identical tree.
+The tree the command writes is `.harness/evals/agents/<identifier>/agent.yaml`, `.harness/evals/datasets/<identifier>.jsonl`, and `.harness/evals/metric-sets/<identifier>.yaml`. The candidate JSON above is staging input, not the generated agent schema. The generated agent file uses `apiVersion: harness.ai.evals.config/v1alpha1`, `kind: AgentEvaluationConfiguration`, `agent.request`/`agent.response`, `evals[].metricSets`, `evals[].test.dataset.itemsPath`, and `suites[].acceptance`. Dataset and metric-set references are relative to the agent file, normally `../../datasets/<identifier>.jsonl` and `../../metric-sets/<identifier>.yaml`. The metric-set file contains inline `metrics`, each with `identifier`, `name`, a full proto `type` such as `METRIC_TYPE_HEURISTIC`, `config.kind`, options, and threshold. Separate `target.query_params` cannot be represented by this proto; put fixed parameters in the confirmed environment URL instead of silently dropping them. Include every user-selected metric, its options, threshold, and score name in the candidate. A missing or empty metrics list is rejected rather than defaulting to exact match. If `onboard-stage` reports that a destination differs and was left unchanged, show that message and ask how to proceed. Do not overwrite the file by hand, delete existing files, or promise that re-staging will replace a non-identical tree.
 
-## Harness CLI setup
+## Runner setup
 
 Show a step only when the next action needs it. Skip a step that is already done.
 
-If `harness version` fails, ask the user whether to install the CLI, then install it only after confirmation and run `harness version` again:
+If `harness version` fails, ask whether to install the unified CLI for skill installation, then install it only after confirmation:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/harness/cli/main/install.sh | sh
-```
-
-Before the first onboarding command, ask the user whether to enable the module if it is not enabled. Enabling changes the user's CLI configuration; run this only after confirmation:
-
-```bash
 harness install module aievals
 ```
 
-A local or live target run does not need a Harness login. Authenticate with Harness only when importing an archive. Do not paste tokens into chat or write them into the repository.
+If `ai-evals onboard-metrics` fails because the runner is missing or has the wrong version, show the failure and ask before installing the pinned runner. Do not silently upgrade or install a second SDK:
 
-Metric discovery requires the pinned runner but not Harness authentication or provider credentials. If it is missing or mismatched, show the CLI's exact remediation and ask before installing the pinned runner; do not silently upgrade or install a second SDK. Repeat catalog discovery after installation. If discovery fails, stop metric selection and explain the error instead of inventing a catalog or falling back to exact match.
+```bash
+uv venv "$HOME/.harness/aievals-runner"
+uv pip install --python "$HOME/.harness/aievals-runner/bin/python" 'ai-evals-runner==0.7.16'
+export PATH="$HOME/.harness/aievals-runner/bin:$PATH"
+```
+
+A local or live target run does not need a Harness login. Authenticate only when importing an archive, then use `eval "$(harness auth env --export)"` for the selected profile. Do not paste tokens into chat or write them into the repository.
 
 Show provider setup only for the metrics the user chooses. LLM metrics require a configured judge; embedding metrics require an embedding backend; some metrics require both. Explain that these may make paid external calls and send case data to the selected provider. Agree on non-secret provider/model settings and credentials supplied through the provider's supported local environment variables. Heuristic metrics do not need a provider key. Never put a key in chat, command arguments, candidate files, or the repository, and never print environment-variable values.
 
 ## Stage 1. Discover
 
-Scan the repository yourself. Any framework counts. A route, a chat handler, an agent class, a prompt call, or a server that returns model output is enough to present a candidate. You may run `harness execute eval_onboarding:scan` as a hint. Do not treat the hint as the only place an agent can be found, and do not write files in this stage.
+Scan the repository yourself. Any framework counts. A route, a chat handler, an agent class, a prompt call, or a server that returns model output is enough to present a candidate. Do not write files in this stage.
 
 Present what you found: agent purpose, endpoint, method, port, request field, response path, and auth header name. Cite source paths for the contract, prompts, tools, tests, and sample cases. Identify output shape, whether wording varies, available reference answers, retrieval context, tool traces, conversation history, and telemetry. Mark missing information explicitly. If several agents or routes are plausible, list them and ask the user to pick. Do not pick one by file order, use a fixed agent identifier, or fabricate reference answers.
 
@@ -108,9 +108,9 @@ Checkpoint: Use this endpoint, pick another candidate, or set one up?
 
 ### Choose metrics for the confirmed agent
 
-Before proposing files, run `harness list eval_onboarding:metrics`. Inspect the complete returned catalog, not just the first entries or a remembered shortlist. Summarize available categories and how many entries are supported by onboarding. Entries marked unsupported remain visible, but explain their limitation rather than recommending them as runnable.
+Before proposing files, run `ai-evals onboard-metrics`. Inspect the complete returned catalog, not just the first entries or a remembered shortlist. Summarize available categories and how many entries are supported by onboarding. Entries marked unsupported remain visible, but explain their limitation rather than recommending them as runnable.
 
-Match catalog descriptions and options against the confirmed agent's purpose and observed data. Where a description is insufficient, read the selected metric's SDK implementation identified by `implementation` using the pinned runner's installed SDK; do not import repository code or install another SDK. Check required case fields and whether this runner actually supplies them. Check `execution_scope`: dataset-level and repeated-run metrics need the appropriate dataset or run grouping, not a single ordinary sample. Do not confuse constructor options with dataset fields or assume `metadata` populates arbitrary runtime fields.
+Match catalog descriptions and options against the confirmed agent's purpose and observed data. Where a description is insufficient, read the selected metric's SDK implementation identified by `implementation` using the pinned runner's installed SDK; do not import repository code or install another SDK. Check required case fields and whether this runner actually supplies them. Check `execution_scope`: dataset-level and repeated-run metrics need the appropriate dataset or run grouping, not a single ordinary sample. Do not confuse constructor options with dataset fields or assume `metadata` populates arbitrary runtime fields. Embedding-catalog entries are marked unsupported because `AgentEvaluationConfiguration` has no embedding metric type.
 
 Recommend a small, complementary set, with a table containing the exact SDK kind, why it fits this agent (with repository evidence), required case fields, required options, proposed threshold and rationale, and LLM/embedding cost/setup needs. Use SDK thresholds as starting points, not calibrated promises; preserve an explicit user threshold, including zero. Offer other relevant alternatives and let the user choose metrics not on the shortlist.
 
@@ -134,7 +134,7 @@ After the user confirms the agent and metrics, show the selected root (`<reposit
 
 Checkpoint: Write these files? Selected root: `<repository>/.harness/evals`.
 
-Only after yes, write a temporary JSON file outside the selected eval tree containing the complete confirmed `onboarding/v1` candidate, including all chosen agent settings, cases, and metrics; this is a full candidate, not a partial patch. Pass that file with `--file <path>` when calling `harness execute eval_onboarding:stage --confirm --file <path> --repo "<repository>"`. Do not write the tree with a standalone script or by hand. If catalog lookup, options validation, or schema validation fails, show the failure and correct the candidate with user approval; never silently retry without the selected metrics. After success, read back the three generated files and verify the chosen agent, case fields, metric kinds, options, thresholds, and references were preserved. Report the directory paths, then discard only the temporary candidate file.
+Only after yes, write a temporary JSON file outside the selected eval tree containing the complete confirmed `onboarding/v1` candidate, including all chosen agent settings, cases, and metrics; this is a full candidate, not a partial patch. Pass that file with `--file <path>` when calling `ai-evals onboard-stage --confirm --file <path> --repo "<repository>"`. Do not write the tree with a standalone script or by hand. If catalog lookup, options validation, or schema validation fails, show the failure and correct the candidate with user approval; never silently retry without the selected metrics. After success, read back the three generated files and verify the `AgentEvaluationConfiguration` fields above, the chosen agent, case fields, metric kinds, options, thresholds, and agent-relative references were preserved. Report the directory paths, then discard only the temporary candidate file.
 
 ## Stage 3. Local run
 
@@ -144,7 +144,7 @@ For local or live target runs, have the user export the necessary application va
 
 Checkpoint: Run this eval locally with the compatible pinned runner from `<repository>/.harness/evals`?
 
-Only after yes, run `harness execute eval_onboarding:run <agent-id> --root "<repository>/.harness/evals" --environment local`. Explain the result in plain language: what was called, what passed or failed, and any diagnostic the command printed. Do not hide a non-zero exit. Do not rewrite files unless the user asks.
+Only after yes, run `ai-evals onboard-run --agent <agent-id> --root "<repository>/.harness/evals" --environment local`. Explain the result in plain language: what was called, what passed or failed, and any diagnostic the command printed. Do not hide a non-zero exit. Do not rewrite files unless the user asks.
 
 Checkpoint: What should we do next: run against a live agent, upload to Harness, run on the platform, view results, or add cases or metrics? Use the same selected root `<repository>/.harness/evals` for any later CLI run or upload.
 
@@ -154,23 +154,23 @@ Do only the stage the user picks. Ask before each action. After it finishes, ask
 
 ### Run against a live agent
 
-This stage stays on the Harness CLI. The hosted MCP server cannot call localhost or an endpoint that is not public.
+This stage stays on the pinned `ai-evals` runner. The hosted MCP server cannot call localhost or an endpoint that is not public.
 
 Ask for the live environment name. Show the command with the selected root `<repository>/.harness/evals`.
 
 Checkpoint: Run this eval against that live environment from `<repository>/.harness/evals`?
 
-Then run `harness execute eval_onboarding:run <agent-id> --root "<repository>/.harness/evals" --environment <live-name>`. Explain the result the same way as the local run.
+Then run `ai-evals onboard-run --agent <agent-id> --root "<repository>/.harness/evals" --environment <live-name>`. Explain the result the same way as the local run.
 
 ### Upload to Harness
 
-This stage stays on the Harness CLI. The hosted MCP server cannot build the zip or call import-archive.
+This stage stays on the pinned `ai-evals` runner. The hosted MCP server cannot build the zip or call import-archive.
 
 Say that this validates and uploads the selected root `<repository>/.harness/evals`, and that the CLI will print Agent and Eval links.
 
 Checkpoint: Upload the eval from `<repository>/.harness/evals` to Harness?
 
-Then run `harness create eval_onboarding:archive --root "<repository>/.harness/evals"`. Show the links it prints.
+Then run `ai-evals onboard-upload --root "<repository>/.harness/evals"`. Show the links it prints.
 
 ### Run on the platform
 
@@ -202,4 +202,4 @@ Read the existing agent, dataset, and metric-set files first and preserve the us
 
 Checkpoint: Write these updated files under the selected root `<repository>/.harness/evals`?
 
-Then create a temporary JSON file outside the selected eval tree containing the full confirmed `onboarding/v1` candidate, preserving all existing agent settings, cases, and metrics and including the requested additions; do not submit a partial patch. Call `harness execute eval_onboarding:stage --confirm --file <path> --repo "<repository>"`. The stager does not overwrite non-identical files. If the existing tree differs, show the collision and stop; do not present staging as an in-place update, bypass the protection, or reset metrics to exact match. The user must reconcile the repository files through its normal review/edit workflow before staging the next confirmed candidate. Discard only the temporary candidate file after the command completes. Show LLM or embedding provider setup only when those metrics were chosen, and ask again before any subsequent run or upload.
+Then create a temporary JSON file outside the selected eval tree containing the full confirmed `onboarding/v1` candidate, preserving all existing agent settings, cases, and metrics and including the requested additions; do not submit a partial patch. Call `ai-evals onboard-stage --confirm --file <path> --repo "<repository>"`. The stager does not overwrite non-identical files. If the existing tree differs, show the collision and stop; do not present staging as an in-place update, bypass the protection, or reset metrics to exact match. The user must reconcile the repository files through its normal review/edit workflow before staging the next confirmed candidate. Discard only the temporary candidate file after the command completes. Show LLM or embedding provider setup only when those metrics were chosen, and ask again before any subsequent run or upload.

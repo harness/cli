@@ -72,6 +72,7 @@ type npmVersion struct {
 	scopedName string
 	version    string
 	tarball    string
+	shasum     string
 	published  string
 }
 
@@ -114,7 +115,8 @@ func (a *adapter) listVersions(owner string) ([]npmVersion, error) {
 		}
 		sort.Strings(versions)
 		for _, v := range versions {
-			tarball := meta.Versions[v].Dist.Tarball
+			dist := meta.Versions[v].Dist
+			tarball := dist.Tarball
 			if tarball == "" {
 				return nil, fmt.Errorf("npm metadata for %s@%s has no dist.tarball", scopedName, v)
 			}
@@ -122,6 +124,7 @@ func (a *adapter) listVersions(owner string) ([]npmVersion, error) {
 				scopedName: scopedName,
 				version:    v,
 				tarball:    tarball,
+				shasum:     dist.Shasum,
 				published:  meta.Time[v],
 			})
 		}
@@ -143,6 +146,7 @@ func (a *adapter) GetFiles(owner string) ([]types.File, error) {
 			Name:         v.fileName(),
 			Uri:          uri,
 			LastModified: v.published,
+			SHA1:         v.shasum,
 		})
 	}
 	return files, nil

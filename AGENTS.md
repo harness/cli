@@ -34,6 +34,8 @@ harness <verb> <noun> --help   # flags for a specific command
 | `update` | Write a resource's fields — reversible by writing the old value back. |
 | `delete` | Destroy a server-side Harness resource. |
 | `execute` | Initiate work that yields a run or result. |
+| `push` | Upload raw file bytes to Harness; the CLI sends them as an opaque payload. |
+| `pull` | Download stored content to the local filesystem (artifacts, repositories, PR branches). |
 
 Unsure which verb an operation belongs to (e.g. `import` vs `create`, `execute` vs `update`)? See [docs/verbs.md](docs/verbs.md) for the full classification rules.
 
@@ -172,6 +174,8 @@ Available variables: `ctx.id`, `ctx.idParts[N]`, `ctx.parentId`, `auth.account`,
 - `requires_parentid: true` → user passes the parent as a positional arg; available as `ctx.parentId`. Used for `list`/`create` where the sub-resource doesn't have its own id yet.
 - For a `list`/`create` with a composite parent (e.g. `<repo_id>/<pr_number>`), combine them: `requires_parentid: true` + `id_parts: N`; the parent is split into `ctx.parentIdParts[0..N-1]` (see `list pr_reviewer` in `code.spec.yaml`).
 - `id_formats: ["<repo>/<branch...>"]` names the parts of whichever positional the verb takes (the id, or the list/create scope); read them as `ctx.ids.<name>` (Go: `ctx.Ids`). `<name...>` may contain `/` (at most one per format); list several formats for optional leading parts (`["<pipeline>/<execution>", "<execution>"]`). Users can pass a JSON array (`'["a","b/c"]'`) to give parts exactly. Usage text is generated from the formats unless `id_label`/`parentid_label` is set. Don't combine with `id_parts`/`id_allow_slash`.
+- Plain ids reject empty parts (`repo/`, `a//b`) for `id_formats` and `id_parts`, and multi flags reject empty elements (`a,,b`). `id_formats` still accepts them via the JSON-array form.
+- `allow_multi_id: true` (delete/execute only) takes one or more space-separated positional ids: read them as `ctx.idList`; `ctx.id` is the comma-joined list. Ids are passed through unparsed, empty ones are rejected. Don't combine with `no_id`, `id_parts`, `id_allow_slash`, `id_formats`, `has_args`, `flags_builtin.set` or `confirm_mode: confirm_id`.
 - Build ids for output with `idjoin(a, b, ...)` (Go: `spec.IdJoin`), which falls back to the JSON form when the plain form wouldn't parse back. Use `pathEscape(...)` for APIs that expect `%2F` instead of a raw `/`.
 
 ### expr-lang tips
@@ -267,7 +271,7 @@ Do not add tests for mechanical pass-through or framework guarantees (e.g. Cobra
 | `platform.spec.yaml` | Platform resources (projects, orgs, etc.) |
 | `pipeline.spec.yaml` | CI/CD pipelines |
 | `core.spec.yaml` | Core resources |
-| `ci.spec.yaml` | execute local_annotation; execute error:validate, error:evaluate; execute coverage:analyze, coverage:upload, coverage:wait_until; push managed_artifact; pull managed_artifact |
+| `ci.spec.yaml` | execute local_annotation; execute error:validate, error:evaluate; execute coverage:analyze, coverage:wait_until; push coverage; push pipeline_artifact; pull pipeline_artifact |
 
 ## Security — never put real credentials in code or comments
 

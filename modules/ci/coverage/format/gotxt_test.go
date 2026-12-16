@@ -96,13 +96,66 @@ example.com/pkg/file.go:3.14,5.2 1 3
 	}
 }
 
-func TestCoverageGotxtParser_MismatchedBlockBoundariesError(t *testing.T) {
-	input := `mode: set
-example.com/pkg/file.go:3.14,5.2 1 1
-example.com/pkg/file.go:3.14,9.2 1 1
-`
-	p := newGotxtParser()
-	if _, err := p.Parse(strings.NewReader(input)); err == nil {
-		t.Fatal("Parse() error = nil, want error for a block whose start coordinates repeat with a different end")
+func collectGotxt(t *testing.T, input string) ([]LineRecord, error) {
+	t.Helper()
+	seq, err := newGotxtParser().Parse(strings.NewReader(input))
+	if err != nil {
+		return nil, err
+	}
+	var records []LineRecord
+	for r := range seq {
+		records = append(records, r)
+	}
+	return records, nil
+}
+
+func TestCoverageGotxtParser_SameStartDifferentEndIsAccepted(t *testing.T) {
+	records, err := collectGotxt(t, "mode: set\na.go:3.14,5.2 1 1\na.go:3.14,9.2 1 0\n")
+	if err != nil {
+		t.Fatalf("Parse() error = %v, want nil", err)
+	}
+	if len(records) != 7 || records[0].LineType != LinePartial {
+		t.Fatalf("records = %+v, want lines 3-9 with line 3 partial", records)
+	}
+}
+
+func TestCoverageGotxtParser_FilesEmittedInSortedOrder(t *testing.T) {
+	records, err := collectGotxt(t, "mode: set\nb.go:1.1,1.2 1 1\na.go:1.1,1.2 1 1\n")
+	if err != nil || len(records) != 2 || records[0].FilePath != "a.go" || records[1].FilePath != "b.go" {
+		t.Fatalf("records = %+v, err = %v, want a.go then b.go", records, err)
+	}
+}
+
+func TestCoverageGotxtParser_StrictInput(t *testing.T) {
+	tests := map[string]string{
+		"blank line":           "mode: set\n\na.go:1.1,1.2 1 1\n",
+		"mode without space":   "mode:set\na.go:1.1,1.2 1 1\n",
+		"empty mode":           "mode: \na.go:1.1,1.2 1 1\n",
+		"inconsistent NumStmt": "mode: set\na.go:1.1,1.2 1 1\na.go:1.1,1.2 2 1\n",
+	}
+	for name, input := range tests {
+		if _, err := collectGotxt(t, input); err == nil {
+			t.Errorf("%s: Parse() error = nil, want error", name)
+		}
+	}
+}
+
+func TestCoverageGotxtParser_EmptyInputYieldsNothing(t *testing.T) {
+	records, err := collectGotxt(t, "")
+	if err != nil || len(records) != 0 {
+		t.Fatalf("records = %+v, err = %v, want none and no error", records, err)
+	}
+}
+
+func TestCoverageGotxtParser_OnlyAdjacentIdenticalBlocksMerge(t *testing.T) {
+	records, err := collectGotxt(t, "mode: set\na.go:3.1,5.2 1 0\na.go:3.1,9.2 1 1\na.go:3.1,5.2 1 1\n")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if len(records) != 7 || records[0].LineType != LinePartial || records[3].LineType != LineCovered {
+		t.Fatalf("records = %+v, want lines 3-5 partial and 6-9 covered", records)
+	}
+	if _, err := collectGotxt(t, "mode: set\na.go:3.1,5.2 1 1\na.go:3.1,9.2 1 1\na.go:3.1,5.2 2 1\n"); err != nil {
+		t.Fatalf("separated identical spans with different NumStmt: error = %v, want nil", err)
 	}
 }

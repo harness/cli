@@ -253,6 +253,7 @@ type Ctx struct {
 	MutationFlags         []FieldMutation   // explicit flags in parse order, followed by positional sets
 	MutationOrderCaptured bool              // use MutationFlags rather than the legacy SetArgs/DelArgs views
 	Args                  []string          // extra positional args beyond [id] (when HasArgs set on spec)
+	IdList                []string          // positional ids when allow_multi_id is set on spec; Id is their comma-joined form
 	IdParts               []string          // id split on "/" when id_parts > 1 on spec; length equals the number of actual parts. With id_formats, the matched format's part values
 	Ids                   map[string]string // id_formats part name → value for the positional id/scope; nil when the spec has no id_formats
 	IdHint                string            // appended to 4xx errors when the id matched an id_formats format with a <name...> part

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -250,6 +251,13 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 		if len(args) > 0 {
 			ctx.Id = args[0]
 			consumedIdArg = true
+			if cs.AllowMultiId {
+				if slices.Contains(args, "") {
+					return nil, fmt.Errorf("%s %s: ids must not be empty%s", cs.Verb, cs.Noun, cs.UsageLine())
+				}
+				ctx.IdList = args
+				ctx.Id = strings.Join(args, ",")
+			}
 		}
 	} else if vspec.AllowsId || cs.AllowsId {
 		// The id is optional here, so args[0] is only really the id if it
@@ -303,7 +311,7 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 	}
 	// --ui accepts a partial "a/" prefix that runSeqPicker completes; ensureIds parses afterwards.
 	deferIdFormats := uiFlag && cs.VerbHandler == VerbGet && len(cs.IdFormats) > 0
-	if !deferIdFormats {
+	if !deferIdFormats && !cs.AllowMultiId {
 		if err := validateIdParts(cs, vspec, ctx); err != nil {
 			return nil, err
 		}
@@ -370,6 +378,9 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 		return nil, err
 	}
 	for _, f := range cs.Flags {
+		if vals := cmdctx.GetStringSlice(ctx.FlagValues, f.Name); f.IsMulti && !f.IsArray && len(vals) > 1 && slices.Contains(vals, "") {
+			return nil, fmt.Errorf("--%s must not contain empty values", f.Name)
+		}
 		if !f.Required {
 			continue
 		}
@@ -554,11 +565,12 @@ func validateIdParts(cs *spec.CommandSpec, vspec VerbSpec, ctx *cmdctx.Ctx) erro
 	if val == "" || cs.IdAllowSlash {
 		return nil
 	}
-	allowed := max(cs.IdParts-1, 0)
-	if got := strings.Count(val, "/"); got > allowed {
-		if cs.IdParts > 1 {
-			return fmt.Errorf("expected %s with exactly %d parts separated by '/', got %q", label, cs.IdParts, val)
+	if cs.IdParts > 1 {
+		parts := strings.Split(val, "/")
+		if len(parts) != cs.IdParts || slices.Contains(parts, "") {
+			return fmt.Errorf("expected %s with exactly %d non-empty parts separated by '/', got %q", label, cs.IdParts, val)
 		}
+	} else if strings.Contains(val, "/") {
 		return fmt.Errorf("%s %s: %s must not contain '/' (got %q)", cs.Verb, cs.Noun, label, val)
 	}
 	if cs.IdParts > 1 {

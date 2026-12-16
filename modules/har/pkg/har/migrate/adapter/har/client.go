@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"mime/multipart"
 	http2 "net/http"
 	"net/url"
@@ -43,17 +44,43 @@ func (t *xAPIKeyTransport) RoundTrip(req *http2.Request) (*http2.Response, error
 	return t.base.RoundTrip(req)
 }
 
-func retryingHTTPClient() *http2.Client {
+const (
+	// v1RequestTimeout bounds one attempt of a v1 call. A lookup that searches the whole account can
+	// take more than 20s on a large one.
+	v1RequestTimeout = 60 * time.Second
+	// A files listing page of a large registry can outlast a v1 call.
+	v3RequestTimeout = 60 * time.Second
+)
+
+// Bounds of the wait between attempts. Variables so tests can shorten them.
+var (
+	retryWaitMin = 500 * time.Millisecond
+	retryWaitMax = 10 * time.Second
+)
+
+// retryBackoff waits retryWaitMin, doubling per attempt up to retryWaitMax, with jitter so parallel
+// callers do not retry in step. A Retry-After the server sent (429, 503) is followed as given.
+func retryBackoff(minWait, maxWait time.Duration, attempt int, resp *http2.Response) time.Duration {
+	d := retryablehttp.DefaultBackoff(minWait, maxWait, attempt, resp)
+	if resp != nil && resp.Header.Get("Retry-After") != "" {
+		return d
+	}
+	return min(d+rand.N(d/2+1), maxWait)
+}
+
+// retryingHTTPClient retries transient failures with exponential backoff. The timeout applies to
+// each attempt: set on the outer client it would cover every retry together, so one slow response
+// used up the whole budget and was never retried. Only read calls (the registry, artifact, version
+// and file listings) use it.
+func retryingHTTPClient(timeout time.Duration) *http2.Client {
 	rc := retryablehttp.NewClient()
 	rc.RetryMax = 5
-	rc.RetryWaitMin = 200 * time.Millisecond
-	rc.RetryWaitMax = 1 * time.Minute
-	rc.Backoff = retryablehttp.RateLimitLinearJitterBackoff
+	rc.RetryWaitMin = retryWaitMin
+	rc.RetryWaitMax = retryWaitMax
+	rc.Backoff = retryBackoff
 	rc.Logger = nil
-
-	std := rc.StandardClient() // returns *http.Client using a retrying RoundTripper
-	std.Timeout = 20 * time.Second
-	return std
+	rc.HTTPClient.Timeout = timeout
+	return rc.StandardClient() // returns *http.Client using a retrying RoundTripper
 }
 
 // newClient constructs a har client
@@ -81,13 +108,13 @@ func newClient(reg *types.RegistryConfig) *client {
 	}
 
 	arClient, _ := ar.NewClientWithResponses(reg.APIBaseURL+"/gateway/har/api/v1",
-		ar.WithHTTPClient(retryingHTTPClient()),
+		ar.WithHTTPClient(retryingHTTPClient(v1RequestTimeout)),
 		withXApiKey)
 
 	pkgClient, _ := ar_pkg.NewClientWithResponses(reg.Endpoint, withXApiKeyPkg)
 
 	v3Client, _ := ar_v3.NewClientWithResponses(reg.APIBaseURL+"/gateway/har/api/v3",
-		ar_v3.WithHTTPClient(retryingHTTPClient()),
+		ar_v3.WithHTTPClient(retryingHTTPClient(v3RequestTimeout)),
 		ar_v3.WithRequestEditorFn(func(_ context.Context, req *http2.Request) error {
 			req.Header.Set("x-api-key", token)
 			auth.SetAccountHeader(req, reg.AccountID)
@@ -98,7 +125,7 @@ func newClient(reg *types.RegistryConfig) *client {
 	return &client{
 		client: &http2.Client{
 			Transport: &xAPIKeyTransport{
-				base:      &http2.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+				base:      &retryTransport{base: &http2.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}},
 				token:     token,
 				accountID: reg.AccountID,
 			},
@@ -880,22 +907,46 @@ func (c *client) artifactGetFilesForVersion(
 	return names, err
 }
 
+type indexedFile struct {
+	path   string
+	digest types.FileDigest
+}
+
 // artifactFilePathsForVersion returns each file's HAR path, which is what
-// ExistingIndex expects; it falls back to the name if the server omits the path.
+// ExistingIndex expects, with its checksums; it falls back to the name if the
+// server omits the path.
 func (c *client) artifactFilePathsForVersion(
 	ctx context.Context,
 	registryRef, pkg, version string,
-) ([]string, error) {
+) ([]indexedFile, error) {
 	files, err := c.listArtifactFiles(ctx, registryRef, pkg, version)
-	paths := make([]string, 0, len(files))
+	out := make([]indexedFile, 0, len(files))
 	for _, f := range files {
+		p := f.Name
 		if f.Path != nil && *f.Path != "" {
-			paths = append(paths, *f.Path)
-		} else {
-			paths = append(paths, f.Name)
+			p = *f.Path
+		}
+		out = append(out, indexedFile{path: p, digest: parseFileChecksums(f.Checksums)})
+	}
+	return out, err
+}
+
+// parseFileChecksums reads the "<ALGORITHM>: <hex>" entries of a v1 file listing.
+func parseFileChecksums(checksums []string) types.FileDigest {
+	var d types.FileDigest
+	for _, c := range checksums {
+		alg, value, ok := strings.Cut(c, ":")
+		if !ok {
+			continue
+		}
+		switch strings.ToUpper(strings.TrimSpace(alg)) {
+		case "SHA-1":
+			d.SHA1 = strings.TrimSpace(value)
+		case "SHA-256":
+			d.SHA256 = strings.TrimSpace(value)
 		}
 	}
-	return paths, err
+	return d
 }
 
 func (c *client) listArtifactFiles(
@@ -935,41 +986,46 @@ func (c *client) listArtifactFiles(
 	return allFiles, nil
 }
 
+// getRegistry finds the destination registry by its identifier through the v3 registries API,
+// searching the whole account like the v1 lookup it replaces.
 func (c *client) getRegistry(
 	ctx context.Context,
 	registry string,
 ) (types.RegistryInfo, error) {
 	page := int64(0)
 	size := int64(100)
+	scope := ar_v3.ListRegistriesV3ParamsScopeDescendants
 	for {
-		descendants := ar.GetAllRegistriesParamsScopeDescendants
-		response, err := c.apiClient.GetAllRegistriesWithResponse(ctx, c.accountID,
-			&ar.GetAllRegistriesParams{
-				Page:       &page,
-				Size:       &size,
-				SearchTerm: &registry,
-				Scope:      &descendants,
-			})
-		if err != nil || response.StatusCode() != http2.StatusOK {
+		response, err := c.v3Client.ListRegistriesV3WithResponse(ctx, &ar_v3.ListRegistriesV3Params{
+			AccountIdentifier: c.accountID,
+			SearchTerm:        &registry,
+			Scope:             &scope,
+			Page:              &page,
+			Size:              &size,
+		})
+		if err != nil {
 			return types.RegistryInfo{}, fmt.Errorf("failed to get registry: %w", err)
+		}
+		if response.StatusCode() != http2.StatusOK {
+			return types.RegistryInfo{}, types.NewStatusError(response.StatusCode(), "failed to get registry: %s",
+				response.Status())
 		}
 		data := response.JSON200
 		if data == nil {
 			return types.RegistryInfo{}, fmt.Errorf("failed to get data for registry: %s", response.Status())
 		}
-		registries := data.Data.Registries
 
-		for _, v := range registries {
-			if v.Identifier != registry {
+		for _, v := range data.Items {
+			if v.Name != registry {
 				continue
 			}
-			return types.RegistryInfo{
-				Type: string(v.Type),
-				URL:  v.Url,
-				Path: *v.Path,
-			}, nil
+			info := types.RegistryInfo{Type: string(v.Type), URL: v.Url}
+			if v.Path != nil {
+				info.Path = *v.Path
+			}
+			return info, nil
 		}
-		if len(registries) < int(size) || (nil != data.Data.PageCount && nil != data.Data.PageIndex && (*data.Data.PageIndex+1 >= *data.Data.PageCount)) {
+		if !data.HasMore {
 			break
 		}
 		page++
@@ -1376,7 +1432,7 @@ func (c *client) uploadConanFile(
 }
 
 func (c *client) buildExistingIndex(ctx context.Context, registryRef string, concurrency int) (*types.ExistingIndex, error) {
-	if idx, ok, err := c.buildMavenIndexV3(ctx, registryRef, concurrency); ok || err != nil {
+	if idx, ok, err := c.buildMavenIndexV3(ctx, registryRef); ok || err != nil {
 		return idx, err
 	}
 	// Step 1: collect all artifact (package) names for this registry.
@@ -1455,13 +1511,13 @@ func (c *client) buildExistingIndex(ctx context.Context, registryRef string, con
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			paths, err := c.artifactFilePathsForVersion(ctx, registryRef, pv.pkg, pv.version)
+			files, err := c.artifactFilePathsForVersion(ctx, registryRef, pv.pkg, pv.version)
 			if err != nil {
 				log.Warn().Err(err).Str("pkg", pv.pkg).Str("version", pv.version).Msg("buildExistingIndex: failed to list files for version, skipping")
 				return
 			}
-			for _, p := range paths {
-				idx.AddFile(pv.pkg, pv.version, p)
+			for _, f := range files {
+				idx.AddFileDigest(pv.pkg, pv.version, f.path, f.digest)
 			}
 		}()
 	}

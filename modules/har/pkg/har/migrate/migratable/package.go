@@ -138,10 +138,7 @@ func (r *Package) Pre(ctx context.Context) error {
 
 	if !r.config.Overwrite && ((r.artifactType == types.HELM_LEGACY || r.artifactType == types.HELM_HTTP) && r.pkg.Name != "" && r.pkg.Version != "") {
 		exists, err := checkExistsWithRetry(ctx, logger, func() (bool, error) {
-			if r.artifactType == types.HELM_LEGACY {
-				return r.helmChartTagExists(ctx)
-			}
-			return r.destAdapter.VersionExists(ctx, r.pkg, r.registry.Path, r.pkg.Name, r.pkg.Version, r.artifactType)
+			return r.helmVersionExists(ctx)
 		})
 		if err != nil {
 			logger.Error().Err(err).Msgf("Failed to check if version exists Registry [%s], Package [%s/%s]",
@@ -173,6 +170,7 @@ func (r *Package) Pre(ctx context.Context) error {
 				Reason:   types.SkipReasonAlreadyExists,
 			}
 			r.stats.Add(stat)
+			expectPresent(r.stats, r.artifactType, stat, r.helmVersionExists)
 			return nil
 		}
 	}
@@ -435,14 +433,14 @@ func (r *Package) migrateOCI(ctx context.Context, logger zerolog.Logger) {
 	if !r.config.Overwrite {
 		res, tagErr := r.copyTagsIndividually(ctx, logger, srcImage, dstImage, craneOpts)
 		r.finishOCICopy(ctx, &stat, res, tagErr, srcImage, dstImage)
-		r.stats.Add(stat)
+		r.recordOCI(stat, srcImage, dstImage, craneOpts)
 		return
 	}
 
 	// Fast path: bulk parallel copy of every tag.
 	if err := crane.CopyRepository(srcImage, dstImage, craneOpts...); err == nil {
 		pterm.Success.Println(fmt.Sprintf("Copy repository %s to %s completed", srcImage, dstImage))
-		r.stats.Add(stat)
+		r.recordOCI(stat, srcImage, dstImage, craneOpts)
 		return
 	}
 	log.Warn().Ctx(ctx).
@@ -453,7 +451,13 @@ func (r *Package) migrateOCI(ctx context.Context, logger zerolog.Logger) {
 	// source manifests are skipped and the rest of the image still migrates.
 	res, tagErr := r.copyTagsIndividually(ctx, logger, srcImage, dstImage, craneOpts)
 	r.finishOCICopy(ctx, &stat, res, tagErr, srcImage, dstImage)
+	r.recordOCI(stat, srcImage, dstImage, craneOpts)
+}
+
+// recordOCI adds the image stat and queues its tags for validation.
+func (r *Package) recordOCI(stat types.FileStat, srcImage, dstImage string, craneOpts []crane.Option) {
 	r.stats.Add(stat)
+	expectOCI(r.stats, r.artifactType, stat, srcImage, dstImage, craneOpts, r.config.Concurrency)
 }
 
 // finishOCICopy sets stat's Status/Error from a copyTagsIndividually result,
@@ -663,6 +667,14 @@ func isStaleSourceManifestErr(err error, srcHost string) bool {
 	return false
 }
 
+// helmVersionExists checks the destination for the chart version this package migrates.
+func (r *Package) helmVersionExists(ctx context.Context) (bool, error) {
+	if r.artifactType == types.HELM_LEGACY {
+		return r.helmChartTagExists(ctx)
+	}
+	return r.destAdapter.VersionExists(ctx, r.pkg, r.registry.Path, r.pkg.Name, r.pkg.Version, r.artifactType)
+}
+
 // helmChartTagExists HEADs <chart>:<version> at the destination. HAR lists OCI
 // versions by manifest digest, so the version-list lookup never matches a chart tag.
 func (r *Package) helmChartTagExists(ctx context.Context) (bool, error) {
@@ -748,6 +760,7 @@ func (r *Package) migrateLegacyHelm(ctx context.Context) error {
 
 	pterm.Success.Println(fmt.Sprintf("Successfully pushed helm chart %s to %s", r.pkg.Name, refStr))
 	r.stats.Add(stat)
+	expectPresent(r.stats, r.artifactType, stat, r.helmVersionExists)
 	return nil
 }
 
@@ -781,8 +794,22 @@ func (r *Package) checkUploaded(
 	util.GetSkipPrinter().Println(fmt.Sprintf("%s already exists, skipping", stat.Name))
 	stat.Status = types.StatusSkip
 	stat.Reason = types.SkipReasonAlreadyExists
-	r.stats.Add(stat)
+	r.recordUpload(stat, f, artifactName, version, metadata)
 	return stat.Status
+}
+
+// recordUpload adds stat and, when it reports the upload at the destination, queues
+// it for validation with the check checkUploaded runs.
+func (r *Package) recordUpload(
+	stat types.FileStat,
+	f *types.File,
+	artifactName, version string,
+	metadata map[string]interface{},
+) {
+	r.stats.Add(stat)
+	expectPresent(r.stats, r.artifactType, stat, func(ctx context.Context) (bool, error) {
+		return r.destAdapter.UploadExists(ctx, r.destRegistry, f, artifactName, version, r.artifactType, metadata)
+	})
 }
 
 func (r *Package) migrateConda(ctx context.Context) error {
@@ -834,7 +861,7 @@ func (r *Package) migrateConda(ctx context.Context) error {
 	} else {
 		pterm.Success.Println(title)
 	}
-	r.stats.Add(stat)
+	r.recordUpload(stat, uploadFile, r.pkg.Name, r.pkg.Version, metadata)
 	return nil
 }
 
@@ -875,7 +902,7 @@ func (r *Package) migrateRPM(ctx context.Context) error {
 	} else {
 		pterm.Success.Println(title)
 	}
-	r.stats.Add(stat)
+	r.recordUpload(stat, uploadFile, r.pkg.Name, r.pkg.Name, nil)
 	return nil
 }
 
@@ -954,7 +981,7 @@ func (r *Package) migrateComposerVersion(ctx context.Context, v types.Version) e
 	} else {
 		pterm.Success.Println(title)
 	}
-	r.stats.Add(stat)
+	r.recordUpload(stat, uploadFile, r.pkg.Name, v.Name, nil)
 	return nil
 }
 
@@ -995,7 +1022,7 @@ func (r *Package) migrateSwift(ctx context.Context) error {
 	} else {
 		pterm.Success.Println(title)
 	}
-	r.stats.Add(stat)
+	r.recordUpload(stat, uploadFile, r.pkg.Name, r.pkg.Version, nil)
 	return nil
 }
 
@@ -1201,6 +1228,7 @@ func (r *Package) migrateHelmHTTP(ctx context.Context) error {
 			stat.Reason = types.SkipReasonAlreadyExists
 			pterm.Info.Println(fmt.Sprintf("%s already exists, skipping", title))
 			r.stats.Add(stat)
+			expectPresent(r.stats, r.artifactType, stat, r.helmVersionExists)
 			return nil
 		}
 		r.logger.Error().Err(err).Msg("Failed to upload helm chart")
@@ -1212,6 +1240,7 @@ func (r *Package) migrateHelmHTTP(ctx context.Context) error {
 	}
 	pterm.Success.Println(title)
 	r.stats.Add(stat)
+	expectPresent(r.stats, r.artifactType, stat, r.helmVersionExists)
 	r.migrateHelmHTTPProv(ctx)
 	return nil
 }
@@ -1322,7 +1351,7 @@ func (r *Package) migrateDebian(ctx context.Context) error {
 	} else {
 		pterm.Success.Println(title)
 	}
-	r.stats.Add(stat)
+	r.recordUpload(stat, uploadFile, r.pkg.Name, r.pkg.Name, metadata)
 
 	if isDscFile && err == nil {
 		r.migrateDebianSourceFiles(ctx)
@@ -1391,7 +1420,7 @@ func (r *Package) migrateDebianSourceFiles(ctx context.Context) {
 		} else {
 			pterm.Success.Println(fmt.Sprintf("source file %s", srcFileName))
 		}
-		r.stats.Add(srcStat)
+		r.recordUpload(srcStat, uploadFile, srcFileName, srcFileName, srcMeta)
 	}
 }
 
@@ -1467,7 +1496,7 @@ func (r *Package) migrateConan(ctx context.Context) error {
 		} else {
 			pterm.Success.Println(title)
 		}
-		r.stats.Add(stat)
+		r.recordUpload(stat, uploadFile, entry.Reference.Name, entry.Reference.Version, metadata)
 	}
 	return nil
 }
@@ -1516,14 +1545,14 @@ func (r *Package) migrateCran(ctx context.Context) error {
 			}
 			if exists {
 				r.logger.Info().Msgf("Skipping file %s as it already exists in destination", destPath)
-				r.stats.Add(types.FileStat{
+				r.recordCran(types.FileStat{
 					Name:     file.Name,
 					Registry: r.srcRegistry,
 					Uri:      file.Uri,
 					Size:     int64(file.Size),
 					Status:   types.StatusSkip,
 					Reason:   types.SkipReasonAlreadyExists,
-				})
+				}, version, destPath)
 				continue
 			}
 		}
@@ -1569,10 +1598,18 @@ func (r *Package) migrateCran(ctx context.Context) error {
 		} else {
 			pterm.Success.Println(title)
 		}
-		r.stats.Add(stat)
+		r.recordCran(stat, version, destPath)
 	}
 
 	return nil
+}
+
+// recordCran adds stat and queues the archive at destPath for validation.
+func (r *Package) recordCran(stat types.FileStat, version, destPath string) {
+	r.stats.Add(stat)
+	expectPresent(r.stats, r.artifactType, stat, func(ctx context.Context) (bool, error) {
+		return r.destAdapter.FileExists(ctx, r.registry.Path, r.pkg.Name, version, &types.File{Uri: destPath}, types.CRAN)
+	})
 }
 
 // extractUpstreamVersion strips the Debian revision and epoch from a version string.

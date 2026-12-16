@@ -14,14 +14,31 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/harness/cli/v3/pkg/cmdctx"
 )
+
+func TestSetupWorkflowPlacesSkill(t *testing.T) {
+	destination := filepath.Join(t.TempDir(), "SKILL.md")
+	ctx := &cmdctx.Ctx{FlagValues: map[string]any{"skill-dir": destination}}
+	if err := setupWorkflow(ctx); err != nil {
+		t.Fatalf("setupWorkflow returned error: %v", err)
+	}
+	body, err := os.ReadFile(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != SkillText() {
+		t.Fatal("installed skill differs from the embedded skill")
+	}
+}
 
 func TestSkillDocumentsExplicitApplicationEnvironmentOnly(t *testing.T) {
 	text := SkillText()
 	for _, want := range []string{
 		"If the user approves archive upload, use the prompt header's `harness auth login` command",
 		"Repeat `--env NAME` for each approved application variable.",
-		"Harness credentials are not passed to the runner.",
+		"Harness credentials and unselected application variables are not exposed to the target run.",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("embedded skill is missing credential-boundary guidance: %s", want)
@@ -42,7 +59,7 @@ func TestSkillCommandsUseTheApprovedRootForEveryRunAndUpload(t *testing.T) {
 	}
 	commands := 0
 	for _, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, "harness execute eval_onboarding:stage --confirm") {
+		if strings.Contains(line, "ai-evals onboard-stage --confirm") {
 			if !strings.Contains(line, "--repo \"<repository>\"") {
 				t.Errorf("stage command does not use the selected repository: %s", line)
 			}
@@ -50,7 +67,7 @@ func TestSkillCommandsUseTheApprovedRootForEveryRunAndUpload(t *testing.T) {
 				t.Errorf("stage command does not pass the confirmed candidate file: %s", line)
 			}
 		}
-		if !strings.Contains(line, "harness execute eval_onboarding:run") && !strings.Contains(line, "harness create eval_onboarding:archive") {
+		if !strings.Contains(line, "ai-evals onboard-run") && !strings.Contains(line, "ai-evals onboard-upload") {
 			continue
 		}
 		commands++

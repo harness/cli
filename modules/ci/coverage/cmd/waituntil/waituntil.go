@@ -76,8 +76,10 @@ func (e *hTTPError) IsNotFound() bool {
 	return e.StatusCode == http.StatusNotFound
 }
 
+// IsClientError reports a 4xx that polling should not retry. 429 is excluded so
+// a rate limit is retried by the poll loop instead of failing the step.
 func (e *hTTPError) IsClientError() bool {
-	return e.StatusCode >= 400 && e.StatusCode < 500
+	return e.StatusCode >= 400 && e.StatusCode < 500 && e.StatusCode != http.StatusTooManyRequests
 }
 
 func statusPath(accountID, executionID string) string {

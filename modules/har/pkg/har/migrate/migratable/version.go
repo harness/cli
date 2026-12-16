@@ -307,6 +307,7 @@ func (r *Version) Migrate(ctx context.Context) error {
 					Reason:   types.SkipReasonAlreadyExists,
 				}
 				r.stats.Add(stat)
+				expectFile(r.stats, r.destAdapter, r.registry.Path, r.artifactType, r.pkg.Name, r.version, file, stat)
 				continue
 			}
 
@@ -357,6 +358,7 @@ func (r *Version) Migrate(ctx context.Context) error {
 						Reason:   types.SkipReasonAlreadyExists,
 					})
 				}
+				r.expectGoVersion(versionFiles)
 				return nil
 			}
 		}
@@ -381,6 +383,7 @@ func (r *Version) Migrate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		r.expectGoVersion(versionFiles)
 	}
 
 	if r.artifactType == types.DOCKER || r.artifactType == types.HELM || r.artifactType == types.HELM_LEGACY {
@@ -452,15 +455,39 @@ func (r *Version) getAllExistingFilesForThisVersion(ctx context.Context) ([]stri
 // destCoordinates returns the package and version names HAR stores this version
 // under, which differ from the source names for NUGET (lowercased) and DART.
 func (r *Version) destCoordinates() (string, string) {
-	switch r.artifactType {
+	return destCoordinates(r.artifactType, r.pkg.Name, r.version)
+}
+
+func destCoordinates(artifactType types.ArtifactType, pkg string, version types.Version) (string, string) {
+	switch artifactType {
 	case types.NUGET:
-		return strings.ToLower(r.pkg.Name), strings.ToLower(r.version.Name)
+		return strings.ToLower(pkg), strings.ToLower(version.Name)
 	case types.DART:
-		if name, version, ok := types.DartCoordinates(r.version.Name, r.version.Path); ok {
-			return name, version
+		if name, v, ok := types.DartCoordinates(version.Name, version.Path); ok {
+			return name, v
 		}
 	}
-	return r.pkg.Name, r.version.Name
+	return pkg, version.Name
+}
+
+// expectGoVersion queues a Go version for validation: every one of its .mod, .zip and
+// .info files must be at the destination.
+func (r *Version) expectGoVersion(versionFiles []*types.File) {
+	if len(versionFiles) == 0 {
+		return
+	}
+	stat := types.FileStat{Name: r.pkg.Name, Registry: r.srcRegistry, Uri: r.version.Name, Status: types.StatusSuccess}
+	expectPresent(r.stats, r.artifactType, stat, func(ctx context.Context) (bool, error) {
+		names, err := r.getAllExistingFilesForThisVersion(ctx)
+		if err != nil {
+			return false, err
+		}
+		existing := make(map[string]bool, len(names))
+		for _, n := range names {
+			existing[strings.TrimPrefix(strings.ToLower(n), "/")] = true
+		}
+		return goVersionPresent(versionFiles, existing), nil
+	})
 }
 
 // goVersionPresent reports whether every .mod/.zip/.info file of a Go version is

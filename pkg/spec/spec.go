@@ -84,7 +84,7 @@ const (
 	PagingStrategyPageHeader  = "page_header"  // v1 API: bare array body; total/page info in X-Total-Elements / X-Page-Number / X-Page-Size response headers
 	PagingStrategyFlatList    = "flat_list"    // API returns all items in one shot; offset/limit applied client-side
 	PagingStrategyNone        = "none"         // API returns everything; offset/limit applied client-side
-	PagingStrategyCursor      = "cursor"       // token-based iteration; no random access, not countable (not yet implemented)
+	PagingStrategyCursor      = "cursor"       // token-based iteration: send the previous response's next cursor; not countable; --offset walks from the first page
 	PagingStrategyOffsetLimit = "offset_limit" // API accepts offset (items to skip) + limit; response has totalCount
 )
 
@@ -437,6 +437,7 @@ type PagingSpec struct {
 
 	// PageParamsIn selects where page_index and offset_limit write their index and size params:
 	// PageParamsInQuery (default) or PageParamsInBody (JSON request body).
+	// In body mode the param names may be dotted paths ("filter.limit") to write nested keys.
 	PageParamsIn string `yaml:"page_params_in,omitempty"`
 
 	// TotalExpr is an expression evaluated against the raw response (with "it" bound to the response root).
@@ -445,6 +446,18 @@ type PagingSpec struct {
 	// PageBase is added to every page number sent to the API. Default 0 (0-based).
 	// Set to 1 for APIs that require page >= 1. page_index model only.
 	PageBase int `yaml:"page_base,omitempty"`
+
+	// cursor model fields. The size param is PageSizeParam; the request cursor param and the
+	// expression yielding the next cursor from the response are below.
+	// CursorParam is the query param carrying the previous page's cursor, e.g. "cursor".
+	CursorParam string `yaml:"cursor_param,omitempty"`
+	// NextCursorExpr is evaluated against the raw response (with "it" bound to the response root) and
+	// resolves to the next page's cursor, e.g. "it.nextCursor". An empty or missing result ends the walk.
+	NextCursorExpr string `yaml:"next_cursor_expr,omitempty"`
+	// HasMoreExpr is optional. It is evaluated like NextCursorExpr and resolves to a boolean that says
+	// more results exist, e.g. "it.hasMore". When it is true but there is no next cursor and more items
+	// are still wanted, the walk fails instead of silently returning a partial list.
+	HasMoreExpr string `yaml:"has_more_expr,omitempty"`
 
 	// page_header model fields
 	// TotalHeader is the response header name to read for the total item count. Default "X-Total-Elements".
@@ -456,6 +469,12 @@ type PagingSpec struct {
 // require countable: true in the spec.
 func (p *PagingSpec) IsCountable() bool {
 	return p.Countable || p.PagingStrategy == PagingStrategyFlatList
+}
+
+// SupportsAll reports whether --all is supported: every countable strategy, plus cursor paging,
+// which can walk every page without knowing the total.
+func (p *PagingSpec) SupportsAll() bool {
+	return p.IsCountable() || p.PagingStrategy == PagingStrategyCursor
 }
 
 // PipelineAuthSpec declares the per-command/module credential a Harness
@@ -521,6 +540,15 @@ type EndpointSpec struct {
 	// response. Required for all VerbGet commands. Use "it" for bare item responses.
 	// "it" is bound to the full response; ctx, auth, flags, and helpers are also available.
 	ItemExpr string `yaml:"item_expr,omitempty"`
+	// NotFoundExpr, on get commands, is a bool expr-lang expression evaluated against the full
+	// response ("it"). When it is true the command fails with "<noun> <id> not found" instead of
+	// rendering. Use it for APIs that answer 200 with an empty body, e.g. `len(it.data) == 0`.
+	NotFoundExpr string `yaml:"not_found_expr,omitempty"`
+	// FailExpr, on any non-list command, is an expr-lang expression evaluated
+	// against the full response ("it"). When it yields a non-empty string the command fails with
+	// that string as the error; nil or "" lets the command render normally. Use it for APIs that
+	// answer 200 but report a rejection in the body, e.g. a governance deny.
+	FailExpr string `yaml:"fail_expr,omitempty"`
 	// YamlPickExpr, when non-empty, enables --format yaml on get commands and defines which
 	// subtree of the raw API response to emit. Evaluated from root ("it" = full response).
 	// Should produce an object that round-trips cleanly with the corresponding update -f.
@@ -681,6 +709,7 @@ type CommandSpec struct {
 	IdParts          int                 `yaml:"id_parts,omitempty"`          // when > 1, id must contain exactly (id_parts-1) "/" separators; parts available as {ctx:id_part:0}, {ctx:id_part:1}, ...
 	IdAllowSlash     bool                `yaml:"id_allow_slash,omitempty"`    // skip the slash-count validation on id (use when the id format has variable segments)
 	IdFormats        []string            `yaml:"id_formats,omitempty"`        // named accepted shapes of the positional id/scope (e.g. "<repo>/<branch...>"); exclusive with id_parts/id_allow_slash
+	AllowMultiId     bool                `yaml:"allow_multi_id,omitempty"`    // delete/execute only: accepts one or more space-separated positional ids; read them as ctx.idList (ctx.id is the comma-joined list)
 	RequiresParentId bool                `yaml:"requires_parentid,omitempty"` // list commands only: makes the [parentid] arg mandatory
 	ParentIdLabel    string              `yaml:"parentid_label,omitempty"`    // overrides "[parentid]" in the Usage line for list commands (e.g. "<registry/name>")
 	Hidden           bool                `yaml:"hidden,omitempty"`

@@ -91,7 +91,11 @@ func BuildRequest(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (*client.Request, erro
 		}
 		req.Body = body
 	case len(ep.BodyParams) > 0:
-		req.Body = buildBody(ep, exprEnv)
+		body, err := buildBody(ep, exprEnv)
+		if err != nil {
+			return nil, err
+		}
+		req.Body = body
 	}
 	if req.Body == nil && (method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch) {
 		// gRPC-gateway rejects POST/PUT/PATCH with no body; send empty object.
@@ -147,6 +151,9 @@ func HTTPFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount in
 		}
 	}
 	pagingData := strategy.InjectPaging(req, pg, wantStart, wantCount)
+	if ca, ok := strategy.(cursorAware); ok {
+		ca.InjectCursor(req, pg, pagingData, cursor)
+	}
 	raw, headers, err := client.New(ctx).DoRequest(*req)
 	if err != nil {
 		hlog.Debug("HTTPFetchFn error", "noun", ctx.Noun, "err", err)
@@ -157,11 +164,12 @@ func HTTPFetchFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount in
 	return strategy.ExtractPaging(ctx, ep, raw, items, headers, pagingData)
 }
 
-// asJSONObject returns body as a map, round-tripping structs and typed maps
-// through JSON so body paging accepts anything the client would send as an object.
+// asJSONObject returns body as a plain map, round-tripping it through JSON so
+// structs and typed maps, nested ones included, become map[string]any that
+// setDotPath can extend. Numbers come back as float64.
 func asJSONObject(body any) (map[string]any, error) {
-	if m, ok := body.(map[string]any); ok {
-		return m, nil
+	if m, ok := body.(map[string]any); ok && m == nil {
+		return map[string]any{}, nil
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -202,14 +210,18 @@ func evalRequestHeaders(ep *spec.EndpointSpec, exprEnv map[string]any) map[strin
 	return result
 }
 
-func buildBody(ep *spec.EndpointSpec, exprEnv map[string]any) map[string]any {
+func buildBody(ep *spec.EndpointSpec, exprEnv map[string]any) (map[string]any, error) {
 	body := make(map[string]any)
 	for dotPath, exprStr := range ep.BodyParams {
-		if result, ok := exprenv.EvalExprAny(exprEnv, exprStr); ok && result != nil {
+		result, err := exprenv.EvalExprAnyErr(exprEnv, exprStr)
+		if err != nil {
+			return nil, fmt.Errorf("body_params[%q]: %w", dotPath, err)
+		}
+		if result != nil {
 			setDotPath(body, dotPath, result)
 		}
 	}
-	return body
+	return body, nil
 }
 
 func setDotPath(m map[string]any, path string, val any) {

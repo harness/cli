@@ -127,6 +127,9 @@ type Config struct {
 	// Summary, when true, prints condensed per-status counts instead of the
 	// full per-file table.
 	Summary bool `yaml:"summary"`
+	// Validate, when true, checks every migrated artifact at the destination after
+	// the migration and writes a validation report.
+	Validate bool `yaml:"validate"`
 	// ResultFile, when set, is a path to write one JSON-lines record per
 	// per-coordinate result (types.FileStat) for automation to consume.
 	ResultFile string `yaml:"resultFile,omitempty"`

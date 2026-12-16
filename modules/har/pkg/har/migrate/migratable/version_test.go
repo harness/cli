@@ -296,3 +296,124 @@ func TestVersionMigrateSkipsFileByUriNotBasename(t *testing.T) {
 		t.Errorf("uploaded = %d, want 1", uploaded)
 	}
 }
+
+// validationDest serves a prepared destination index, or fails to build one and
+// answers the per-version listing instead.
+type validationDest struct {
+	noopIndexAdapter
+	index    *types.ExistingIndex
+	indexErr error
+	listed   map[string][]string // "<pkg>/<version>" -> file names
+	headOK   bool                // FileExists result
+}
+
+func (d validationDest) FileExists(context.Context, string, string, string, *types.File, types.ArtifactType) (bool, error) {
+	return d.headOK, nil
+}
+
+func (d validationDest) BuildExistingIndex(context.Context, string, int) (*types.ExistingIndex, error) {
+	return d.index, d.indexErr
+}
+
+func (d validationDest) GetAllFilesForVersion(_ context.Context, _, pkg, version string) ([]string, error) {
+	return d.listed[pkg+"/"+version], nil
+}
+
+func TestValidate(t *testing.T) {
+	forbidden := types.NewStatusError(http.StatusForbidden, "forbidden")
+	nugetDest := validationDest{indexErr: forbidden, listed: map[string][]string{"pkg.a/1.0.0": {"Pkg.A.1.0.0.nupkg"}}}
+	mavenDest := validationDest{indexErr: forbidden}
+	index := types.NewExistingIndex()
+	index.AddFileDigest("lib", "1.0", "/lib/1.0/lib.bin", types.FileDigest{SHA1: "AA11", SHA256: "BB22"})
+	indexed := func(name, sha1, sha2 string) types.ExpectedArtifact {
+		return types.ExpectedArtifact{
+			Stat:         types.FileStat{Name: name, Uri: "/" + name},
+			ArtifactType: types.GENERIC,
+			DestRegistry: "dst",
+			Pkg:          "lib",
+			Version:      "1.0",
+			File:         &types.File{Name: name, Uri: "/" + name, SHA1: sha1, SHA2: sha2},
+		}
+	}
+	tests := []struct {
+		name         string
+		dest         validationDest
+		expected     types.ExpectedArtifact
+		wantStatus   types.ValidationStatus
+		wantChecksum string
+	}{
+		{"sha256 matches", validationDest{index: index}, indexed("lib.bin", "", "bb22"),
+			types.ValidationVerified, types.ChecksumSHA256},
+		{"sha256 preferred over a matching sha1", validationDest{index: index}, indexed("lib.bin", "aa11", "ff00"),
+			types.ValidationChecksumMismatch, types.ChecksumSHA256},
+		{"sha1 used when source has no sha256", validationDest{index: index}, indexed("lib.bin", "AA11", ""),
+			types.ValidationVerified, types.ChecksumSHA1},
+		{"source without checksums is checked for presence", validationDest{index: index}, indexed("lib.bin", "", ""),
+			types.ValidationVerified, ""},
+		{"file absent from the index", validationDest{index: index}, indexed("other.bin", "", ""),
+			types.ValidationMissing, ""},
+		{"index failure falls back to the per-version listing with destination coordinates",
+			nugetDest,
+			func() types.ExpectedArtifact {
+				f := &types.File{Name: "Pkg.A.1.0.0.nupkg", Uri: "/Pkg.A/1.0.0/Pkg.A.1.0.0.nupkg"}
+				var stats types.TransferStats
+				stats.RecordExpected()
+				expectFile(&stats, nugetDest, "dst", types.NUGET, "Pkg.A",
+					types.Version{Name: "1.0.0"}, f, types.FileStat{Name: f.Name, Status: types.StatusSuccess})
+				return stats.ExpectedArtifacts()[0]
+			}(),
+			types.ValidationVerified, ""},
+		{"raw is checked with HEAD because HAR's artifact listing omits raw files",
+			validationDest{index: types.NewExistingIndex(), headOK: true},
+			func() types.ExpectedArtifact {
+				var stats types.TransferStats
+				stats.RecordExpected()
+				expectFile(&stats, validationDest{headOK: true}, "dst", types.RAW, "", types.Version{},
+					&types.File{Name: "readme.txt", Uri: "/docs/readme.txt"}, types.FileStat{Status: types.StatusSuccess})
+				return stats.ExpectedArtifacts()[0]
+			}(),
+			types.ValidationVerified, ""},
+		{"maven cannot be checked without the index",
+			mavenDest,
+			func() types.ExpectedArtifact {
+				var stats types.TransferStats
+				stats.RecordExpected()
+				expectFile(&stats, mavenDest, "dst", types.MAVEN, "g:a", types.Version{Name: "1"},
+					&types.File{Name: "a-1.jar", Uri: "/g/a/1/a-1.jar"}, types.FileStat{Status: types.StatusSuccess})
+				return stats.ExpectedArtifacts()[0]
+			}(),
+			types.ValidationError, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Validate(context.Background(), tt.dest, []types.ExpectedArtifact{tt.expected}, 1)
+			if len(got) != 1 {
+				t.Fatalf("got %d results, want 1", len(got))
+			}
+			if got[0].Status != tt.wantStatus || got[0].Checksum != tt.wantChecksum {
+				t.Fatalf("result = %+v, want status %s checksum %q", got[0], tt.wantStatus, tt.wantChecksum)
+			}
+			if got[0].Name != tt.expected.Stat.Name || got[0].ArtifactType != tt.expected.ArtifactType {
+				t.Errorf("result %+v does not identify the expected coordinate", got[0])
+			}
+		})
+	}
+}
+
+func TestExpectOnlyRecordsCoordinatesAtTheDestination(t *testing.T) {
+	var stats types.TransferStats
+	stats.RecordExpected()
+	file := &types.File{Name: "a.bin", Uri: "/a.bin"}
+	for _, stat := range []types.FileStat{
+		{Status: types.StatusSuccess},
+		{Status: types.StatusSkip, Reason: types.SkipReasonAlreadyExists},
+		{Status: types.StatusSkip, Reason: types.SkipReasonNoContent},
+		{Status: types.StatusFail},
+	} {
+		expectFile(&stats, noopIndexAdapter{}, "dst", types.GENERIC, "p", types.Version{Name: "1"}, file, stat)
+		expectPresent(&stats, types.CONDA, stat, func(context.Context) (bool, error) { return true, nil })
+	}
+	if got := len(stats.ExpectedArtifacts()); got != 4 {
+		t.Fatalf("expected %d coordinates, want 4 (success and already-exists, for both helpers)", got)
+	}
+}

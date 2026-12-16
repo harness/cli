@@ -786,6 +786,33 @@ func TestCallEndpointFull_GetThenPutYAMLString_UnparseableYAMLSendsNoPut(t *test
 	}
 }
 
+func TestCallEndpointFull_GetThenPut_FailingBodyParamSendsNoPut(t *testing.T) {
+	reg := New()
+	if err := reg.RegisterNoun(spec.NounDef{
+		Noun:   "widget",
+		Fields: []spec.FieldDef{{ID: "name", Expr: "it.name", MutablePath: "name"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv, caps := sequenceServer(t, []string{`{"name":"old"}`, `{}`})
+	ctx := testCtx(srv.URL, nil)
+	ctx.Noun = "widget"
+	ctx.Id = "w1"
+	ctx.SetArgs = map[string]string{"name": "new"}
+	ctx.FlagValues = map[string]any{"savings": "abc"}
+	ctx.Resolver = reg
+	ep := &spec.EndpointSpec{
+		Path: "/widgets/w1", Method: "PUT", UpdateStrategy: spec.UpdateStrategyGetThenPut,
+		BodyParams: map[string]string{"savings": `float(flags.savings)`},
+	}
+	if _, _, err := callEndpointFull(ctx, ep, nil); err == nil || !strings.Contains(err.Error(), `body_params["savings"]`) {
+		t.Fatalf("expected body_params error, got: %v", err)
+	}
+	if len(*caps) != 1 {
+		t.Fatalf("expected only the GET, got %d calls", len(*caps))
+	}
+}
+
 func TestCallEndpointFull_GetThenPutYamlEnvelope(t *testing.T) {
 	getResp := `{"data":{"yaml":"service:\n  name: old\n  identifier: s1\n  description: d\n  pollInterval: 1000000\n"}}`
 	reg := New()
@@ -1041,6 +1068,46 @@ func TestCallEndpointFull_Priority2_SetFields(t *testing.T) {
 				t.Fatalf("method = %q, want POST", cap.method)
 			}
 			tc.checkBody(t, bodyMap(t, cap.body))
+		})
+	}
+}
+
+func TestCallEndpointFull_FailingCreateBodyInitSendsNothing(t *testing.T) {
+	failing := map[string]string{"savings": `float("abc")`}
+	tests := []struct {
+		name string
+		ep   *spec.EndpointSpec
+		file string
+	}{
+		{
+			name: "set_fields",
+			ep:   &spec.EndpointSpec{Path: "/widgets", Method: "POST", CreateStrategy: spec.CreateStrategySetFields, CreateBodyInit: failing},
+		},
+		{
+			name: "file_body",
+			ep:   &spec.EndpointSpec{Path: "/widgets", Method: "POST", FileBody: spec.FileBodyOptional, CreateBodyInit: failing},
+			file: `{"name":"svc"}`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, cap := captureServer(t, `{}`)
+			flags := map[string]any(nil)
+			if tc.file != "" {
+				flags = map[string]any{"file": tempFile(t, tc.file, ".json")}
+			}
+			ctx := testCtx(srv.URL, flags)
+			ctx.Noun = "widget"
+			ctx.SetArgs = map[string]string{"name": "w"}
+			ctx.Resolver = testNounRegistry(t)
+
+			_, _, err := callEndpointFull(ctx, tc.ep, nil)
+			if err == nil || !strings.Contains(err.Error(), `create_body_init["savings"]`) {
+				t.Fatalf("err = %v, want create_body_init error naming savings", err)
+			}
+			if cap.method != "" {
+				t.Errorf("request was sent (%s) despite the failing create_body_init", cap.method)
+			}
 		})
 	}
 }
@@ -2580,6 +2647,94 @@ func TestCallEndpointFull_UpdateBodyInit(t *testing.T) {
 			}
 			if got := getDotPathValue(m, tc.wantInner); got != tc.wantVal {
 				t.Fatalf("%s = %v, want %v (body %s)", tc.wantInner, got, tc.wantVal, cap.body)
+			}
+		})
+	}
+}
+
+func TestRunEndpoint_NotFoundExpr(t *testing.T) {
+	const emptyAny = `it.data == nil || it.data == false || len(it.data) == 0`
+	tests := []struct {
+		name     string
+		resp     string
+		expr     string
+		wantErr  string
+		wantItem bool
+	}{
+		{name: "empty_list", resp: `{"data":[]}`, expr: `len(it.data) == 0`, wantErr: "widget w1 not found"},
+		{name: "false_data", resp: `{"data":false}`, expr: emptyAny, wantErr: "widget w1 not found"},
+		{name: "null_data", resp: `{"data":null}`, expr: emptyAny, wantErr: "widget w1 not found"},
+		{name: "found", resp: `{"data":[{"name":"w1"}]}`, expr: emptyAny, wantItem: true},
+		{name: "unset_keeps_silent_exit", resp: `{"data":[]}`},
+		{name: "failing_expr_is_not_a_not_found", resp: `{"data":false}`, expr: `len(it.data) == 0`, wantErr: "not_found_expr:"},
+		{name: "non_bool_expr", resp: `{"data":[]}`, expr: `it.data`, wantErr: "want bool"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := captureServer(t, tc.resp)
+			ctx := testCtx(srv.URL, nil)
+			ctx.Noun, ctx.Id = "widget", "w1"
+			out := outFile(t)
+			ctx.FormatFlags.OutFile = out
+			ep := &spec.EndpointSpec{Path: "/x", Method: "GET", ItemExpr: "it.data[0]", NotFoundExpr: tc.expr}
+
+			_, err := RunEndpoint(ctx, ep)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
+				}
+				if tc.name == "failing_expr_is_not_a_not_found" && strings.Contains(err.Error(), "w1 not found") {
+					t.Errorf("a failing expression was reported as not found: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := strings.Contains(readOut(t, out), "w1"); got != tc.wantItem {
+				t.Errorf("item rendered = %v, want %v (out: %q)", got, tc.wantItem, readOut(t, out))
+			}
+		})
+	}
+}
+
+func TestRunEndpoint_FailExpr(t *testing.T) {
+	const denied = `it.governanceMetadata.deny == true ? it.governanceMetadata.message : nil`
+	tests := []struct {
+		name    string
+		resp    string
+		expr    string
+		wantErr string
+		wantOut string
+	}{
+		{name: "deny_surfaces_message", resp: `{"secret":null,"governanceMetadata":{"deny":true,"message":"secret is missing Owner tag"}}`, expr: denied, wantErr: "secret is missing Owner tag"},
+		{name: "allowed_renders", resp: `{"secret":{"identifier":"s1"},"governanceMetadata":{"deny":false}}`, expr: denied, wantOut: "s1"},
+		{name: "empty_string_is_success", resp: `{"secret":{"identifier":"s1"}}`, expr: `""`, wantOut: "s1"},
+		{name: "unset_keeps_silent_exit", resp: `{"secret":null}`},
+		{name: "failing_expr_is_reported", resp: `{"secret":null}`, expr: `len(it.secret) > 0 ? "x" : nil`, wantErr: "fail_expr:"},
+		{name: "non_string_expr", resp: `{"secret":null}`, expr: `true`, wantErr: "want string"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := captureServer(t, tc.resp)
+			ctx := testCtx(srv.URL, nil)
+			ctx.Noun, ctx.Id = "secret", "s1"
+			out := outFile(t)
+			ctx.FormatFlags.OutFile = out
+			ep := &spec.EndpointSpec{Path: "/x", Method: "POST", ItemExpr: "it.secret", FailExpr: tc.expr}
+
+			_, err := RunEndpoint(ctx, ep)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantOut != "" && !strings.Contains(readOut(t, out), tc.wantOut) {
+				t.Errorf("output %q missing %q", readOut(t, out), tc.wantOut)
 			}
 		})
 	}

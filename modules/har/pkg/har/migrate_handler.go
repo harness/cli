@@ -28,6 +28,7 @@ func executeRegistryMigrateHandler(ctx *cmdctx.Ctx) error {
 	dryRun := cmdctx.GetBool(ctx.FlagValues, "dry-run")
 	pkgURLFlag := cmdctx.GetString(ctx.FlagValues, "pkg-url")
 	summary := cmdctx.GetBool(ctx.FlagValues, "summary")
+	validate := cmdctx.GetBool(ctx.FlagValues, "validate")
 	resultFile := cmdctx.GetString(ctx.FlagValues, "result-file")
 
 	cfg, err := types.LoadConfig(filePath)
@@ -48,6 +49,9 @@ func executeRegistryMigrateHandler(ctx *cmdctx.Ctx) error {
 	}
 	if summary {
 		cfg.Summary = true
+	}
+	if validate {
+		cfg.Validate = true
 	}
 	if resultFile != "" {
 		cfg.ResultFile = resultFile
