@@ -1,0 +1,72 @@
+{
+  "full": {
+    "format": "parquet",
+    "paths": {
+      "exact": 0,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 1,
+      "examples": [
+        "com/example/Foo.java"
+      ]
+    }
+  },
+  "full_excluded": {
+    "format": "parquet",
+    "paths": {
+      "exact": 1,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "lib/src/main/java/com/example/Foo.java",
+        "covered": [
+          3
+        ],
+        "uncovered": [
+          4
+        ],
+        "diff": [
+          3
+        ]
+      }
+    ]
+  },
+  "patch": {
+    "error": "coverage path \"com/example/Foo.java\" matches multiple repository files: lib/src/main/java/com/example/Foo.java, svc/src/main/java/com/example/Foo.java",
+    "paths": {
+      "exact": 0,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    }
+  },
+  "patch_excluded": {
+    "format": "parquet",
+    "paths": {
+      "exact": 1,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "lib/src/main/java/com/example/Foo.java",
+        "covered": [
+          3
+        ],
+        "diff": [
+          3
+        ]
+      }
+    ]
+  }
+}

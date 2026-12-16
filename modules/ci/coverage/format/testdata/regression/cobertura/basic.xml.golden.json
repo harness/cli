@@ -1,0 +1,134 @@
+{
+  "full": {
+    "format": "parquet",
+    "paths": {
+      "exact": 2,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "generated/gen.go",
+        "covered": [
+          1
+        ],
+        "diff": [
+          1
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "py/pkg/mod.py",
+        "covered": [
+          1,
+          4
+        ],
+        "partial": [
+          3
+        ],
+        "uncovered": [
+          2
+        ],
+        "diff": [
+          2,
+          3
+        ]
+      }
+    ]
+  },
+  "full_excluded": {
+    "format": "parquet",
+    "paths": {
+      "exact": 2,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "py/pkg/mod.py",
+        "covered": [
+          1,
+          4
+        ],
+        "partial": [
+          3
+        ],
+        "uncovered": [
+          2
+        ],
+        "diff": [
+          2,
+          3
+        ]
+      }
+    ]
+  },
+  "patch": {
+    "format": "parquet",
+    "paths": {
+      "exact": 2,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "generated/gen.go",
+        "covered": [
+          1
+        ],
+        "diff": [
+          1
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "py/pkg/mod.py",
+        "partial": [
+          3
+        ],
+        "uncovered": [
+          2
+        ],
+        "diff": [
+          2,
+          3
+        ]
+      }
+    ]
+  },
+  "patch_excluded": {
+    "format": "parquet",
+    "paths": {
+      "exact": 2,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "py/pkg/mod.py",
+        "partial": [
+          3
+        ],
+        "uncovered": [
+          2
+        ],
+        "diff": [
+          2,
+          3
+        ]
+      }
+    ]
+  }
+}

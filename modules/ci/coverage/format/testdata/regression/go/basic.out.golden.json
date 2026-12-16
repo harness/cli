@@ -1,0 +1,211 @@
+{
+  "full": {
+    "format": "parquet",
+    "paths": {
+      "exact": 3,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "app/calc.go",
+        "covered": [
+          3,
+          4,
+          5,
+          10
+        ],
+        "partial": [
+          9
+        ],
+        "uncovered": [
+          7,
+          8
+        ],
+        "diff": [
+          3,
+          4
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "app/new.go",
+        "covered": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "diff": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "generated/gen.go",
+        "covered": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "diff": [
+          1
+        ]
+      }
+    ]
+  },
+  "full_excluded": {
+    "format": "parquet",
+    "paths": {
+      "exact": 3,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "app/calc.go",
+        "covered": [
+          3,
+          4,
+          5,
+          10
+        ],
+        "partial": [
+          9
+        ],
+        "uncovered": [
+          7,
+          8
+        ],
+        "diff": [
+          3,
+          4
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "app/new.go",
+        "covered": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "diff": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      }
+    ]
+  },
+  "patch": {
+    "format": "parquet",
+    "paths": {
+      "exact": 3,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "app/calc.go",
+        "covered": [
+          3,
+          4
+        ],
+        "diff": [
+          3,
+          4
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "app/new.go",
+        "covered": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "diff": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "generated/gen.go",
+        "covered": [
+          1
+        ],
+        "diff": [
+          1
+        ]
+      }
+    ]
+  },
+  "patch_excluded": {
+    "format": "parquet",
+    "paths": {
+      "exact": 3,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "app/calc.go",
+        "covered": [
+          3,
+          4
+        ],
+        "diff": [
+          3,
+          4
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "app/new.go",
+        "covered": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "diff": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      }
+    ]
+  }
+}

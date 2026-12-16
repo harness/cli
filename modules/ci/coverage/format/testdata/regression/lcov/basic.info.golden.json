@@ -1,0 +1,133 @@
+{
+  "full": {
+    "format": "parquet",
+    "paths": {
+      "exact": 1,
+      "suffix": 1,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0,
+      "examples": [
+        "src/util.js"
+      ]
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "generated/gen.go",
+        "covered": [
+          1,
+          2
+        ],
+        "diff": [
+          1
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "web/src/util.js",
+        "covered": [
+          1,
+          3
+        ],
+        "uncovered": [
+          2,
+          4
+        ],
+        "diff": [
+          3
+        ]
+      }
+    ]
+  },
+  "full_excluded": {
+    "format": "parquet",
+    "paths": {
+      "exact": 1,
+      "suffix": 1,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0,
+      "examples": [
+        "src/util.js"
+      ]
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "web/src/util.js",
+        "covered": [
+          1,
+          3
+        ],
+        "uncovered": [
+          2,
+          4
+        ],
+        "diff": [
+          3
+        ]
+      }
+    ]
+  },
+  "patch": {
+    "format": "parquet",
+    "paths": {
+      "exact": 1,
+      "suffix": 1,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0,
+      "examples": [
+        "src/util.js"
+      ]
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "generated/gen.go",
+        "covered": [
+          1
+        ],
+        "diff": [
+          1
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "web/src/util.js",
+        "covered": [
+          3
+        ],
+        "diff": [
+          3
+        ]
+      }
+    ]
+  },
+  "patch_excluded": {
+    "format": "parquet",
+    "paths": {
+      "exact": 1,
+      "suffix": 1,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0,
+      "examples": [
+        "src/util.js"
+      ]
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "web/src/util.js",
+        "covered": [
+          3
+        ],
+        "diff": [
+          3
+        ]
+      }
+    ]
+  }
+}
