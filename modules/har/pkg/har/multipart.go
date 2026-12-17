@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -46,6 +47,23 @@ const (
 	// not silently change how hard it retries a failed part.
 	partRetryInitialDelay = 500 * time.Millisecond
 	partRetryMaxDelay     = 5 * time.Second
+
+	// partResponseHeaderTimeout bounds the wait for the object store to answer once a part's body has
+	// been sent. The part client has no overall timeout, which would abort a part that is slow but
+	// still progressing, so this is what catches a connection that stalls after the upload. "Sent"
+	// only means handed to the OS send buffer, which on a slow link can take minutes to drain, so
+	// this is generous: 5 minutes drains a 4 MiB buffer at about 14 KB/s.
+	partResponseHeaderTimeout = 5 * time.Minute
+
+	// partIdleTimeout bounds how long a part attempt may go without the transport reading any of its
+	// body, which catches a connection that stalls mid-upload. It stays above the longest a healthy
+	// connection can take before the first read (30s dial, 60s proxy CONNECT, 10s TLS handshake).
+	partIdleTimeout = 2 * time.Minute
+
+	// objectStoreCodeRequestTimeout is the S3 error code for a part whose body stopped arriving.
+	// maxObjectStoreErrorBytes caps how much of an error body is read to find it.
+	objectStoreCodeRequestTimeout = "RequestTimeout"
+	maxObjectStoreErrorBytes      = 8 << 10
 
 	// completeMaxAttempts bounds how many times the CLI re-uploads missing parts and retries
 	// completion before giving up.
@@ -105,6 +123,11 @@ var errMultipartUnsupported = errors.New("multipart upload is not supported by t
 // errStillFinalizing reports that the command stopped waiting (interrupt or --timeout) after the
 // registry accepted the upload. Finalization runs server-side, so the file is still published.
 var errStillFinalizing = errors.New("the registry accepted the upload and will still publish it")
+
+// errPartStalled reports a part attempt cancelled because its body stopped moving or, once sent,
+// no response came.
+// It must not wrap context.Canceled: joinPartErrors drops cancellations as noise from sibling parts.
+var errPartStalled = errors.New("part upload made no progress")
 
 // startUploadRequest is the body of a start-upload call.
 //
@@ -181,6 +204,11 @@ type multipartUploader struct {
 	// request, so this client is deliberately separate and has no auth wiring.
 	part *http.Client
 
+	// partIdleTimeout and partResponseTimeout are the per-attempt limits sendPart enforces while the
+	// body is read and after it, fields so tests can shorten them.
+	partIdleTimeout     time.Duration
+	partResponseTimeout time.Duration
+
 	partSem chan struct{}
 }
 
@@ -191,12 +219,24 @@ func newMultipartUploader(
 		maxConcurrentParts = defaultMaxConcurrentParts
 	}
 	return &multipartUploader{
-		ctx:      ctx,
-		registry: registry,
-		control:  control,
-		part:     &http.Client{Timeout: 10 * time.Minute},
-		partSem:  make(chan struct{}, maxConcurrentParts),
+		ctx:                 ctx,
+		registry:            registry,
+		control:             control,
+		part:                newPartHTTPClient(),
+		partIdleTimeout:     partIdleTimeout,
+		partResponseTimeout: partResponseHeaderTimeout,
+		partSem:             make(chan struct{}, maxConcurrentParts),
 	}
+}
+
+// newPartHTTPClient returns the client for part PUTs to presigned URLs. It keeps the default
+// transport's proxy, dial and TLS handshake settings and sets no overall timeout, so a part on a slow
+// link is not cut off mid-transfer. Stalls are bounded per attempt instead: partIdleTimeout while the
+// body is sent, partResponseHeaderTimeout while waiting for the answer.
+func newPartHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = partResponseHeaderTimeout
+	return &http.Client{Transport: transport}
 }
 
 // upload uploads localPath as relPath using a multipart session.
@@ -435,7 +475,7 @@ func (u *multipartUploader) uploadPart(
 		// A SectionReader is re-created per attempt so a retry re-reads the same bytes. Handing the
 		// *os.File itself to the request would advance the shared file offset and, because parts
 		// upload concurrently, read the wrong region.
-		body := io.NewSectionReader(f, offset, length)
+		body := &progressReader{r: io.NewSectionReader(f, offset, length)}
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, body)
 		if err != nil {
@@ -446,26 +486,24 @@ func (u *multipartUploader) uploadPart(
 		req.ContentLength = length
 		req.Header.Set("Content-Type", "application/octet-stream")
 
-		resp, err := u.part.Do(req)
+		status, code, err := u.sendPart(req, body)
 		if err != nil {
 			lastErr = err
 		} else {
-			// The part ETag is deliberately ignored: completion asks the object store itself which
-			// parts it holds, so the client never sends a part list back.
-			_, _ = io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
-
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if status >= 200 && status < 300 {
 				return nil
 			}
-			lastErr = fmt.Errorf("HTTP %d uploading part to object storage", resp.StatusCode)
+			lastErr = fmt.Errorf("HTTP %d uploading part to object storage", status)
+			if code != "" {
+				lastErr = fmt.Errorf("HTTP %d (%s) uploading part to object storage", status, code)
+			}
 
 			// 403 from an object store almost always means the signature expired rather than a
 			// permission change, so drop the cached URL and sign a fresh one for the next attempt.
-			if resp.StatusCode == http.StatusForbidden {
+			if status == http.StatusForbidden {
 				urls.invalidate(partNumber)
 			}
-			if !retryablePartStatus(resp.StatusCode) {
+			if !retryablePartStatus(status, code) {
 				return lastErr
 			}
 		}
@@ -479,13 +517,91 @@ func (u *multipartUploader) uploadPart(
 	return fmt.Errorf("giving up after %d attempts: %w", partUploadMaxAttempts, lastErr)
 }
 
+// sendPart makes one attempt at a part PUT and returns the object store's status code, plus the
+// error code from the body of a 400. The attempt is cancelled with errPartStalled once
+// partIdleTimeout passes without the transport reading any of body, or partResponseTimeout passes
+// after the last byte is read without a response, so a stalled connection fails over to a retry
+// while a slow one that keeps moving is never cut off.
+func (u *multipartUploader) sendPart(req *http.Request, body *progressReader) (int, string, error) {
+	attemptCtx, cancel := context.WithCancelCause(req.Context())
+	defer cancel(nil)
+	idle := time.AfterFunc(u.partIdleTimeout, func() {
+		cancel(fmt.Errorf("%w: no data sent for %s", errPartStalled, u.partIdleTimeout))
+	})
+	defer idle.Stop()
+	response := time.AfterFunc(u.partResponseTimeout, func() {
+		cancel(fmt.Errorf("%w: no response within %s of sending it", errPartStalled, u.partResponseTimeout))
+	})
+	response.Stop()
+	defer response.Stop()
+
+	// Called only from the transport's body-writing goroutine, so read needs no lock.
+	var read int64
+	body.onRead = func(n int) {
+		read += int64(n)
+		if read < req.ContentLength {
+			idle.Reset(u.partIdleTimeout)
+			return
+		}
+		idle.Stop()
+		response.Reset(u.partResponseTimeout)
+	}
+
+	resp, err := u.part.Do(req.WithContext(attemptCtx))
+	if err != nil {
+		if cause := context.Cause(attemptCtx); errors.Is(cause, errPartStalled) {
+			return 0, "", cause
+		}
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+
+	var code string
+	if resp.StatusCode == http.StatusBadRequest {
+		code = objectStoreErrorCode(io.LimitReader(resp.Body, maxObjectStoreErrorBytes))
+	}
+	// The part ETag is deliberately ignored: completion asks the object store itself which parts it
+	// holds, so the client never sends a part list back.
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, code, nil
+}
+
+// objectStoreErrorCode returns the <Code> of an S3-style XML error body, or "" if there is none.
+func objectStoreErrorCode(r io.Reader) string {
+	var parsed struct {
+		Code string `xml:"Code"`
+	}
+	if err := xml.NewDecoder(r).Decode(&parsed); err != nil {
+		return ""
+	}
+	return parsed.Code
+}
+
+// progressReader is a part body that calls onRead with the byte count whenever the transport takes
+// bytes from it.
+type progressReader struct {
+	r      io.Reader
+	onRead func(n int)
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 && p.onRead != nil {
+		p.onRead(n)
+	}
+	return n, err
+}
+
 // retryablePartStatus reports whether a failed part PUT is worth retrying. A 403 is included
-// because an expired signature presents as one and is fixed by re-signing.
-func retryablePartStatus(status int) bool {
+// because an expired signature presents as one and is fixed by re-signing. S3 reports a part whose
+// bytes stopped arriving as a 400 with code RequestTimeout, which a retry fixes.
+func retryablePartStatus(status int, code string) bool {
 	switch {
 	case status == http.StatusRequestTimeout,
 		status == http.StatusTooManyRequests,
 		status == http.StatusForbidden:
+		return true
+	case status == http.StatusBadRequest && code == objectStoreCodeRequestTimeout:
 		return true
 	case status >= 500:
 		return true
