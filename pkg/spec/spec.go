@@ -544,6 +544,11 @@ type EndpointSpec struct {
 	// response ("it"). When it is true the command fails with "<noun> <id> not found" instead of
 	// rendering. Use it for APIs that answer 200 with an empty body, e.g. `len(it.data) == 0`.
 	NotFoundExpr string `yaml:"not_found_expr,omitempty"`
+	// FailExpr, on any non-list command, is an expr-lang expression evaluated
+	// against the full response ("it"). When it yields a non-empty string the command fails with
+	// that string as the error; nil or "" lets the command render normally. Use it for APIs that
+	// answer 200 but report a rejection in the body, e.g. a governance deny.
+	FailExpr string `yaml:"fail_expr,omitempty"`
 	// YamlPickExpr, when non-empty, enables --format yaml on get commands and defines which
 	// subtree of the raw API response to emit. Evaluated from root ("it" = full response).
 	// Should produce an object that round-trips cleanly with the corresponding update -f.
@@ -708,9 +713,8 @@ type CommandSpec struct {
 	RequiresParentId bool                `yaml:"requires_parentid,omitempty"` // list commands only: makes the [parentid] arg mandatory
 	ParentIdLabel    string              `yaml:"parentid_label,omitempty"`    // overrides "[parentid]" in the Usage line for list commands (e.g. "<registry/name>")
 	Hidden           bool                `yaml:"hidden,omitempty"`
-	DevOnly          bool                `yaml:"dev_only,omitempty"`       // skipped at registration time when not a dev build
-	NoAuth           bool                `yaml:"no_auth,omitempty"`        // set to true to skip auth resolution (auth subcommands, version)
-	SensitiveHTTP    bool                `yaml:"sensitive_http,omitempty"` // protect HTTP requests and suppress command telemetry
+	DevOnly          bool                `yaml:"dev_only,omitempty"` // skipped at registration time when not a dev build
+	NoAuth           bool                `yaml:"no_auth,omitempty"`  // set to true to skip auth resolution (auth subcommands, version)
 	BuiltinFlags     BuiltinFlags        `yaml:"flags_builtin,omitempty"`
 	HasArgs          bool                `yaml:"has_args,omitempty"` // accepts extra positional args beyond [id]; parsed into ctx.Args
 	HandlerType      HandlerType         `yaml:"handler_type"`

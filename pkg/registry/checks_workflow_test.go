@@ -459,6 +459,34 @@ func TestValidateEndpointConstraints_PagingOnNonList(t *testing.T) {
 	}
 }
 
+func TestValidateEndpointConstraints_FailExprVerbs(t *testing.T) {
+	tests := []struct {
+		verb    string
+		ep      spec.EndpointSpec
+		wantErr string
+	}{
+		{verb: VerbDelete, ep: spec.EndpointSpec{Method: "DELETE"}},
+		{verb: VerbCreate, ep: spec.EndpointSpec{Method: "POST"}},
+		{verb: VerbList, ep: spec.EndpointSpec{Method: "GET", ItemsExpr: "it"}, wantErr: "not allowed on list"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.verb, func(t *testing.T) {
+			tc.ep.FailExpr = `it.msg`
+			cs := &spec.CommandSpec{
+				Command: tc.verb + " thing", Verb: tc.verb, VerbHandler: tc.verb, Noun: "thing", Module: "test",
+				HandlerType: spec.HandlerEndpoint, Endpoint: &tc.ep,
+			}
+			err := validateEndpointConstraints(cs)
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestValidateEndpointConstraints_BodyPagingNeedsBodyMethod(t *testing.T) {
 	cs := &spec.CommandSpec{
 		Command: "list thing", Verb: VerbList, VerbHandler: VerbList, Noun: "thing", Module: "test",

@@ -6,6 +6,7 @@ package registry
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -30,7 +31,8 @@ import (
 )
 
 // CallEndpoint executes an API call described by ep using auth and flags from ctx.
-// It returns the raw decoded response. Sensitive workflows must render it themselves.
+// It returns the raw decoded response. Workflows use this to fetch data and manipulate
+// it before deciding how to render output.
 func CallEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (any, error) {
 	result, _, err := callEndpointFull(ctx, ep, nil)
 	return result, err
@@ -38,40 +40,23 @@ func CallEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (any, error) {
 
 // callEndpointFull is the internal implementation of CallEndpoint that also returns
 // the raw HTTP response headers. Used by fetchPage for page_header paging.
-func callEndpointFull(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, extraQueryParams map[string]string) (_ any, _ http.Header, resultErr error) {
-	if ctx.SensitiveHTTP {
-		defer func() { resultErr = client.SanitizeSensitiveError(resultErr) }()
-		if err := endpoint.ValidateSensitiveEndpoint(ep); err != nil {
-			return nil, nil, err
-		}
-		if err := client.ValidateSensitiveValue(ctx.FlagValues); err != nil {
-			return nil, nil, err
-		}
-	}
+func callEndpointFull(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, extraQueryParams map[string]string) (any, http.Header, error) {
 	if ctx.Auth == nil {
 		return nil, nil, fmt.Errorf("CallEndpoint requires auth; command verb does not resolve credentials")
 	}
 	a := ctx.ScopedAuth()
 
-	if !ctx.SensitiveHTTP {
-		hlog.Info("auth resolved",
-			"source", a.Source,
-			"account", a.AccountID,
-			"org", a.OrgID,
-			"project", a.ProjectID,
-			"api_url", a.APIUrl,
-		)
-	}
+	hlog.Info("auth resolved",
+		"source", a.Source,
+		"account", a.AccountID,
+		"org", a.OrgID,
+		"project", a.ProjectID,
+		"api_url", a.APIUrl,
+	)
 
-	if ctx.SensitiveHTTP {
-		scoped := *ctx
-		scoped.Auth = a
-		ctx = &scoped
-	} else {
-		origAuth := ctx.Auth
-		ctx.Auth = a
-		defer func() { ctx.Auth = origAuth }()
-	}
+	origAuth := ctx.Auth
+	ctx.Auth = a
+	defer func() { ctx.Auth = origAuth }()
 
 	exprEnv := exprenv.Make(ctx)
 	path, err := exprenv.ResolvePath(exprEnv, ep.Path)
@@ -270,9 +255,7 @@ func callEndpointFull(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, extraQueryParams m
 			return nil, nil, fmt.Errorf("body_transform %q cannot rewrite a raw body", ep.BodyTransform)
 		}
 		if rb, ok := body.(*cmdctx.RawBody); ok {
-			if !ctx.SensitiveHTTP {
-				hlog.Debug("raw body", "content_type", rb.ContentType, "size", len(rb.Content))
-			}
+			hlog.Debug("raw body", "content_type", rb.ContentType, "size", len(rb.Content))
 			if len(extraHeaders) > 0 {
 				return c.DoRequest(client.Request{Method: method, Path: path, QueryParams: qp, Body: rb.Content, BodyContentType: rb.ContentType, Headers: extraHeaders})
 			}
@@ -326,15 +309,9 @@ func evalRequestHeaders(ep *spec.EndpointSpec, exprEnv map[string]any) map[strin
 	return result
 }
 
-// ErrSensitiveEndpointRenderingUnsupported prevents automatic rendering of sensitive results.
-var ErrSensitiveEndpointRenderingUnsupported = fmt.Errorf("sensitive endpoints require caller-controlled rendering")
-
 // RunEndpoint calls CallEndpoint then renders the result according to ctx.FormatFlags
 // and the endpoint's output spec. Workflows call this as the final output step.
 func RunEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (any, error) {
-	if ctx.SensitiveHTTP {
-		return nil, ErrSensitiveEndpointRenderingUnsupported
-	}
 	if ctx.VerbHandler == VerbList {
 		return nil, fmt.Errorf("RunEndpoint called with list verb_handler — use RunListEndpoint instead")
 	}
@@ -364,6 +341,9 @@ func RunEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (any, error) {
 	exprEnv := exprenv.Make(ctx)
 
 	if err := checkNotFound(ctx, ep, result, exprEnv); err != nil {
+		return nil, err
+	}
+	if err := checkFail(ep, result, exprEnv); err != nil {
 		return nil, err
 	}
 
@@ -472,6 +452,27 @@ func checkNotFound(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, result any, exprEnv m
 	return fmt.Errorf("%s %s not found", ctx.Noun, ctx.Id)
 }
 
+func checkFail(ep *spec.EndpointSpec, result any, exprEnv map[string]any) error {
+	if ep.FailExpr == "" {
+		return nil
+	}
+	v, err := exprenv.EvalExprAnyErr(exprenv.WithIt(exprEnv, result), ep.FailExpr)
+	if err != nil {
+		return fmt.Errorf("fail_expr: %w", err)
+	}
+	switch msg := v.(type) {
+	case nil:
+		return nil
+	case string:
+		if msg == "" {
+			return nil
+		}
+		return errors.New(msg)
+	default:
+		return fmt.Errorf("fail_expr: expression returned %T, want string", v)
+	}
+}
+
 // RenderSingleItem renders a single "get"-shaped result according to ep's field/text-formatter
 // configuration. It is the tail end of RunEndpoint's rendering logic, factored out so handlers
 // that resolve an item via custom logic (rather than a direct CallEndpoint) can render it the
@@ -503,9 +504,6 @@ func RenderSingleItem(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, result any) error 
 // RunListEndpoint calls CallEndpoint then renders the result as a list.
 // It is the dedicated entry point for list verbs and mirrors RunEndpoint's logic.
 func RunListEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) error {
-	if ctx.SensitiveHTTP {
-		return ErrSensitiveEndpointRenderingUnsupported
-	}
 	if ep.Paging != nil {
 		if ctx.PagingFlags.Count {
 			n, err := endpoint.FetchCount(ctx, ep)
@@ -645,9 +643,7 @@ func resolveBody(ep *spec.EndpointSpec, ctx *cmdctx.Ctx) (any, error) {
 		if bf == nil {
 			return nil, fmt.Errorf("body_fn %q not registered", ep.BodyFn)
 		}
-		if !ctx.SensitiveHTTP {
-			hlog.Debug("resolved body_fn", "fn", ep.BodyFn)
-		}
+		hlog.Debug("resolved body_fn", "fn", ep.BodyFn)
 		return bf(ctx)
 	}
 	if ep.BodyParams != nil {

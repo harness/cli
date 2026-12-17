@@ -468,6 +468,9 @@ func validateEndpointConstraints(cs *spec.CommandSpec) error {
 	if ep.NotFoundExpr != "" && cs.VerbHandler != VerbGet {
 		return fmt.Errorf("command %q: not_found_expr is only allowed on get verbs", cs.Command)
 	}
+	if ep.FailExpr != "" && cs.VerbHandler == VerbList {
+		return fmt.Errorf("command %q: fail_expr is not allowed on list verbs", cs.Command)
+	}
 	if ep.ListTransformFn != "" && cs.VerbHandler == VerbList {
 		return fmt.Errorf("command %q: list_transform_fn is not allowed on list verbs (use items_expr instead)", cs.Command)
 	}

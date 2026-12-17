@@ -4,7 +4,6 @@
 package registry
 
 import (
-	"context"
 	"fmt"
 	"reflect"
 	"strings"
@@ -351,7 +350,7 @@ func TestBuildCtx_WorkflowIdPartsTooMany(t *testing.T) {
 	if err == nil {
 		t.Fatal("buildCtx() = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "exactly 2 parts") {
+	if !strings.Contains(err.Error(), "exactly 2 non-empty parts") {
 		t.Fatalf("buildCtx() error %q missing expected substring", err)
 	}
 }
@@ -1025,33 +1024,6 @@ func TestBuildDetailCtx(t *testing.T) {
 	}
 	if len(detail.UIHistory) != 1 || detail.UIHistory[0].Id != "grandparent-id" {
 		t.Fatalf("detail.UIHistory = %+v, want parent's UIHistory carried forward", detail.UIHistory)
-	}
-}
-
-func TestDerivedContextsPreserveSensitiveHTTP(t *testing.T) {
-	for _, tc := range []struct{ parent, target bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
-		t.Run(fmt.Sprintf("parent=%t,target=%t", tc.parent, tc.target), func(t *testing.T) {
-			parent := &cmdctx.Ctx{Context: context.Background(), SensitiveHTTP: tc.parent}
-			cs := &spec.CommandSpec{NoAuth: true, SensitiveHTTP: tc.target}
-			want := tc.parent || tc.target
-			detail, err := buildDetailCtx(parent, cs, "id")
-			if err != nil {
-				t.Fatalf("build detail context: %v", err)
-			}
-			if got := detail.SensitiveHTTP; got != want {
-				t.Errorf("detail sensitive = %t, want %t", got, want)
-			}
-			if got := buildPickerCtx(parent, cs).SensitiveHTTP; got != want {
-				t.Errorf("picker sensitive = %t, want %t", got, want)
-			}
-			link, err := buildLinkCtx(parent, &cmdctx.UILink{}, cs)
-			if err != nil {
-				t.Fatalf("build link context: %v", err)
-			}
-			if got := link.SensitiveHTTP; got != want {
-				t.Errorf("link sensitive = %t, want %t", got, want)
-			}
-		})
 	}
 }
 

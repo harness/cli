@@ -49,6 +49,55 @@ func TestSkillDocumentsExplicitApplicationEnvironmentOnly(t *testing.T) {
 	}
 }
 
+func TestSkillSeparatesLocalGatewayAndHostedJudgeConfig(t *testing.T) {
+	text := SkillText()
+	for _, want := range []string{
+		"Local runs do not resolve Harness connectors",
+		"`llm_config`: `{\"connector_ref\": \"account.harnessLlm\", \"model\": \"openai/gpt-4o-mini\"}`",
+		"`config.metadata.base_url`",
+		"--env LLM_GATEWAY_API_KEY",
+		"Do not try to pass `HARNESS_BASE_URL` or `HARNESS_TOKEN`",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("embedded skill is missing LLM judge onboarding guidance: %s", want)
+		}
+	}
+}
+
+func TestSkillDocumentsPrivateRunnerRegistry(t *testing.T) {
+	text := SkillText()
+	for _, want := range []string{
+		"not published to public PyPI",
+		"`harness-pip-internal`",
+		"https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/",
+		"--extra-index-url 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/'",
+		"'ai-evals-runner==0.7.18'",
+		".netrc",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("embedded skill is missing private-runner registry guidance: %s", want)
+		}
+	}
+}
+
+func TestSkillScopesUploadCredentialsWithoutShellEval(t *testing.T) {
+	text := SkillText()
+	if strings.Contains(text, "eval \"$(harness auth env") {
+		t.Error("embedded skill still evaluates Harness CLI output in the user's shell")
+	}
+	for _, want := range []string{
+		`HARNESS_API_KEY="$(harness auth fields token)"`,
+		`HARNESS_ACCOUNT="$(harness auth fields account)"`,
+		`HARNESS_ORG="$(harness auth fields org)"`,
+		`HARNESS_PROJECT="$(harness auth fields project)"`,
+		`HARNESS_API_URL="$(harness auth fields api_url)"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("embedded skill is missing process-scoped upload credential: %s", want)
+		}
+	}
+}
+
 func TestSkillCommandsUseTheApprovedRootForEveryRunAndUpload(t *testing.T) {
 	text := SkillText()
 	if !strings.Contains(text, "Selected root: `<repository>/.harness/evals`.") {

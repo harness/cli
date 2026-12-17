@@ -67,10 +67,8 @@ func (r *Registry) buildCompletionCtx(cmd *cobra.Command, verb, noun, parentId s
 	orgFlag, _ := cmd.Flags().GetString("org")
 	projectFlag, _ := cmd.Flags().GetString("project")
 	var pa *spec.PipelineAuthSpec
-	var sensitive bool
 	if cs := r.GetSpec(verb, noun); cs != nil {
 		pa = cs.PipelineAuth
-		sensitive = cs.SensitiveHTTP
 	}
 	resolved, err := resolveAuthForCommand(pa, profileFlag, orgFlag, projectFlag)
 	if err != nil {
@@ -95,16 +93,15 @@ func (r *Registry) buildCompletionCtx(cmd *cobra.Command, verb, noun, parentId s
 	}
 
 	cctx := &cmdctx.Ctx{
-		Context:       ctx,
-		CancelFn:      cancel,
-		Verb:          verb,
-		Noun:          noun,
-		ParentId:      parentId,
-		Level:         level,
-		Auth:          resolved,
-		Resolver:      r,
-		IsCompletion:  true,
-		SensitiveHTTP: sensitive,
+		Context:      ctx,
+		CancelFn:     cancel,
+		Verb:         verb,
+		Noun:         noun,
+		ParentId:     parentId,
+		Level:        level,
+		Auth:         resolved,
+		Resolver:     r,
+		IsCompletion: true,
 	}
 	// parentId may be a partial word being completed, so a format mismatch leaves Ids unset.
 	if cs := r.GetSpec(verb, noun); cs != nil && len(cs.IdFormats) > 0 && parentId != "" {
@@ -195,15 +192,14 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 		go runTimeout(timeoutSecs, cancel)
 	}
 	ctx := &cmdctx.Ctx{
-		Context:       goCtx,
-		CancelFn:      cancel,
-		Resolver:      r,
-		Verb:          cs.Verb,
-		VerbHandler:   cs.VerbHandler,
-		Noun:          cs.Noun,
-		FieldsNoun:    cs.FieldsNoun,
-		SensitiveHTTP: cs.SensitiveHTTP,
-		IsPty:         term.IsTerminal(int(os.Stdout.Fd())),
+		Context:     goCtx,
+		CancelFn:    cancel,
+		Resolver:    r,
+		Verb:        cs.Verb,
+		VerbHandler: cs.VerbHandler,
+		Noun:        cs.Noun,
+		FieldsNoun:  cs.FieldsNoun,
+		IsPty:       term.IsTerminal(int(os.Stdout.Fd())),
 		FormatFlags: cmdctx.FormatFlags{
 			Format:    formatFlag,
 			Columns:   columnsFlag,
@@ -382,6 +378,9 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 		return nil, err
 	}
 	for _, f := range cs.Flags {
+		if vals := cmdctx.GetStringSlice(ctx.FlagValues, f.Name); f.IsMulti && !f.IsArray && len(vals) > 1 && slices.Contains(vals, "") {
+			return nil, fmt.Errorf("--%s must not contain empty values", f.Name)
+		}
 		if !f.Required {
 			continue
 		}
@@ -441,7 +440,6 @@ func buildDetailCtx(parent *cmdctx.Ctx, cs *spec.CommandSpec, id string) (*cmdct
 		FlagValues:    map[string]any{},
 		ProvidedFlags: provided,
 		UIHistory:     parent.UIHistory,
-		SensitiveHTTP: parent.SensitiveHTTP || cs.SensitiveHTTP,
 	}
 	// Endpoint path templates split ctx.Id into idParts on the fly (see exprenv.Make), but
 	// workflow handlers that read the ctx.IdParts struct field directly (e.g. a multi-part
@@ -499,7 +497,6 @@ func buildLinkCtx(ctx *cmdctx.Ctx, link *cmdctx.UILink, targetCs *spec.CommandSp
 		FlagValues:    fv,
 		ProvidedFlags: provided,
 		UIHistory:     ctx.UIHistory,
-		SensitiveHTTP: ctx.SensitiveHTTP || targetCs.SensitiveHTTP,
 	}
 	if link.Screen == cmdctx.ScreenDetailForGet {
 		newCtx.Id = link.Id
@@ -568,11 +565,12 @@ func validateIdParts(cs *spec.CommandSpec, vspec VerbSpec, ctx *cmdctx.Ctx) erro
 	if val == "" || cs.IdAllowSlash {
 		return nil
 	}
-	allowed := max(cs.IdParts-1, 0)
-	if got := strings.Count(val, "/"); got > allowed {
-		if cs.IdParts > 1 {
-			return fmt.Errorf("expected %s with exactly %d parts separated by '/', got %q", label, cs.IdParts, val)
+	if cs.IdParts > 1 {
+		parts := strings.Split(val, "/")
+		if len(parts) != cs.IdParts || slices.Contains(parts, "") {
+			return fmt.Errorf("expected %s with exactly %d non-empty parts separated by '/', got %q", label, cs.IdParts, val)
 		}
+	} else if strings.Contains(val, "/") {
 		return fmt.Errorf("%s %s: %s must not contain '/' (got %q)", cs.Verb, cs.Noun, label, val)
 	}
 	if cs.IdParts > 1 {

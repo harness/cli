@@ -6,7 +6,6 @@ package endpoint
 import (
 	"fmt"
 
-	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/spec"
 )
@@ -16,9 +15,6 @@ import (
 func ApplyQueryParamsFn(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, qp map[string]string) error {
 	if ep.QueryParamsFn == "" {
 		return nil
-	}
-	if ctx.SensitiveHTTP {
-		return client.ErrSensitiveHooksUnsupported
 	}
 	if ctx.Resolver == nil {
 		return fmt.Errorf("query_params_fn %q declared but no resolver available", ep.QueryParamsFn)

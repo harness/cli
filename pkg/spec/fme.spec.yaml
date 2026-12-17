@@ -209,6 +209,60 @@ nouns:
         label: Traffic Types
         expr: join(map(it.trafficTypes, {#.name}), ", ")
 
+  - noun: impression
+    short_desc: A raw Harness FME impression (one feature flag evaluation, read-only).
+    noun_aliases: [impressions]
+    fields:
+      - id: key
+        expr: it.key
+      - id: treatment
+        expr: it.treatment
+      - id: label
+        expr: it.label ?? ""
+      - id: evaluated_at
+        label: Evaluated At
+        expr: it.evaluatedAt
+      - id: received_at
+        label: Received At
+        expr: it.receivedAt
+      - id: bucketing_key
+        label: Bucketing Key
+        expr: it.bucketingKey ?? ""
+      - id: change_number
+        label: Change Number
+        expr: string(it.changeNumber)
+      - id: sdk
+        expr: (it.sdk ?? "") + " " + (it.sdkVersion ?? "")
+      - id: machine_name
+        label: Machine Name
+        expr: it.machineName ?? ""
+
+  - noun: event
+    short_desc: A raw Harness FME tracked event (read-only).
+    noun_aliases: [events]
+    fields:
+      - id: key
+        expr: it.key
+      - id: event_type
+        label: Event Type
+        expr: it.eventTypeId
+      - id: traffic_type
+        label: Traffic Type
+        expr: it.trafficType.name ?? ""
+      - id: value
+        expr: string(it.value ?? "")
+      - id: tracked_at
+        label: Tracked At
+        expr: it.trackedAt
+      - id: received_at
+        label: Received At
+        expr: it.receivedAt
+      - id: sdk
+        expr: (it.sdk ?? "") + " " + (it.sdkVersion ?? "")
+      - id: machine_name
+        label: Machine Name
+        expr: it.machineName ?? ""
+
   - noun: rollout_status
     short_desc: Harness FME rollout status (read-only lookup).
     fields:
@@ -1624,6 +1678,100 @@ commands:
         project_identifier: auth.project
       item_expr: it
       yaml_pick_expr: it
+
+  # ── impression / event (raw data) ────────────────────────────────────────────
+  # Newest first, no server-side pagination. The window defaults to the last hour, spans
+  # at most 24h, and must end within the last 7 days. There is no server-side paging: a
+  # response with hasMore=true means narrow the window or filters. The API has no cursor;
+  # next_cursor_expr is always empty, so each list is one request, and cursor paging only
+  # sends the wanted item count as the API's limit (max 500).
+  # Both endpoints share a 60 requests/minute per-account rate limit.
+
+  - command: list impression
+    verb: list
+    noun: impression
+    short: "List raw impressions for a feature flag: harness list impression --flag <name> --env <environment-id>"
+    handler_type: endpoint
+    flags:
+      - name: flag
+        description: Feature flag name (required)
+        required: true
+      - name: env
+        description: Environment identifier (required)
+        required: true
+      - name: start-time
+        description: Window start, ISO-8601 (default end-time minus 1h)
+      - name: end-time
+        description: Window end, ISO-8601 (default now)
+      - name: key
+        description: Filter by a single key
+      - name: treatment
+        description: Filter by a single treatment (repeatable in the API; the CLI sends one value)
+    endpoint:
+      path: /fme/api/v4/impressions
+      items_expr: it.data
+      item_item_expr: it
+      get_id_expr: "-"
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        feature_flag_name: flags.flag
+        environment_id: flags.env
+        start_time: flags["start-time"]
+        end_time: flags["end-time"]
+        key: flags.key
+        treatment: flags.treatment
+      paging:
+        paging_strategy: cursor
+        page_size_param: limit
+        page_size_max: 500
+        cursor_param: cursor
+        next_cursor_expr: '""'
+      columns: [key, treatment, label, evaluated_at, received_at, sdk]
+
+  - command: list event
+    verb: list
+    noun: event
+    short: "List raw tracked events for an event type: harness list event --event-type <id> --env <environment-id>"
+    handler_type: endpoint
+    flags:
+      - name: event-type
+        description: Event type id (required)
+        required: true
+      - name: env
+        description: Environment identifier (required)
+        required: true
+      - name: start-time
+        description: Window start, ISO-8601 (default end-time minus 1h)
+      - name: end-time
+        description: Window end, ISO-8601 (default now)
+      - name: key
+        description: Filter by a single key
+      - name: traffic-type
+        description: Filter by traffic type name
+    endpoint:
+      path: /fme/api/v4/events
+      items_expr: it.data
+      item_item_expr: it
+      get_id_expr: "-"
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        event_type_id: flags["event-type"]
+        environment_id: flags.env
+        start_time: flags["start-time"]
+        end_time: flags["end-time"]
+        key: flags.key
+        traffic_type: flags["traffic-type"]
+      paging:
+        paging_strategy: cursor
+        page_size_param: limit
+        page_size_max: 500
+        cursor_param: cursor
+        next_cursor_expr: '""'
+      columns: [key, event_type, traffic_type, value, tracked_at, received_at]
 
   # ── traffic_type ──────────────────────────────────────────────────────────────
 
