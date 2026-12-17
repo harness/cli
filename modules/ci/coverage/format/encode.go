@@ -52,6 +52,7 @@ type WriteOption func(*writeOptions)
 type writeOptions struct {
 	baseRev            string
 	headRev            string
+	changedLines       *changedLineIndex
 	patch              bool
 	hintDirs           []string // report directories walked upward to a project manifest
 	excludePatterns    []string
@@ -76,6 +77,16 @@ func WithDiff(baseRev, headRev string) WriteOption {
 	return func(o *writeOptions) {
 		o.baseRev = baseRev
 		o.headRev = headRev
+	}
+}
+
+// WithChangedLines supplies changed lines the caller already computed, keyed
+// by repository-relative path. It takes precedence over WithDiff. A nil or
+// empty map means a diff with no changed lines. Write only reads the map, so
+// concurrent calls may share it.
+func WithChangedLines(lines map[string]map[uint32]bool) WriteOption {
+	return func(o *writeOptions) {
+		o.changedLines = &changedLineIndex{lines: lines}
 	}
 }
 

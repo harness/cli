@@ -28,6 +28,9 @@ import (
 	"github.com/harness/cli/v3/pkg/hlog"
 )
 
+// maxConcurrentUploads caps how many coverage files are encoded and uploaded at once.
+const maxConcurrentUploads = 4
+
 var errCoverageExecutionIDMandatory = errors.New("execution ID is mandatory")
 
 // uploadFlags holds the raw --flag values for `push coverage`.
@@ -70,6 +73,14 @@ type uploadParams struct {
 	base          string
 	commitBefore  string
 	patch         bool
+}
+
+// uploadGitState is the git context shared by every file of one upload.
+// hasDiff is false when there is no diff base or the diff failed without --patch.
+type uploadGitState struct {
+	mergeBaseSHA string
+	changedLines map[string]map[uint32]bool
+	hasDiff      bool
 }
 
 // resolveUploadParams fills in any unset flag with CI-vendor-detected
@@ -327,13 +338,20 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 		return err
 	}
 
+	gitState, err := resolveUploadGitState(params)
+	if err != nil {
+		return err
+	}
+
 	pathResolver := env.NewLazyTreeFromGit()
 	repoRef := path.Join(params.owner, params.identifier)
 
 	var errGroup errgroup.Group
+	errGroup.SetLimit(maxConcurrentUploads)
 	for _, file := range lookupFiles {
 		errGroup.Go(func() error {
-			if err := processUploadFile(ctx, params, repoRef, file, excludePatterns, pathResolver); err != nil {
+			err := processUploadFile(ctx, params, gitState, repoRef, file, excludePatterns, pathResolver)
+			if err != nil {
 				hlog.Error("failed to upload coverage file", "path", file.Path, "err", err)
 				return fmt.Errorf("failed to upload coverage file %s: %w", file.Path, err)
 			}
@@ -341,6 +359,48 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 		})
 	}
 	return errGroup.Wait()
+}
+
+// resolveUploadGitState fetches the base, finds the merge base, and computes
+// the changed lines once, before files are processed in parallel. A diff
+// failure is fatal only with --patch; otherwise the upload goes on without diff tracking.
+func resolveUploadGitState(params *uploadParams) (uploadGitState, error) {
+	baseRef := ""
+	if params.base != "" {
+		baseRef = env.EnsureRefFetched(params.base)
+	}
+
+	var state uploadGitState
+	var diffBase string
+	switch {
+	case params.commitBefore != "":
+		state.mergeBaseSHA = params.commitBefore
+		diffBase = params.commitBefore
+	case baseRef != "":
+		diffBase = baseRef
+		if params.branch != "" && params.base != params.branch {
+			mergeBase, err := env.GetMergeBase(baseRef, params.branch)
+			if err != nil {
+				return uploadGitState{}, fmt.Errorf("failed to get merge base [%s, %s]: %w", baseRef, params.branch, err)
+			}
+			state.mergeBaseSHA = mergeBase
+		}
+	}
+	if diffBase == "" {
+		return state, nil
+	}
+
+	lines, err := env.ChangedLines(diffBase, params.commitID)
+	if err != nil {
+		if params.patch {
+			return uploadGitState{}, fmt.Errorf("failed to compute patch diff: %w", err)
+		}
+		hlog.Warn("failed to get diff lines, continuing without diff tracking", "base", diffBase, "err", err)
+		return state, nil
+	}
+	state.changedLines = lines
+	state.hasDiff = true
+	return state, nil
 }
 
 // logUploadContext prints the identity of this upload. commit_before is the CI
@@ -365,28 +425,24 @@ func logUploadContext(params *uploadParams) {
 func processUploadFile(
 	ctx *cmdctx.Ctx,
 	params *uploadParams,
+	gitState uploadGitState,
 	repoRef string,
 	file covfile.File,
 	excludePatterns []format.ExcludePattern,
 	pathResolver *env.Tree,
 ) error {
-	baseRef := ""
-	if params.base != "" {
-		baseRef = env.EnsureRefFetched(params.base)
-	}
-
-	reportData, enc, err := buildReport(repoRef, file, baseRef, excludePatterns, pathResolver, params)
+	reportData, enc, err := buildReport(repoRef, file, gitState, excludePatterns, pathResolver, params)
 	if err != nil {
 		return err
 	}
 
-	return uploadCoverageReport(ctx, params, baseRef, reportData, enc, file.Path)
+	return uploadCoverageReport(ctx, params, gitState.mergeBaseSHA, reportData, enc, file.Path)
 }
 
 func buildReport(
 	repoRef string,
 	file covfile.File,
-	baseRef string,
+	gitState uploadGitState,
 	excludePatterns []format.ExcludePattern,
 	pathResolver *env.Tree,
 	params *uploadParams,
@@ -400,11 +456,8 @@ func buildReport(
 	buf := new(bytes.Buffer)
 
 	var writeOpts []format.WriteOption
-	switch {
-	case params.commitBefore != "":
-		writeOpts = append(writeOpts, format.WithDiff(params.commitBefore, params.commitID))
-	case baseRef != "":
-		writeOpts = append(writeOpts, format.WithDiff(baseRef, params.commitID))
+	if gitState.hasDiff {
+		writeOpts = append(writeOpts, format.WithChangedLines(gitState.changedLines))
 	}
 
 	writeOpts = append(writeOpts, format.WithHintDirs(filepath.Dir(file.Path)))
@@ -430,7 +483,7 @@ func buildReport(
 // report, PUTs the bytes there, then marks the report complete. The storage
 // PUT carries no Harness auth header: the presigned URL embeds its own.
 func uploadCoverageReport(
-	ctx *cmdctx.Ctx, params *uploadParams, baseRef string, reportData []byte, enc format.EncodeResult,
+	ctx *cmdctx.Ctx, params *uploadParams, mergeBaseSHA string, reportData []byte, enc format.EncodeResult,
 	sourcePath string,
 ) (err error) {
 	var externalID string
@@ -438,7 +491,7 @@ func uploadCoverageReport(
 		enc.Paths.Log(sourcePath, externalID, err == nil)
 	}()
 
-	urlResp, err := getPresignedURL(ctx, params, baseRef, enc)
+	urlResp, err := getPresignedURL(ctx, params, mergeBaseSHA, enc)
 	if err != nil {
 		return fmt.Errorf("presign failed: %w", err)
 	}
@@ -467,20 +520,8 @@ func uploadCoverageReport(
 }
 
 func getPresignedURL(
-	ctx *cmdctx.Ctx, params *uploadParams, baseRef string, enc format.EncodeResult,
+	ctx *cmdctx.Ctx, params *uploadParams, mergeBaseSHA string, enc format.EncodeResult,
 ) (signURLResponse, error) {
-	var mergeBaseSHA string
-	var err error
-	switch {
-	case params.commitBefore != "":
-		mergeBaseSHA = params.commitBefore
-	case baseRef != "" && params.branch != "" && params.base != params.branch:
-		mergeBaseSHA, err = env.GetMergeBase(baseRef, params.branch)
-		if err != nil {
-			return signURLResponse{}, fmt.Errorf("failed to get merge base [%s, %s]: %w", baseRef, params.branch, err)
-		}
-	}
-
 	req := signURLRequest{
 		TargetScope:   uploadTargetScope(params),
 		Provider:      params.provider,

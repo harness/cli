@@ -111,6 +111,17 @@ func TestCoverageWriteTIRunner_PatchFailsWithoutDiff(t *testing.T) {
 	}
 }
 
+func TestCoverageWriteTIRunner_PatchAcceptsEmptyChangedLines(t *testing.T) {
+	_, _, err := writeTI(t, tiBitmapReportJSON,
+		WithPatch(true),
+		WithChangedLines(map[string]map[uint32]bool{}),
+		WithPathResolver(env.NewTree([]string{"src/calculator.py", "vendor/lib.py"})),
+	)
+	if err != nil {
+		t.Fatalf("Write with --patch and an empty diff: %v", err)
+	}
+}
+
 func TestCoverageWriteTIRunner_PatchFailsForUnresolvedPath(t *testing.T) {
 	_, _, err := writeTI(t, tiBitmapReportJSON,
 		WithPatch(true),
