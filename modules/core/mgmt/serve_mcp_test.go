@@ -24,6 +24,7 @@ func TestMCPServerEnv(t *testing.T) {
 	}
 	want := map[string]string{
 		"HARNESS_API_KEY":    "pat.tok",
+		"HARNESS_MCP_MODE":   "single-user",
 		"HARNESS_ACCOUNT_ID": "acct",
 		"HARNESS_BASE_URL":   "https://example.harness.test",
 		"HARNESS_ORG":        "org1",

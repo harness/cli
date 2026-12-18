@@ -94,6 +94,7 @@ func mcpServerEnv(r *auth.ResolvedAuth, write bool, harnessHome string) (map[str
 	}
 	env := map[string]string{
 		"HARNESS_API_KEY":    r.PATToken,
+		"HARNESS_MCP_MODE":   "single-user",
 		"HARNESS_READ_ONLY":  fmt.Sprint(!write),
 		"HARNESS_AUDIT_FILE": filepath.Join(harnessHome, mcpAuditFileName),
 	}
