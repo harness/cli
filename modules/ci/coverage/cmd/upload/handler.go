@@ -13,8 +13,8 @@ import (
 const HandlerID = "execute_coverage_upload"
 
 // Handler is the `push coverage` workflow handler. It calls the
-// Harness coverage service to ensure the repository is registered, resolve
-// exclude settings, and upload the parsed/encoded report.
+// Harness coverage service to ensure the repository is registered and
+// uploads the parsed/encoded report.
 func Handler(ctx *cmdctx.Ctx) error {
 	if len(ctx.Args) > 0 {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(ctx.Args, " "))

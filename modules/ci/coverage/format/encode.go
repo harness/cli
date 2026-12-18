@@ -42,21 +42,16 @@ type WriteOption func(*writeOptions)
 
 // writeOptions contains configuration for Write.
 type writeOptions struct {
-	baseRev            string
-	headRev            string
-	changedLines       *changedLineIndex
-	patch              bool
-	hintDirs           []string // report directories walked upward to a project manifest
-	excludePatterns    []string
-	compiledExcludes   []ExcludePattern
-	hasCompiledExclude bool
-	pathResolver       *env.Tree
+	baseRev         string
+	headRev         string
+	changedLines    *changedLineIndex
+	patch           bool
+	hintDirs        []string // report directories walked upward to a project manifest
+	excludePatterns []string
+	pathResolver    *env.Tree
 }
 
 func (o *writeOptions) exclusions() (*Exclusions, error) {
-	if o.hasCompiledExclude {
-		return NewExclusions(o.compiledExcludes), nil
-	}
 	patterns, err := compileExcludePatterns(o.excludePatterns)
 	if err != nil {
 		return nil, err
@@ -111,15 +106,6 @@ func WithHintDirs(dirs ...string) WriteOption {
 func WithExclude(patterns []string) WriteOption {
 	return func(o *writeOptions) {
 		o.excludePatterns = patterns
-	}
-}
-
-// WithExcludePatterns applies already compiled exclude patterns so
-// Write does not compile them a second time.
-func WithExcludePatterns(patterns []ExcludePattern) WriteOption {
-	return func(o *writeOptions) {
-		o.compiledExcludes = patterns
-		o.hasCompiledExclude = true
 	}
 }
 

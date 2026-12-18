@@ -4,6 +4,7 @@
 package upload
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -259,10 +260,6 @@ func TestCoverageUpload_FullSequence(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		writeCoverageJSON(t, w, covclient.EnsureRepoResponse{Repository: &covclient.Repository{ID: 7}})
 	})
-	mux.HandleFunc(covclient.RepoSettingsPath("acct", 7), func(w http.ResponseWriter, _ *http.Request) {
-		record("settings")
-		writeCoverageJSON(t, w, covclient.RepoSettings{})
-	})
 	mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, r *http.Request) {
 		record("presign")
 		var req covclient.SignURLRequest
@@ -304,75 +301,95 @@ func TestCoverageUpload_FullSequence(t *testing.T) {
 		t.Fatalf("upload() error = %v", err)
 	}
 
-	want := []string{"ensure", "settings", "presign", "put", "complete"}
+	want := []string{"ensure", "presign", "put", "complete"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("call sequence = %v, want %v", calls, want)
 	}
 }
 
-func TestCoverageUpload_ExcludeSettingsFailureStopsBeforePresign(t *testing.T) {
-	tests := []struct {
-		name          string
-		ensureStatus  int
-		settingsFails bool
-		wantErrSubstr string
-	}{
-		{
-			name:          "ensure repo fails",
-			ensureStatus:  http.StatusForbidden,
-			wantErrSubstr: "resolve exclude settings repository",
-		},
-		{
-			name:          "settings fetch fails",
-			ensureStatus:  http.StatusCreated,
-			settingsFails: true,
-			wantErrSubstr: "load coverage repository exclude settings",
-		},
+func TestCoverageUpload_EnsureRepoFailureStopsBeforePresign(t *testing.T) {
+	withGitRemote(t, "https://example.com/test-owner/test-repo.git")
+	coverFile := uploadTestCoverageFile(t)
+
+	var presignCalled bool
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	mux.HandleFunc(covclient.EnsureRepoPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "denied", http.StatusForbidden)
+	})
+	mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+		presignCalled = true
+		writeCoverageJSON(t, w, covclient.SignURLResponse{})
+	})
+
+	ctx := testCtx(t, server.URL, "acct")
+	f := baseUploadFlags()
+	f.files = []string{coverFile}
+
+	err := upload(ctx, f)
+	if err == nil || !strings.Contains(err.Error(), "ensure coverage repository") {
+		t.Fatalf("upload() error = %v, want it to contain \"ensure coverage repository\"", err)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			withGitRemote(t, "https://example.com/test-owner/test-repo.git")
-			coverFile := uploadTestCoverageFile(t)
-
-			var presignCalled bool
-			mux := http.NewServeMux()
-			server := httptest.NewServer(mux)
-			defer server.Close()
-
-			mux.HandleFunc(covclient.EnsureRepoPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
-				if tt.ensureStatus != http.StatusCreated {
-					http.Error(w, "denied", tt.ensureStatus)
-					return
-				}
-				w.WriteHeader(http.StatusCreated)
-				writeCoverageJSON(t, w, covclient.EnsureRepoResponse{Repository: &covclient.Repository{ID: 7}})
-			})
-			mux.HandleFunc(covclient.RepoSettingsPath("acct", 7), func(w http.ResponseWriter, _ *http.Request) {
-				if tt.settingsFails {
-					http.Error(w, "denied", http.StatusInternalServerError)
-					return
-				}
-				writeCoverageJSON(t, w, covclient.RepoSettings{})
-			})
-			mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
-				presignCalled = true
-				writeCoverageJSON(t, w, covclient.SignURLResponse{})
-			})
-
-			ctx := testCtx(t, server.URL, "acct")
-			f := baseUploadFlags()
-			f.files = []string{coverFile}
-
-			err := upload(ctx, f)
-			if err == nil || !strings.Contains(err.Error(), tt.wantErrSubstr) {
-				t.Fatalf("upload() error = %v, want it to contain %q", err, tt.wantErrSubstr)
-			}
-			if presignCalled {
-				t.Error("presign was called despite the exclude-settings lookup failing")
-			}
-		})
+	if presignCalled {
+		t.Error("presign was called despite ensure repository failing")
 	}
+}
+
+// TestCoverageUpload_ExcludeFlagIsIgnored checks that --exclude no longer
+// changes the uploaded report: the coverage server applies exclusions.
+func TestCoverageUpload_ExcludeFlagIsIgnored(t *testing.T) {
+	withGitRemote(t, "https://example.com/test-owner/test-repo.git")
+	coverFile := uploadTestCoverageFile(t)
+
+	f := baseUploadFlags()
+	f.files = []string{coverFile}
+	want := uploadAndCaptureReport(t, f)
+
+	f.excludePatterns = []string{"**", "regex:.*"}
+	got := uploadAndCaptureReport(t, f)
+
+	if !bytes.Equal(got, want) {
+		t.Errorf("report with --exclude differs from report without it (%d vs %d bytes)", len(got), len(want))
+	}
+}
+
+// uploadAndCaptureReport runs one upload against a fake coverage server and
+// returns the report bytes PUT to storage.
+func uploadAndCaptureReport(t *testing.T, f uploadFlags) []byte {
+	t.Helper()
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	var report []byte
+	mux.HandleFunc(covclient.EnsureRepoPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		writeCoverageJSON(t, w, covclient.EnsureRepoResponse{Repository: &covclient.Repository{ID: 7}})
+	})
+	mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+		writeCoverageJSON(t, w, covclient.SignURLResponse{ExternalID: "ext-1", Location: server.URL + "/storage/upload"})
+	})
+	mux.HandleFunc("/storage/upload", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read storage PUT body: %v", err)
+		}
+		report = body
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc(covclient.ReportCompletePath("acct", "ext-1"), func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	if err := upload(testCtx(t, server.URL, "acct"), f); err != nil {
+		t.Fatalf("upload() error = %v", err)
+	}
+	if len(report) == 0 {
+		t.Fatal("no report was PUT to storage")
+	}
+	return report
 }
 
 func TestCoverageUpload_PresignFailureStopsBeforeComplete(t *testing.T) {
@@ -387,9 +404,6 @@ func TestCoverageUpload_PresignFailureStopsBeforeComplete(t *testing.T) {
 	mux.HandleFunc(covclient.EnsureRepoPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		writeCoverageJSON(t, w, covclient.EnsureRepoResponse{Repository: &covclient.Repository{ID: 7}})
-	})
-	mux.HandleFunc(covclient.RepoSettingsPath("acct", 7), func(w http.ResponseWriter, _ *http.Request) {
-		writeCoverageJSON(t, w, covclient.RepoSettings{})
 	})
 	mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
@@ -427,9 +441,6 @@ func TestCoverageUpload_StorageUploadFailureStopsBeforeComplete(t *testing.T) {
 	mux.HandleFunc(covclient.EnsureRepoPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		writeCoverageJSON(t, w, covclient.EnsureRepoResponse{Repository: &covclient.Repository{ID: 7}})
-	})
-	mux.HandleFunc(covclient.RepoSettingsPath("acct", 7), func(w http.ResponseWriter, _ *http.Request) {
-		writeCoverageJSON(t, w, covclient.RepoSettings{})
 	})
 	mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
 		writeCoverageJSON(t, w, covclient.SignURLResponse{ExternalID: "ext-1", Location: storageURL})
@@ -474,10 +485,6 @@ func TestCoverageUpload_AllCallsUseTheAccountFlag(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		writeCoverageJSON(t, w, covclient.EnsureRepoResponse{Repository: &covclient.Repository{ID: 7}})
 	})
-	mux.HandleFunc(covclient.RepoSettingsPath("flag-acct", 7), func(w http.ResponseWriter, _ *http.Request) {
-		calls = append(calls, "settings")
-		writeCoverageJSON(t, w, covclient.RepoSettings{})
-	})
 	mux.HandleFunc(covclient.ReportUploadPath("flag-acct"), func(w http.ResponseWriter, _ *http.Request) {
 		calls = append(calls, "presign")
 		writeCoverageJSON(t, w, covclient.SignURLResponse{ExternalID: "ext-1", Location: storageURL})
@@ -499,7 +506,7 @@ func TestCoverageUpload_AllCallsUseTheAccountFlag(t *testing.T) {
 		t.Fatalf("upload() error = %v (a stray ctx.Auth.AccountID reference 404s against this server)", err)
 	}
 
-	want := []string{"ensure", "settings", "presign", "put", "complete"}
+	want := []string{"ensure", "presign", "put", "complete"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("call sequence = %v, want %v", calls, want)
 	}

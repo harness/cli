@@ -33,7 +33,19 @@ type uploadFlags struct {
 	files           []string
 	base            string
 	patch           bool
-	excludePatterns []string
+	excludePatterns []string // deprecated: ignored, see warnIfExcludeSet
+}
+
+// warnIfExcludeSet warns that --exclude no longer filters the upload: the
+// coverage server applies the coverage repository exclude settings.
+func (f uploadFlags) warnIfExcludeSet() {
+	if len(f.excludePatterns) == 0 {
+		return
+	}
+	hlog.Warn("--exclude is deprecated and ignored by coverage upload; "+
+		"the coverage server applies the coverage repository exclude settings. "+
+		"Move these patterns into the coverage repository settings.",
+		"patterns", f.excludePatterns)
 }
 
 // uploadParams is the fully resolved set of parameters that drive

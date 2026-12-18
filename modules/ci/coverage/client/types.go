@@ -55,10 +55,6 @@ type Repository struct {
 	ID int64 `json:"id"`
 }
 
-type RepoSettings struct {
-	ExcludeText *string `json:"exclude_text"`
-}
-
 // SignURLRequest is the presign request body. Field shapes are sent
 // verbatim to the coverage server and must match its UploadURLRequest.
 type SignURLRequest struct {

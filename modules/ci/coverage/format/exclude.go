@@ -99,22 +99,7 @@ func logExcludedFileOnce(seen map[string]struct{}, path string) {
 	hlog.Debug("excluding file", "path", path)
 }
 
-// parseExcludeText splits coverage_repo_settings exclude_text into
-// patterns, dropping blank lines and "#"-comment lines.
-func parseExcludeText(text string) []string {
-	rawLines := strings.Split(text, "\n")
-	patterns := make([]string, 0, len(rawLines))
-	for _, rawLine := range rawLines {
-		pattern := strings.TrimSpace(rawLine)
-		if pattern == "" || strings.HasPrefix(pattern, "#") {
-			continue
-		}
-		patterns = append(patterns, pattern)
-	}
-	return patterns
-}
-
-// CompileCLIExcludePatterns compiles --exclude / settings patterns.
+// CompileCLIExcludePatterns compiles --exclude patterns.
 // An empty list is a no-op.
 func CompileCLIExcludePatterns(patterns []string) ([]ExcludePattern, error) {
 	if len(patterns) == 0 {
@@ -125,46 +110,4 @@ func CompileCLIExcludePatterns(patterns []string) ([]ExcludePattern, error) {
 		return nil, fmt.Errorf("invalid --exclude: %w", err)
 	}
 	return compiled, nil
-}
-
-// PatternsFromSettings returns compiled repository exclude patterns
-// when configured. nil excludeText means settings were never saved, so
-// cliPatterns still applies. A present value — including "" or comment-only
-// text — replaces cliPatterns: coverage-server clears excludes by storing an
-// empty string. Invalid repository patterns fail the upload rather than
-// silently changing which source files are included.
-func PatternsFromSettings(excludeText *string, cliPatterns []string) ([]ExcludePattern, error) {
-	if excludeText == nil {
-		logUsingCLIExclude(cliPatterns, "coverage repository settings are not configured")
-		return CompileCLIExcludePatterns(cliPatterns)
-	}
-	patterns := parseExcludeText(*excludeText)
-	if len(patterns) == 0 {
-		logUsingServerExclude(cliPatterns, 0)
-		return nil, nil
-	}
-	compiled, err := compileExcludePatterns(patterns)
-	if err != nil {
-		return nil, fmt.Errorf("invalid coverage repository exclude settings: %w", err)
-	}
-	logUsingServerExclude(cliPatterns, len(compiled))
-	return compiled, nil
-}
-
-func logUsingCLIExclude(cliPatterns []string, reason string) {
-	if len(cliPatterns) == 0 {
-		return
-	}
-	hlog.Info("using --exclude", "reason", reason)
-}
-
-func logUsingServerExclude(cliPatterns []string, count int) {
-	hlog.Info("using exclude pattern(s) from coverage repository settings", "count", count)
-	if len(cliPatterns) > 0 {
-		if count == 0 {
-			hlog.Warn("ignoring --exclude; coverage repository settings explicitly clear all exclusions")
-			return
-		}
-		hlog.Info("ignoring --exclude; coverage repository settings are configured")
-	}
 }
