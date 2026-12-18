@@ -266,6 +266,160 @@ func TestCoverageResolveUploadParams(t *testing.T) {
 	})
 }
 
+// withGitHistory chdirs into a temp repository with no remote: main holds
+// foo.go, and feature adds func B on lines 4-5. It returns both commit SHAs.
+func withGitHistory(t *testing.T) (baseSHA, headSHA string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	writeFoo := func(content string) {
+		if err := os.WriteFile(filepath.Join(dir, "foo.go"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	git("init", "-q", "-b", "main")
+	writeFoo("package foo\n\nfunc A() {}\n")
+	git("add", "foo.go")
+	git("commit", "-q", "-m", "base")
+	baseSHA = git("rev-parse", "HEAD")
+	git("checkout", "-q", "-b", "feature")
+	writeFoo("package foo\n\nfunc A() {}\n\nfunc B() {}\n")
+	git("commit", "-q", "-am", "add B")
+	headSHA = git("rev-parse", "HEAD")
+
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldWD) })
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	return baseSHA, headSHA
+}
+
+func TestCoverageResolveUploadGitState(t *testing.T) {
+	featureLines := map[string]map[uint32]bool{"foo.go": {4: true, 5: true}}
+	tests := []struct {
+		name          string
+		params        func(baseSHA string) uploadParams
+		wantMergeBase func(baseSHA string) string
+		wantLines     map[string]map[uint32]bool
+		wantHasDiff   bool
+		wantErrSubstr string
+	}{
+		{
+			name:          "no base leaves the state empty",
+			params:        func(string) uploadParams { return uploadParams{branch: "feature"} },
+			wantMergeBase: func(string) string { return "" },
+		},
+		{
+			name:          "base on another branch finds the merge base",
+			params:        func(string) uploadParams { return uploadParams{base: "main", branch: "feature"} },
+			wantMergeBase: func(baseSHA string) string { return baseSHA },
+			wantLines:     featureLines,
+			wantHasDiff:   true,
+		},
+		{
+			name:          "base equal to branch skips the merge base",
+			params:        func(string) uploadParams { return uploadParams{base: "main", branch: "main"} },
+			wantMergeBase: func(string) string { return "" },
+			wantLines:     featureLines,
+			wantHasDiff:   true,
+		},
+		{
+			name: "commit before is the merge base and the diff base",
+			params: func(baseSHA string) uploadParams {
+				return uploadParams{base: "missing", branch: "feature", commitBefore: baseSHA}
+			},
+			wantMergeBase: func(baseSHA string) string { return baseSHA },
+			wantLines:     featureLines,
+			wantHasDiff:   true,
+		},
+		{
+			name:          "bad base without patch continues without a diff",
+			params:        func(string) uploadParams { return uploadParams{base: "missing"} },
+			wantMergeBase: func(string) string { return "" },
+		},
+		{
+			name:          "bad base with patch fails",
+			params:        func(string) uploadParams { return uploadParams{base: "missing", patch: true} },
+			wantErrSubstr: "failed to compute patch diff",
+		},
+		{
+			name:          "bad base with a branch fails on the merge base",
+			params:        func(string) uploadParams { return uploadParams{base: "missing", branch: "feature"} },
+			wantErrSubstr: "failed to get merge base",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			baseSHA, headSHA := withGitHistory(t)
+			params := tt.params(baseSHA)
+			params.commitID = headSHA
+
+			got, err := resolveUploadGitState(&params)
+			if tt.wantErrSubstr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErrSubstr) {
+					t.Fatalf("resolveUploadGitState() error = %v, want it to contain %q", err, tt.wantErrSubstr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveUploadGitState() error = %v", err)
+			}
+			if want := tt.wantMergeBase(baseSHA); got.mergeBaseSHA != want {
+				t.Errorf("mergeBaseSHA = %q, want %q", got.mergeBaseSHA, want)
+			}
+			if got.hasDiff != tt.wantHasDiff {
+				t.Errorf("hasDiff = %v, want %v", got.hasDiff, tt.wantHasDiff)
+			}
+			if !reflect.DeepEqual(got.changedLines, tt.wantLines) {
+				t.Errorf("changedLines = %v, want %v", got.changedLines, tt.wantLines)
+			}
+		})
+	}
+}
+
+// origin is the repo itself, so a fetch of origin/main would succeed and leave its ref behind.
+func TestCoverageResolveUploadGitState_CommitBeforeSkipsFetch(t *testing.T) {
+	baseSHA, headSHA := withGitHistory(t)
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "remote", "add", "origin", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v\n%s", err, out)
+	}
+
+	params := uploadParams{base: "origin/main", branch: "feature", commitBefore: baseSHA, commitID: headSHA}
+	if _, err := resolveUploadGitState(&params); err != nil {
+		t.Fatalf("resolveUploadGitState() error = %v", err)
+	}
+	if exec.Command("git", "rev-parse", "--verify", "-q", "refs/remotes/origin/main").Run() == nil {
+		t.Fatal("origin/main was fetched although commit before is set")
+	}
+}
+
 func uploadTestCoverageFile(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "coverage.out")

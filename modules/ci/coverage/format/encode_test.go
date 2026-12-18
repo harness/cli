@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -178,6 +179,59 @@ foo.go:5.1,5.10 1 1
 	}
 	if !diffByLine[5] {
 		t.Error("line 5 Diff = false, want true (introduced by the head commit)")
+	}
+}
+
+func TestCoverageWrite_WithChangedLines(t *testing.T) {
+	changed := map[string]map[uint32]bool{"example.com/pkg/file.go": {4: true}}
+	tests := []struct {
+		name     string
+		opts     []WriteOption
+		wantDiff map[uint32]bool
+	}{
+		{
+			name:     "marks the given lines",
+			opts:     []WriteOption{WithChangedLines(changed)},
+			wantDiff: map[uint32]bool{3: false, 4: true},
+		},
+		{
+			name:     "takes precedence over WithDiff",
+			opts:     []WriteOption{WithChangedLines(changed), WithDiff("not-a-real-base", "HEAD")},
+			wantDiff: map[uint32]bool{3: false, 4: true},
+		},
+		{
+			name:     "empty map marks no lines",
+			opts:     []WriteOption{WithChangedLines(map[string]map[uint32]bool{})},
+			wantDiff: map[uint32]bool{3: false, 4: false},
+		},
+	}
+
+	input := `mode: set
+example.com/pkg/file.go:3.1,3.10 1 1
+example.com/pkg/file.go:4.1,4.10 1 0
+`
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			if _, err := Write("repo-ref", FormatGo, strings.NewReader(input), &buf, tt.opts...); err != nil {
+				t.Fatalf("Write() error = %v", err)
+			}
+
+			reader := parquet.NewGenericReader[LineRecord](bytes.NewReader(buf.Bytes()))
+			defer func() { _ = reader.Close() }()
+			rows := make([]LineRecord, 2)
+			n, err := reader.Read(rows)
+			if n != 2 {
+				t.Fatalf("read %d rows (err=%v), want 2", n, err)
+			}
+			got := map[uint32]bool{}
+			for _, row := range rows {
+				got[row.LineNumber] = row.Diff
+			}
+			if !reflect.DeepEqual(got, tt.wantDiff) {
+				t.Errorf("Diff by line = %v, want %v", got, tt.wantDiff)
+			}
+		})
 	}
 }
 

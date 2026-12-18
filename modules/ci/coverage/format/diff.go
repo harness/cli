@@ -13,11 +13,18 @@ type changedLineIndex struct {
 	lines map[string]map[uint32]bool
 }
 
-// loadChangedLineIndex returns repository-relative changed lines.
+// loadChangedLineIndex returns repository-relative changed lines, from
+// WithChangedLines when set, else from git for WithDiff.
 // A missing base is not an error; callers that require a diff for --patch
 // check for a nil index. A git failure is returned so --patch can fail closed.
 func loadChangedLineIndex(options *writeOptions) (*changedLineIndex, error) {
-	if options == nil || options.baseRev == "" {
+	if options == nil {
+		return nil, nil
+	}
+	if options.changedLines != nil {
+		return options.changedLines, nil
+	}
+	if options.baseRev == "" {
 		return nil, nil
 	}
 
