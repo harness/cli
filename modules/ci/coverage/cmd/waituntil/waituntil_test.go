@@ -6,7 +6,6 @@ package waituntil
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	covclient "github.com/harness/cli/v3/modules/ci/coverage/client"
 	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
@@ -24,38 +24,6 @@ func baseWaitFlags() waitUntilFlags {
 		executionID: "exec-1",
 		timeout:     "300ms",
 		interval:    "20ms",
-	}
-}
-
-func TestCoverageHTTPError(t *testing.T) {
-	t.Parallel()
-
-	err := &hTTPError{StatusCode: 404, Body: "not found"}
-	if got := err.Error(); got != "HTTP 404: not found" {
-		t.Errorf("Error() = %q, want %q", got, "HTTP 404: not found")
-	}
-
-	tests := []struct {
-		statusCode      int
-		wantNotFound    bool
-		wantClientError bool
-	}{
-		{200, false, false},
-		{399, false, false},
-		{400, false, true},
-		{404, true, true},
-		{429, false, false},
-		{499, false, true},
-		{500, false, false},
-	}
-	for _, tt := range tests {
-		e := &hTTPError{StatusCode: tt.statusCode}
-		if got := e.IsNotFound(); got != tt.wantNotFound {
-			t.Errorf("IsNotFound(%d) = %v, want %v", tt.statusCode, got, tt.wantNotFound)
-		}
-		if got := e.IsClientError(); got != tt.wantClientError {
-			t.Errorf("IsClientError(%d) = %v, want %v", tt.statusCode, got, tt.wantClientError)
-		}
 	}
 }
 
@@ -82,7 +50,7 @@ func TestCoverageEvaluateThresholds(t *testing.T) {
 	tests := []struct {
 		name    string
 		flags   waitUntilFlags
-		summary *reportSummary
+		summary *covclient.ReportSummary
 		wantErr bool
 	}{
 		{
@@ -94,80 +62,80 @@ func TestCoverageEvaluateThresholds(t *testing.T) {
 		{
 			name:    "gt passes when coverage is strictly above",
 			flags:   waitUntilFlags{gt: 70},
-			summary: &reportSummary{Coverage: 70.01},
+			summary: &covclient.ReportSummary{Coverage: 70.01},
 			wantErr: false,
 		},
 		{
 			name:    "gt fails when coverage equals the threshold",
 			flags:   waitUntilFlags{gt: 70},
-			summary: &reportSummary{Coverage: 70},
+			summary: &covclient.ReportSummary{Coverage: 70},
 			wantErr: true,
 		},
 		{
 			name:    "gte passes when coverage equals the threshold",
 			flags:   waitUntilFlags{gte: 70},
-			summary: &reportSummary{Coverage: 70},
+			summary: &covclient.ReportSummary{Coverage: 70},
 			wantErr: false,
 		},
 		{
 			name:    "gte fails when coverage is below the threshold",
 			flags:   waitUntilFlags{gte: 70},
-			summary: &reportSummary{Coverage: 69.99},
+			summary: &covclient.ReportSummary{Coverage: 69.99},
 			wantErr: true,
 		},
 		{
 			name:    "patch threshold skipped when no patch data is available",
 			flags:   waitUntilFlags{patchGt: 80},
-			summary: &reportSummary{Coverage: 90, Patch: nil},
+			summary: &covclient.ReportSummary{Coverage: 90, Patch: nil},
 			wantErr: false,
 		},
 		{
 			name:    "patch-gt fails when patch coverage equals the threshold",
 			flags:   waitUntilFlags{patchGt: 80},
-			summary: &reportSummary{Coverage: 90, Patch: &patchSummary{Lines: 10, Coverage: 80}},
+			summary: &covclient.ReportSummary{Coverage: 90, Patch: &covclient.PatchSummary{Lines: 10, Coverage: 80}},
 			wantErr: true,
 		},
 		{
 			name:    "patch-gte passes when patch coverage equals the threshold",
 			flags:   waitUntilFlags{patchGte: 80},
-			summary: &reportSummary{Coverage: 90, Patch: &patchSummary{Lines: 10, Coverage: 80}},
+			summary: &covclient.ReportSummary{Coverage: 90, Patch: &covclient.PatchSummary{Lines: 10, Coverage: 80}},
 			wantErr: false,
 		},
 		{
 			name:  "overall and patch thresholds both failing report both",
 			flags: waitUntilFlags{gt: 70, patchGt: 80},
-			summary: &reportSummary{
+			summary: &covclient.ReportSummary{
 				Coverage: 60,
-				Patch:    &patchSummary{Lines: 10, Coverage: 75},
+				Patch:    &covclient.PatchSummary{Lines: 10, Coverage: 75},
 			},
 			wantErr: true,
 		},
 		{
 			name:  "counted empty diff skips the patch gate",
 			flags: waitUntilFlags{patchGte: 80},
-			summary: &reportSummary{
+			summary: &covclient.ReportSummary{
 				Coverage:     90,
 				PatchCounted: true,
-				Patch:        &patchSummary{Lines: 0, Coverage: 0},
+				Patch:        &covclient.PatchSummary{Lines: 0, Coverage: 0},
 			},
 			wantErr: false,
 		},
 		{
 			name:  "uncounted empty diff fails the patch gate",
 			flags: waitUntilFlags{patchGte: 80},
-			summary: &reportSummary{
+			summary: &covclient.ReportSummary{
 				Coverage: 90,
-				Patch:    &patchSummary{Lines: 0, Coverage: 0},
+				Patch:    &covclient.PatchSummary{Lines: 0, Coverage: 0},
 			},
 			wantErr: true,
 		},
 		{
 			name:  "overall threshold still applies when the patch is empty",
 			flags: waitUntilFlags{gte: 95, patchGte: 80},
-			summary: &reportSummary{
+			summary: &covclient.ReportSummary{
 				Coverage:     90,
 				PatchCounted: true,
-				Patch:        &patchSummary{Lines: 0, Coverage: 0},
+				Patch:        &covclient.PatchSummary{Lines: 0, Coverage: 0},
 			},
 			wantErr: true,
 		},
@@ -225,7 +193,7 @@ func TestCoveragePatchThresholdFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var summary reportSummary
+			var summary covclient.ReportSummary
 			if err := json.Unmarshal([]byte(tt.body), &summary); err != nil {
 				t.Fatalf("unmarshal: %v", err)
 			}
@@ -246,12 +214,12 @@ func TestCoveragePatchThresholdFailures(t *testing.T) {
 func TestCoverageGetSummary(t *testing.T) {
 	t.Run("status complete with summary", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != statusPath("acct", "exec-1") {
+			if r.URL.Path != covclient.ExecutionStatusPath("acct", "exec-1") {
 				t.Fatalf("unexpected path %s, want tree never called", r.URL.Path)
 			}
-			writeCoverageJSON(t, w, statusResponse{
-				State:   "complete",
-				Summary: &reportSummary{Coverage: 85, ReportCount: 2},
+			writeCoverageJSON(t, w, covclient.StatusResponse{
+				State:   covclient.StateComplete,
+				Summary: &covclient.ReportSummary{Coverage: 85, ReportCount: 2},
 			})
 		}))
 		defer server.Close()
@@ -269,12 +237,12 @@ func TestCoverageGetSummary(t *testing.T) {
 	t.Run("status 404 falls back to tree", func(t *testing.T) {
 		var treeCalled bool
 		mux := http.NewServeMux()
-		mux.HandleFunc(statusPath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc(covclient.ExecutionStatusPath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
 			http.NotFound(w, nil)
 		})
-		mux.HandleFunc(treePath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc(covclient.ExecutionTreePath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
 			treeCalled = true
-			writeCoverageJSON(t, w, treeResponse{Summary: &reportSummary{Coverage: 42}})
+			writeCoverageJSON(t, w, covclient.TreeResponse{Summary: &covclient.ReportSummary{Coverage: 42}})
 		})
 		server := httptest.NewServer(mux)
 		defer server.Close()
@@ -295,16 +263,16 @@ func TestCoverageGetSummary(t *testing.T) {
 	t.Run("status without patch data falls back to tree when a patch threshold is set", func(t *testing.T) {
 		var treeCalled bool
 		mux := http.NewServeMux()
-		mux.HandleFunc(statusPath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
-			writeCoverageJSON(t, w, statusResponse{
+		mux.HandleFunc(covclient.ExecutionStatusPath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
+			writeCoverageJSON(t, w, covclient.StatusResponse{
 				State:   "pending",
-				Summary: &reportSummary{Coverage: 50, Patch: nil},
+				Summary: &covclient.ReportSummary{Coverage: 50, Patch: nil},
 			})
 		})
-		mux.HandleFunc(treePath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc(covclient.ExecutionTreePath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
 			treeCalled = true
-			writeCoverageJSON(t, w, treeResponse{
-				Summary: &reportSummary{Coverage: 50, Patch: &patchSummary{Coverage: 77}},
+			writeCoverageJSON(t, w, covclient.TreeResponse{
+				Summary: &covclient.ReportSummary{Coverage: 50, Patch: &covclient.PatchSummary{Coverage: 77}},
 			})
 		})
 		server := httptest.NewServer(mux)
@@ -325,10 +293,10 @@ func TestCoverageGetSummary(t *testing.T) {
 
 	t.Run("tree failure after a 404 status propagates a tree endpoint failed error", func(t *testing.T) {
 		mux := http.NewServeMux()
-		mux.HandleFunc(statusPath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc(covclient.ExecutionStatusPath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
 			http.NotFound(w, nil)
 		})
-		mux.HandleFunc(treePath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc(covclient.ExecutionTreePath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 		})
 		server := httptest.NewServer(mux)
@@ -344,12 +312,12 @@ func TestCoverageGetSummary(t *testing.T) {
 	t.Run("non-404 status failure is a client error without consulting tree", func(t *testing.T) {
 		var treeCalled bool
 		mux := http.NewServeMux()
-		mux.HandleFunc(statusPath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc(covclient.ExecutionStatusPath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 		})
-		mux.HandleFunc(treePath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc(covclient.ExecutionTreePath("acct", "exec-1"), func(w http.ResponseWriter, _ *http.Request) {
 			treeCalled = true
-			writeCoverageJSON(t, w, treeResponse{})
+			writeCoverageJSON(t, w, covclient.TreeResponse{})
 		})
 		server := httptest.NewServer(mux)
 		defer server.Close()
@@ -359,9 +327,8 @@ func TestCoverageGetSummary(t *testing.T) {
 		if err == nil {
 			t.Fatal("getSummary() expected an error for a 403 status response")
 		}
-		var httpErr *hTTPError
-		if !errors.As(err, &httpErr) || !httpErr.IsClientError() || httpErr.IsNotFound() {
-			t.Fatalf("getSummary() error = %v, want a non-404 *hTTPError", err)
+		if !covclient.IsClientError(err) || covclient.IsNotFound(err) {
+			t.Fatalf("getSummary() error = %v, want a non-404 client error", err)
 		}
 		if treeCalled {
 			t.Error("tree endpoint was called despite a non-404 status failure")
@@ -392,15 +359,15 @@ func TestCoverageWaitUntil_PassesOnceComplete(t *testing.T) {
 	t.Setenv("CI", "true")
 	var calls int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != statusPath("acct", "exec-1") {
+		if r.URL.Path != covclient.ExecutionStatusPath("acct", "exec-1") {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		n := atomic.AddInt32(&calls, 1)
 		state := "pending"
 		if n >= 2 {
-			state = "complete"
+			state = covclient.StateComplete
 		}
-		writeCoverageJSON(t, w, statusResponse{State: state, Summary: &reportSummary{Coverage: 90}})
+		writeCoverageJSON(t, w, covclient.StatusResponse{State: state, Summary: &covclient.ReportSummary{Coverage: 90}})
 	}))
 	defer server.Close()
 
@@ -419,7 +386,9 @@ func TestCoverageWaitUntil_PassesOnceComplete(t *testing.T) {
 func TestCoverageWaitUntil_QualityGateFailureIsReturned(t *testing.T) {
 	t.Setenv("CI", "true")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		writeCoverageJSON(t, w, statusResponse{State: "complete", Summary: &reportSummary{Coverage: 50}})
+		writeCoverageJSON(t, w, covclient.StatusResponse{
+			State: covclient.StateComplete, Summary: &covclient.ReportSummary{Coverage: 50},
+		})
 	}))
 	defer server.Close()
 
@@ -466,7 +435,7 @@ func TestCoverageWaitUntil_ClientErrorFailsFastWithoutExhaustingTimeout(t *testi
 	f.interval = "20ms"
 
 	err := waitUntil(ctx, f)
-	if err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+	if err == nil || !strings.Contains(err.Error(), "API error 403") {
 		t.Fatalf("waitUntil() error = %v, want it to propagate the 403 immediately", err)
 	}
 	if atomic.LoadInt32(&calls) > 2 {
@@ -482,7 +451,9 @@ func TestCoverageWaitUntil_RateLimitIsRetriedNotFatal(t *testing.T) {
 			http.Error(w, "slow down", http.StatusTooManyRequests)
 			return
 		}
-		writeCoverageJSON(t, w, statusResponse{State: "complete", Summary: &reportSummary{Coverage: 90}})
+		writeCoverageJSON(t, w, covclient.StatusResponse{
+			State: covclient.StateComplete, Summary: &covclient.ReportSummary{Coverage: 90},
+		})
 	}))
 	defer server.Close()
 

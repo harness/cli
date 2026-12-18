@@ -53,16 +53,6 @@ func withGitRemote(t *testing.T, originURL string) {
 	}
 }
 
-// setDefaultBranch points refs/remotes/origin/HEAD at branch, the
-// same ref vendor.DefaultBranch() reads via `git symbolic-ref`.
-func setDefaultBranch(t *testing.T, branch string) {
-	t.Helper()
-	cmd := exec.Command("git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+branch)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git symbolic-ref: %v\n%s", err, out)
-	}
-}
-
 func baseUploadFlags() uploadFlags {
 	return uploadFlags{
 		accountID:   "acct",
@@ -74,196 +64,6 @@ func baseUploadFlags() uploadFlags {
 		pipelineID:  "acct/org/proj/pipe",
 		executionID: "exec-1",
 	}
-}
-
-func TestCoverageParseIdentifierOwner(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name           string
-		account        string
-		owner          string
-		identifier     string
-		wantIdentifier string
-		wantOwner      string
-	}{
-		{
-			name:           "owner contained in identifier strips owner and everything before it",
-			account:        "acct",
-			owner:          "org/project",
-			identifier:     "group/org/project/repo",
-			wantIdentifier: "repo",
-			wantOwner:      "org/project",
-		},
-		{
-			name:           "owner empty splits by last slash and joins under account",
-			account:        "acct",
-			identifier:     "org/project/repo",
-			wantIdentifier: "repo",
-			wantOwner:      "acct/org/project",
-		},
-		{
-			name:           "owner empty with single segment identifier",
-			account:        "acct",
-			identifier:     "repo",
-			wantIdentifier: "repo",
-			wantOwner:      "acct",
-		},
-		{
-			name:           "owner not found in identifier falls back to split, discarding owner",
-			account:        "acct",
-			owner:          "other",
-			identifier:     "org/project/repo",
-			wantIdentifier: "repo",
-			wantOwner:      "acct/org/project",
-		},
-		{
-			name:           "owner found at the start of identifier",
-			account:        "acct",
-			owner:          "acct",
-			identifier:     "acct/repo",
-			wantIdentifier: "repo",
-			wantOwner:      "acct",
-		},
-		{
-			name:           "leading slash is cleaned by path.Join",
-			account:        "account",
-			identifier:     "/org/project/repo",
-			wantIdentifier: "repo",
-			wantOwner:      "account/org/project",
-		},
-		{
-			name:           "identifier equal to owner leaves an empty identifier",
-			account:        "acct",
-			owner:          "org/repo",
-			identifier:     "org/repo",
-			wantIdentifier: "",
-			wantOwner:      "org/repo",
-		},
-		{
-			name:           "empty account and owner with single segment identifier",
-			identifier:     "repo",
-			wantIdentifier: "repo",
-			wantOwner:      "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			gotIdentifier, gotOwner := parseIdentifierOwner(tt.account, tt.owner, tt.identifier)
-			if gotIdentifier != tt.wantIdentifier || gotOwner != tt.wantOwner {
-				t.Errorf("parseIdentifierOwner(%q,%q,%q) = (%q,%q), want (%q,%q)",
-					tt.account, tt.owner, tt.identifier, gotIdentifier, gotOwner, tt.wantIdentifier, tt.wantOwner)
-			}
-		})
-	}
-}
-
-func TestCoverageUploadTargetScope(t *testing.T) {
-	t.Parallel()
-
-	harness := &uploadParams{
-		provider:      "Harness",
-		resolvedScope: covclient.Scope{AccountID: "a", OrgID: "o", ProjectID: "p"},
-	}
-	if got := uploadTargetScope(harness); got != "" {
-		t.Errorf("Harness target scope = %q, want empty", got)
-	}
-
-	other := &uploadParams{
-		provider:      "github",
-		resolvedScope: covclient.Scope{AccountID: "a", OrgID: "o", ProjectID: "p"},
-	}
-	if got := uploadTargetScope(other); got != "a/o/p" {
-		t.Errorf("non-Harness target scope = %q, want a/o/p", got)
-	}
-}
-
-func TestCoverageResolveUploadParams(t *testing.T) {
-	t.Run("resolves scope from the pipeline path and leaves base/commit-before empty", func(t *testing.T) {
-		withGitRemote(t, "https://example.com/test-owner/test-repo.git")
-
-		params, err := resolveUploadParams(baseUploadFlags())
-		if err != nil {
-			t.Fatalf("resolveUploadParams() error = %v", err)
-		}
-		wantScope := covclient.Scope{AccountID: "acct", OrgID: "org", ProjectID: "proj"}
-		if params.resolvedScope != wantScope {
-			t.Errorf("resolvedScope = %+v, want %+v", params.resolvedScope, wantScope)
-		}
-		if params.baseURL != "https://example.com" {
-			t.Errorf("baseURL = %q, want https://example.com", params.baseURL)
-		}
-		if params.base != "" {
-			t.Errorf("base = %q, want empty when no default branch is known", params.base)
-		}
-		if params.commitBefore != "" {
-			t.Errorf("commitBefore = %q, want empty without a CI vendor", params.commitBefore)
-		}
-	})
-
-	t.Run("errors when execution id is missing and not auto-detectable", func(t *testing.T) {
-		withGitRemote(t, "https://example.com/test-owner/test-repo.git")
-
-		f := baseUploadFlags()
-		f.executionID = ""
-		if _, err := resolveUploadParams(f); err != errCoverageExecutionIDMandatory {
-			t.Fatalf("resolveUploadParams() error = %v, want errCoverageExecutionIDMandatory", err)
-		}
-	})
-
-	t.Run("errors when patch is requested without a base", func(t *testing.T) {
-		withGitRemote(t, "https://example.com/test-owner/test-repo.git")
-
-		f := baseUploadFlags()
-		f.patch = true
-		_, err := resolveUploadParams(f)
-		if err == nil || !strings.Contains(err.Error(), "--patch requires --base") {
-			t.Fatalf("resolveUploadParams() error = %v, want it to mention --patch requires --base", err)
-		}
-	})
-
-	t.Run("propagates a target scope outside the account", func(t *testing.T) {
-		withGitRemote(t, "https://example.com/test-owner/test-repo.git")
-
-		f := baseUploadFlags()
-		f.targetScope = "other-account/org"
-		if _, err := resolveUploadParams(f); err == nil {
-			t.Fatal("resolveUploadParams() expected an error for a target scope outside the account")
-		}
-	})
-
-	t.Run("falls back to the default branch as base when the branch diverges", func(t *testing.T) {
-		withGitRemote(t, "https://example.com/test-owner/test-repo.git")
-		setDefaultBranch(t, "main")
-
-		params, err := resolveUploadParams(baseUploadFlags())
-		if err != nil {
-			t.Fatalf("resolveUploadParams() error = %v", err)
-		}
-		if params.defaultBranch != "main" {
-			t.Fatalf("defaultBranch = %q, want main", params.defaultBranch)
-		}
-		if params.base != "main" {
-			t.Errorf("base = %q, want main (fallback from default branch)", params.base)
-		}
-	})
-
-	t.Run("does not override an explicit base with the default branch", func(t *testing.T) {
-		withGitRemote(t, "https://example.com/test-owner/test-repo.git")
-		setDefaultBranch(t, "main")
-
-		f := baseUploadFlags()
-		f.base = "release"
-		params, err := resolveUploadParams(f)
-		if err != nil {
-			t.Fatalf("resolveUploadParams() error = %v", err)
-		}
-		if params.base != "release" {
-			t.Errorf("base = %q, want release (explicit flag kept)", params.base)
-		}
-	})
 }
 
 // withGitHistory chdirs into a temp repository with no remote: main holds
@@ -463,9 +263,9 @@ func TestCoverageUpload_FullSequence(t *testing.T) {
 		record("settings")
 		writeCoverageJSON(t, w, covclient.RepoSettings{})
 	})
-	mux.HandleFunc(uploadPath("acct"), func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, r *http.Request) {
 		record("presign")
-		var req signURLRequest
+		var req covclient.SignURLRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Fatalf("decode presign request: %v", err)
 		}
@@ -477,7 +277,7 @@ func TestCoverageUpload_FullSequence(t *testing.T) {
 			req.TargetScope != "acct/org/proj" {
 			t.Errorf("presign request = %+v", req)
 		}
-		writeCoverageJSON(t, w, signURLResponse{ExternalID: "ext-1", Location: storageURL})
+		writeCoverageJSON(t, w, covclient.SignURLResponse{ExternalID: "ext-1", Location: storageURL})
 	})
 	mux.HandleFunc("/storage/upload", func(w http.ResponseWriter, r *http.Request) {
 		record("put")
@@ -489,9 +289,9 @@ func TestCoverageUpload_FullSequence(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc(completePath("acct", "ext-1"), func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(covclient.ReportCompletePath("acct", "ext-1"), func(w http.ResponseWriter, _ *http.Request) {
 		record("complete")
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusNoContent)
 	})
 
 	ctx := testCtx(t, server.URL, "acct")
@@ -514,7 +314,6 @@ func TestCoverageUpload_ExcludeSettingsFailureStopsBeforePresign(t *testing.T) {
 	tests := []struct {
 		name          string
 		ensureStatus  int
-		settingsOK    bool
 		settingsFails bool
 		wantErrSubstr string
 	}{
@@ -556,9 +355,9 @@ func TestCoverageUpload_ExcludeSettingsFailureStopsBeforePresign(t *testing.T) {
 				}
 				writeCoverageJSON(t, w, covclient.RepoSettings{})
 			})
-			mux.HandleFunc(uploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+			mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
 				presignCalled = true
-				writeCoverageJSON(t, w, signURLResponse{})
+				writeCoverageJSON(t, w, covclient.SignURLResponse{})
 			})
 
 			ctx := testCtx(t, server.URL, "acct")
@@ -592,7 +391,7 @@ func TestCoverageUpload_PresignFailureStopsBeforeComplete(t *testing.T) {
 	mux.HandleFunc(covclient.RepoSettingsPath("acct", 7), func(w http.ResponseWriter, _ *http.Request) {
 		writeCoverageJSON(t, w, covclient.RepoSettings{})
 	})
-	mux.HandleFunc(uploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -632,13 +431,13 @@ func TestCoverageUpload_StorageUploadFailureStopsBeforeComplete(t *testing.T) {
 	mux.HandleFunc(covclient.RepoSettingsPath("acct", 7), func(w http.ResponseWriter, _ *http.Request) {
 		writeCoverageJSON(t, w, covclient.RepoSettings{})
 	})
-	mux.HandleFunc(uploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
-		writeCoverageJSON(t, w, signURLResponse{ExternalID: "ext-1", Location: storageURL})
+	mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+		writeCoverageJSON(t, w, covclient.SignURLResponse{ExternalID: "ext-1", Location: storageURL})
 	})
 	mux.HandleFunc("/storage/upload", func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "storage down", http.StatusServiceUnavailable)
 	})
-	mux.HandleFunc(completePath("acct", "ext-1"), func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(covclient.ReportCompletePath("acct", "ext-1"), func(w http.ResponseWriter, _ *http.Request) {
 		completeCalled = true
 		w.WriteHeader(http.StatusOK)
 	})
@@ -679,14 +478,14 @@ func TestCoverageUpload_AllCallsUseTheAccountFlag(t *testing.T) {
 		calls = append(calls, "settings")
 		writeCoverageJSON(t, w, covclient.RepoSettings{})
 	})
-	mux.HandleFunc(uploadPath("flag-acct"), func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(covclient.ReportUploadPath("flag-acct"), func(w http.ResponseWriter, _ *http.Request) {
 		calls = append(calls, "presign")
-		writeCoverageJSON(t, w, signURLResponse{ExternalID: "ext-1", Location: storageURL})
+		writeCoverageJSON(t, w, covclient.SignURLResponse{ExternalID: "ext-1", Location: storageURL})
 	})
 	mux.HandleFunc("/storage/upload", func(w http.ResponseWriter, _ *http.Request) {
 		calls = append(calls, "put")
 	})
-	mux.HandleFunc(completePath("flag-acct", "ext-1"), func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(covclient.ReportCompletePath("flag-acct", "ext-1"), func(w http.ResponseWriter, _ *http.Request) {
 		calls = append(calls, "complete")
 		w.WriteHeader(http.StatusOK)
 	})
@@ -749,21 +548,5 @@ func testCtx(t *testing.T, srvURL, accountID string) *cmdctx.Ctx {
 			PATToken:  "token",
 			AuthType:  auth.AuthTypePAT,
 		},
-	}
-}
-
-func TestPutReportBytes_TransportErrorOmitsPresignedURL(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	location := srv.URL + "/blob?X-Signature=secret-signature"
-	srv.Close() // connection refused: net/http reports a *url.Error that embeds the URL
-
-	err := putReportBytes(context.Background(), location, []byte("data"))
-	if err == nil {
-		t.Fatal("putReportBytes() expected a transport error")
-	}
-	for _, leaked := range []string{"secret-signature", "X-Signature", srv.URL} {
-		if strings.Contains(err.Error(), leaked) {
-			t.Errorf("error leaks the presigned URL (%q): %v", leaked, err)
-		}
 	}
 }

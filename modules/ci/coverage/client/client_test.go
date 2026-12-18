@@ -6,6 +6,8 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/auth"
+	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
@@ -289,13 +292,252 @@ func TestCoverageScopeSpacePath(t *testing.T) {
 	}
 }
 
+func TestCoverageSignUploadURLAndCompleteReport(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("routingId") != "account" || r.URL.Query().Get("accountId") != "account" {
+			t.Errorf("query = %q", r.URL.RawQuery)
+		}
+
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == ReportUploadPath("account"):
+			var req SignURLRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode sign request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if req.CommitID != "sha" || req.Format != "lcov" {
+				t.Errorf("sign request = %+v", req)
+			}
+			writeCoverageJSON(t, w, SignURLResponse{ExternalID: "ext-1", Location: "https://storage/obj"})
+		case r.Method == http.MethodPut && r.URL.Path == ReportCompletePath("account", "ext-1"):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	ctx := testCtx(t, server.URL, "auth-account")
+	resp, err := SignUploadURL(ctx, "account", SignURLRequest{CommitID: "sha", Format: "lcov"})
+	if err != nil {
+		t.Fatalf("SignUploadURL() error = %v", err)
+	}
+	if resp.ExternalID != "ext-1" || resp.Location != "https://storage/obj" {
+		t.Fatalf("SignUploadURL() = %+v", resp)
+	}
+	if err := CompleteReport(ctx, "account", resp.ExternalID); err != nil {
+		t.Fatalf("CompleteReport() error = %v", err)
+	}
+}
+
+func TestCoverageSignUploadURLAndCompleteReportFail(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "denied", http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	ctx := testCtx(t, server.URL, "account")
+	if _, err := SignUploadURL(ctx, "account", SignURLRequest{}); err == nil {
+		t.Error("SignUploadURL() expected an error")
+	}
+	if err := CompleteReport(ctx, "account", "ext-1"); err == nil {
+		t.Error("CompleteReport() expected an error")
+	}
+}
+
+func TestCoverageSignUploadURLEmptyResponse(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"empty body", ""},
+		{"empty object", "{}"},
+		{"no location", `{"external_id":"ext-1"}`},
+		{"no external id", `{"location":"https://storage/obj"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+
+			_, err := SignUploadURL(testCtx(t, server.URL, "account"), "account", SignURLRequest{})
+			if err == nil || !strings.Contains(err.Error(), "empty presign response") {
+				t.Fatalf("SignUploadURL() error = %v, want empty presign response", err)
+			}
+		})
+	}
+}
+
+func TestCoverageExecutionStatusAndTree(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("method = %s, want GET", r.Method)
+		}
+		if r.URL.Query().Get("routingId") != "account" || r.URL.Query().Get("accountId") != "account" {
+			t.Errorf("query = %q", r.URL.RawQuery)
+		}
+
+		switch r.URL.Path {
+		case ExecutionStatusPath("account", "exec-1"):
+			writeCoverageJSON(t, w, StatusResponse{State: StateComplete, Summary: &ReportSummary{Coverage: 90}})
+		case ExecutionTreePath("account", "exec-1"):
+			writeCoverageJSON(t, w, TreeResponse{Summary: &ReportSummary{
+				Coverage: 80, Patch: &PatchSummary{Lines: 4, Hits: 3, Coverage: 75},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	ctx := testCtx(t, server.URL, "auth-account")
+	status, err := ExecutionStatus(ctx, "account", "exec-1")
+	if err != nil {
+		t.Fatalf("ExecutionStatus() error = %v", err)
+	}
+	if !status.IsComplete() || status.Summary == nil || status.Summary.Coverage != 90 {
+		t.Fatalf("ExecutionStatus() = %+v", status)
+	}
+
+	summary, err := ExecutionTree(ctx, "account", "exec-1")
+	if err != nil {
+		t.Fatalf("ExecutionTree() error = %v", err)
+	}
+	if summary == nil || summary.Coverage != 80 || summary.Patch == nil || summary.Patch.Coverage != 75 {
+		t.Fatalf("ExecutionTree() = %+v", summary)
+	}
+}
+
+func TestCoverageExecutionStatusAndTreeErrors(t *testing.T) {
+	tests := []struct {
+		name         string
+		handler      http.HandlerFunc
+		wantStatus   int
+		wantContains string
+	}{
+		{
+			name:       "not found is an APIError",
+			handler:    func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) },
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name: "server error is an APIError",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "boom", http.StatusInternalServerError)
+			},
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name: "invalid JSON is malformed",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("{"))
+			},
+			wantContains: "malformed API response",
+		},
+		{
+			name: "wrong JSON shape fails to decode",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("[]"))
+			},
+			wantContains: "decoding coverage",
+		},
+		{
+			name:         "empty body is an error",
+			handler:      func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) },
+			wantContains: "empty coverage response",
+		},
+	}
+	calls := []struct {
+		name string
+		call func(ctx *cmdctx.Ctx) error
+	}{
+		{"ExecutionStatus", func(ctx *cmdctx.Ctx) error {
+			_, err := ExecutionStatus(ctx, "account", "exec-1")
+			return err
+		}},
+		{"ExecutionTree", func(ctx *cmdctx.Ctx) error {
+			_, err := ExecutionTree(ctx, "account", "exec-1")
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		for _, c := range calls {
+			t.Run(c.name+"/"+tt.name, func(t *testing.T) {
+				server := httptest.NewServer(tt.handler)
+				defer server.Close()
+
+				err := c.call(testCtx(t, server.URL, "account"))
+				if err == nil {
+					t.Fatalf("%s() expected an error", c.name)
+				}
+				apiErr, isAPIErr := errors.AsType[*client.APIError](err)
+				if tt.wantStatus != 0 && (!isAPIErr || apiErr.Status != tt.wantStatus) {
+					t.Fatalf("%s() error = %v, want *client.APIError %d", c.name, err, tt.wantStatus)
+				}
+				if tt.wantContains != "" && (isAPIErr || !strings.Contains(err.Error(), tt.wantContains)) {
+					t.Fatalf("%s() error = %v, want %q", c.name, err, tt.wantContains)
+				}
+			})
+		}
+	}
+}
+
+func TestCoverageErrorStatusChecks(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		err             error
+		wantNotFound    bool
+		wantClientError bool
+	}{
+		{"nil", nil, false, false},
+		{"not an APIError", errors.New("network down"), false, false},
+		{"399", &client.APIError{Status: 399}, false, false},
+		{"400", &client.APIError{Status: 400}, false, true},
+		{"404", &client.APIError{Status: 404}, true, true},
+		{"wrapped 404", fmt.Errorf("status endpoint failed: %w", &client.APIError{Status: 404}), true, true},
+		{"429", &client.APIError{Status: 429}, false, false},
+		{"499", &client.APIError{Status: 499}, false, true},
+		{"500", &client.APIError{Status: 500}, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := IsNotFound(tt.err); got != tt.wantNotFound {
+				t.Errorf("IsNotFound() = %v, want %v", got, tt.wantNotFound)
+			}
+			if got := IsClientError(tt.err); got != tt.wantClientError {
+				t.Errorf("IsClientError() = %v, want %v", got, tt.wantClientError)
+			}
+		})
+	}
+}
+
 func TestCoverageClientPaths(t *testing.T) {
 	t.Parallel()
 
-	if got := EnsureRepoPath("acc"); got != "/coverage/api/v1/accounts/acc/repos" {
-		t.Errorf("EnsureRepoPath() = %q", got)
+	tests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"EnsureRepoPath", EnsureRepoPath("acc"), "/coverage/api/v1/accounts/acc/repos"},
+		{"RepoSettingsPath", RepoSettingsPath("acc", 42), "/coverage/api/v1/accounts/acc/repos/42/settings"},
+		{"ReportUploadPath", ReportUploadPath("acc"), "/coverage/api/v1/accounts/acc/reports/upload"},
+		{"ReportCompletePath", ReportCompletePath("acc", "ext"), "/coverage/api/v1/accounts/acc/reports/ext/complete"},
+		{"ExecutionStatusPath", ExecutionStatusPath("acc", "exec"), "/coverage/api/v1/accounts/acc/executions/exec/status"},
+		{"ExecutionTreePath", ExecutionTreePath("acc", "exec"), "/coverage/api/v1/accounts/acc/executions/exec/tree/"},
 	}
-	if got := RepoSettingsPath("acc", 42); got != "/coverage/api/v1/accounts/acc/repos/42/settings" {
-		t.Errorf("RepoSettingsPath() = %q", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if tt.got != tt.want {
+				t.Errorf("got %q, want %q", tt.got, tt.want)
+			}
+		})
 	}
 }
