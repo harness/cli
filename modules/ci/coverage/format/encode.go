@@ -53,11 +53,15 @@ type writeOptions struct {
 	pathResolver       *env.Tree
 }
 
-func (o *writeOptions) excludeMatchers() ([]ExcludePattern, error) {
+func (o *writeOptions) exclusions() (*Exclusions, error) {
 	if o.hasCompiledExclude {
-		return o.compiledExcludes, nil
+		return NewExclusions(o.compiledExcludes), nil
 	}
-	return compileExcludePatterns(o.excludePatterns)
+	patterns, err := compileExcludePatterns(o.excludePatterns)
+	if err != nil {
+		return nil, err
+	}
+	return NewExclusions(patterns), nil
 }
 
 // WithDiff enables diff tracking against the specified base revision.
@@ -176,12 +180,10 @@ func writeLineBitmap(
 	if err != nil {
 		return EncodeResult{}, err
 	}
-	excludePatterns, err := options.excludeMatchers()
+	exclusions, err := options.exclusions()
 	if err != nil {
 		return EncodeResult{}, err
 	}
-	logExcludePatterns(excludePatterns)
-	excludedFiles := make(map[string]struct{})
 
 	diff, err := loadWriteDiff(options)
 	if err != nil {
@@ -207,7 +209,7 @@ func writeLineBitmap(
 	})
 	defer func() { result.Paths = paths.PathResolution() }()
 
-	covLines, pathErr := mergeLineRecords(lines, paths, excludePatterns, excludedFiles)
+	covLines, pathErr := mergeLineRecords(lines, paths, exclusions)
 	// The iterator reports its own error only once it is consumed.
 	if err := parser.Err(); err != nil {
 		return EncodeResult{}, fmt.Errorf("failed to parse %s coverage report: %w", format, err)
@@ -217,7 +219,7 @@ func writeLineBitmap(
 	}
 
 	records := lineUnitRecords(repoRef, covLines)
-	diffByFile := buildDiffByFile(diff, excludePatterns, excludedFiles)
+	diffByFile := buildDiffByFile(diff, exclusions)
 	if err := writeUnitCoverageRecords(w, records); err != nil {
 		return EncodeResult{}, err
 	}
@@ -231,20 +233,19 @@ func writeLineBitmap(
 func mergeLineRecords(
 	lines iter.Seq[LineRecord],
 	paths *RepositoryPathResolver,
-	excludePatterns []ExcludePattern,
-	excludedFiles map[string]struct{},
+	exclusions *Exclusions,
 ) ([]LineRecord, error) {
 	merged := make([]LineRecord, 0, 1000)
 	lineIndex := make(map[lineRecordKey]int)
 	var pathErrs []error
 	seenPathErrs := make(map[string]struct{})
 	for line := range lines {
-		choice, err := paths.Select(line.FilePath, excludePatterns, excludedFiles, line.PathCandidates...)
+		choice, err := paths.Select(line.FilePath, line.PathCandidates...)
 		if err != nil {
 			pathErrs = AppendPathError(pathErrs, seenPathErrs, line.FilePath, err)
 			continue
 		}
-		if choice.Skip {
+		if choice.Skip || exclusions.IsPathExcluded(choice.Path) {
 			continue
 		}
 		line.FilePath = choice.Path

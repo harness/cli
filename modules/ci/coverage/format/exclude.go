@@ -19,6 +19,30 @@ type ExcludePattern struct {
 	regex *regexp.Regexp // non-nil when pattern uses "regex:" prefix
 }
 
+// Exclusions drops resolved repository paths that match exclude patterns.
+// It runs after path resolution, so a pattern never changes which file a
+// coverage path maps to. A nil *Exclusions excludes nothing.
+type Exclusions struct {
+	patterns []ExcludePattern
+	logged   map[string]struct{}
+}
+
+// NewExclusions logs the patterns once and returns their filter.
+func NewExclusions(patterns []ExcludePattern) *Exclusions {
+	logExcludePatterns(patterns)
+	return &Exclusions{patterns: patterns, logged: make(map[string]struct{})}
+}
+
+// IsPathExcluded reports whether path matches a pattern, logging each
+// excluded path once.
+func (e *Exclusions) IsPathExcluded(path string) bool {
+	if e == nil || !matchesAnyExcludePattern(path, e.patterns) {
+		return false
+	}
+	logExcludedFileOnce(e.logged, path)
+	return true
+}
+
 // compileExcludePatterns compiles a list of exclude patterns.
 // Patterns prefixed with "regex:" are treated as regular expressions;
 // all others are treated as doublestar glob patterns.

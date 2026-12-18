@@ -161,7 +161,7 @@ func storedUnresolvedPath(raw, rel, normalized string) string {
 	return normalized
 }
 
-// pathChoice is one resolved coverage path after exclude filtering.
+// pathChoice is one resolved coverage path.
 // Skip means the file was dropped or had no path to store.
 type pathChoice struct {
 	Path string
@@ -206,9 +206,9 @@ func NewRepositoryPathResolver(opts RepositoryPathOptions) *RepositoryPathResolv
 
 // Resolve returns the canonical path for raw. extra lists exact repository
 // paths supplied by the parser, such as JaCoCo module and source-root paths.
-// Select owns the policy, including excludes and full-mode ambiguity.
+// Select owns the policy, including full-mode ambiguity.
 func (c *RepositoryPathResolver) Resolve(raw string, extra ...string) (string, error) {
-	choice, err := c.Select(raw, nil, nil, extra...)
+	choice, err := c.Select(raw, extra...)
 	if err != nil {
 		return "", err
 	}
@@ -334,32 +334,23 @@ func pathCount(n int, singular, plural string) string {
 	return fmt.Sprintf("%d %s", n, plural)
 }
 
-// Select resolves raw and applies excludes before an ambiguity failure.
+// Select resolves raw. Exclude patterns play no part: callers drop an
+// excluded result afterwards, so a pattern never changes which file wins.
 // JaCoCo candidates are tried in order. The first path that matches one
 // tracked file wins. A miss tries the next path. The report name comes
 // before the report directory. An ambiguous file is dropped in full coverage
 // and fails patch.
-func (c *RepositoryPathResolver) Select(
-	raw string,
-	patterns []ExcludePattern,
-	excluded map[string]struct{},
-	extra ...string,
-) (pathChoice, error) {
-	cacheKey := selectCacheKey(raw, patterns, extra)
+func (c *RepositoryPathResolver) Select(raw string, extra ...string) (pathChoice, error) {
+	cacheKey := selectCacheKey(raw, extra)
 	if cached, ok := c.choices[cacheKey]; ok {
 		return cached.choice, cached.err
 	}
-	choice, err := c.selectUncached(raw, patterns, excluded, extra)
+	choice, err := c.selectUncached(raw, extra)
 	c.choices[cacheKey] = cachedChoice{choice: choice, err: err}
 	return choice, err
 }
 
-func (c *RepositoryPathResolver) selectUncached(
-	raw string,
-	patterns []ExcludePattern,
-	excluded map[string]struct{},
-	extra []string,
-) (pathChoice, error) {
+func (c *RepositoryPathResolver) selectUncached(raw string, extra []string) (pathChoice, error) {
 	if hasParentTraversal(strings.ReplaceAll(raw, "\\", "/")) {
 		if c.opts.Patch {
 			return pathChoice{}, fmt.Errorf("patch coverage path %q escapes the repository", raw)
@@ -369,45 +360,29 @@ func (c *RepositoryPathResolver) selectUncached(
 		return pathChoice{Skip: true}, nil
 	}
 	if len(extra) > 0 && c.opts.Format == FormatCobertura {
-		return c.selectSourceCandidates(raw, patterns, excluded, extra)
+		return c.selectSourceCandidates(raw, extra)
 	}
 	if len(extra) > 0 {
-		return c.selectNamedCandidates(raw, patterns, excluded, extra)
+		return c.selectNamedCandidates(raw, extra)
 	}
 	canonical, err := c.resolvePath(raw, c.opts.Format == FormatGo)
-	return c.finishChoice(canonical, err, patterns, excluded)
+	return c.finishChoice(canonical, err)
 }
 
 // selectSourceCandidates tries each Cobertura <source> joined with the class
 // filename, in report order. The first tracked file wins. When none is
 // tracked, the bare filename goes through the normal lookup.
-func (c *RepositoryPathResolver) selectSourceCandidates(
-	raw string,
-	patterns []ExcludePattern,
-	excluded map[string]struct{},
-	extra []string,
-) (pathChoice, error) {
+func (c *RepositoryPathResolver) selectSourceCandidates(raw string, extra []string) (pathChoice, error) {
 	if c.opts.Tree != nil && c.opts.Tree.Available() {
-		sawExcluded := false
 		for _, candidate := range extra {
-			tracked := c.trackedSourceCandidate(candidate)
-			if tracked == "" {
-				continue
+			if tracked := c.trackedSourceCandidate(candidate); tracked != "" {
+				c.noteExact()
+				return pathChoice{Path: tracked}, nil
 			}
-			if matchesAnyExcludePattern(tracked, patterns) {
-				logExcludedFileOnce(excluded, tracked)
-				sawExcluded = true
-				continue
-			}
-			c.noteExact()
-			return pathChoice{Path: tracked}, nil
-		}
-		if sawExcluded {
-			return pathChoice{Skip: true}, nil
 		}
 	}
 	canonical, err := c.resolvePath(raw, false)
-	return c.finishChoice(canonical, err, patterns, excluded)
+	return c.finishChoice(canonical, err)
 }
 
 // trackedSourceCandidate returns the tracked file for one source candidate.
@@ -426,14 +401,9 @@ func (c *RepositoryPathResolver) trackedSourceCandidate(candidate string) string
 	return c.exactCandidate(candidate)
 }
 
-func selectCacheKey(raw string, patterns []ExcludePattern, extra []string) string {
+func selectCacheKey(raw string, extra []string) string {
 	var b strings.Builder
 	b.WriteString(raw)
-	b.WriteByte(0)
-	for _, pattern := range patterns {
-		b.WriteString(pattern.raw)
-		b.WriteByte(0)
-	}
 	b.WriteByte(0)
 	for _, candidate := range extra {
 		b.WriteString(candidate)
@@ -442,12 +412,7 @@ func selectCacheKey(raw string, patterns []ExcludePattern, extra []string) strin
 	return b.String()
 }
 
-func (c *RepositoryPathResolver) selectNamedCandidates(
-	raw string,
-	patterns []ExcludePattern,
-	excluded map[string]struct{},
-	extra []string,
-) (pathChoice, error) {
+func (c *RepositoryPathResolver) selectNamedCandidates(raw string, extra []string) (pathChoice, error) {
 	normalized := normalizeRepoPath(raw)
 	if normalized == "" {
 		if c.opts.Patch {
@@ -459,41 +424,27 @@ func (c *RepositoryPathResolver) selectNamedCandidates(
 		if c.opts.Patch {
 			return pathChoice{}, fmt.Errorf("patch coverage path %q cannot be resolved: git file inventory is unavailable", raw)
 		}
-		return dropIfExcluded(normalized, patterns, excluded), nil
+		return pathChoice{Path: normalized}, nil
 	}
 
-	sawExcluded := false
 	for _, candidate := range c.orderedJacocoPaths(normalized, extra) {
-		exact := c.exactCandidate(candidate)
-		if exact == "" {
-			continue
+		if exact := c.exactCandidate(candidate); exact != "" {
+			c.noteExact()
+			return pathChoice{Path: exact}, nil
 		}
-		if matchesAnyExcludePattern(exact, patterns) {
-			logExcludedFileOnce(excluded, exact)
-			sawExcluded = true
-			continue
-		}
-		c.noteExact()
-		return pathChoice{Path: exact}, nil
 	}
 	for _, candidate := range nonEmptySourceRootSuffixes(normalized) {
-		choice, err, next := c.matchSourceRoot(raw, candidate, patterns, excluded)
+		choice, err, next := c.matchSourceRoot(raw, candidate)
 		if err != nil {
-			return c.finishChoice("", err, patterns, excluded)
+			return c.finishChoice("", err)
 		}
 		if next {
-			if choice.Skip {
-				sawExcluded = true
-			}
 			continue
 		}
 		return choice, nil
 	}
-	if sawExcluded {
-		return pathChoice{Skip: true}, nil
-	}
 	canonical, err := c.resolvePath(raw, false)
-	return c.finishChoice(canonical, err, patterns, excluded)
+	return c.finishChoice(canonical, err)
 }
 
 // orderedJacocoPaths lists exact paths to try. The report name comes first.
@@ -570,22 +521,13 @@ func (c *RepositoryPathResolver) exactCandidate(candidate string) string {
 // matchSourceRoot tries one source-root suffix.
 // next means this root did not choose a file, so the following root is tried.
 // An ambiguous root stops the search: a later test root must not win.
-func (c *RepositoryPathResolver) matchSourceRoot(
-	raw string,
-	candidate string,
-	patterns []ExcludePattern,
-	excluded map[string]struct{},
-) (pathChoice, error, bool) {
+func (c *RepositoryPathResolver) matchSourceRoot(raw, candidate string) (pathChoice, error, bool) {
 	if hasParentTraversal(candidate) || !strings.Contains(candidate, "/") {
 		return pathChoice{}, nil, true
 	}
 	resolution := c.opts.Tree.ResolveWithOutcome(candidate)
 	switch resolution.Kind {
 	case env.PathResolutionExact, env.PathResolutionUnique:
-		if matchesAnyExcludePattern(resolution.Path, patterns) {
-			logExcludedFileOnce(excluded, resolution.Path)
-			return pathChoice{Skip: true}, nil, true
-		}
 		if resolution.Kind == env.PathResolutionUnique {
 			c.noteSuffix(raw, resolution.Path)
 		} else {
@@ -593,31 +535,10 @@ func (c *RepositoryPathResolver) matchSourceRoot(
 		}
 		return pathChoice{Path: resolution.Path}, nil, false
 	case env.PathResolutionAmbiguous:
-		kept := pathsKeptAfterExclude(resolution.Candidates, patterns, excluded)
-		switch len(kept) {
-		case 0:
-			return pathChoice{Skip: true}, nil, true
-		case 1:
-			c.noteExact()
-			return pathChoice{Path: kept[0]}, nil, false
-		default:
-			return pathChoice{}, ambiguousPathError(raw, kept), false
-		}
+		return pathChoice{}, ambiguousPathError(raw, resolution.Candidates), false
 	default:
 		return pathChoice{}, nil, true
 	}
-}
-
-func pathsKeptAfterExclude(paths []string, patterns []ExcludePattern, excluded map[string]struct{}) []string {
-	kept := make([]string, 0, len(paths))
-	for _, candidate := range paths {
-		if matchesAnyExcludePattern(candidate, patterns) {
-			logExcludedFileOnce(excluded, candidate)
-			continue
-		}
-		kept = append(kept, candidate)
-	}
-	return kept
 }
 
 func qualifierBeforeSuffix(candidate string, suffixes []string) (string, bool) {
@@ -639,12 +560,7 @@ func qualifierBeforeSuffix(candidate string, suffixes []string) (string, bool) {
 	return strings.TrimSuffix(candidate, "/"+bestSuffix), true
 }
 
-func (c *RepositoryPathResolver) finishChoice(
-	path string,
-	err error,
-	patterns []ExcludePattern,
-	excluded map[string]struct{},
-) (pathChoice, error) {
+func (c *RepositoryPathResolver) finishChoice(path string, err error) (pathChoice, error) {
 	if err != nil {
 		if !c.opts.Patch && isAmbiguousPath(err) {
 			var ambiguous *ambiguousPathsError
@@ -656,7 +572,10 @@ func (c *RepositoryPathResolver) finishChoice(
 		}
 		return pathChoice{}, err
 	}
-	return dropIfExcluded(path, patterns, excluded), nil
+	if path == "" {
+		return pathChoice{Skip: true}, nil
+	}
+	return pathChoice{Path: path}, nil
 }
 
 type ambiguousPathsError struct {
@@ -703,17 +622,6 @@ func AppendPathError(errs []error, seen map[string]struct{}, raw string, err err
 		seen[raw] = struct{}{}
 	}
 	return append(errs, err)
-}
-
-func dropIfExcluded(path string, patterns []ExcludePattern, excluded map[string]struct{}) pathChoice {
-	if path == "" {
-		return pathChoice{Skip: true}
-	}
-	if matchesAnyExcludePattern(path, patterns) {
-		logExcludedFileOnce(excluded, path)
-		return pathChoice{Skip: true}
-	}
-	return pathChoice{Path: path}
 }
 
 func (c *RepositoryPathResolver) matchGoModule(normalized string) (string, error) {

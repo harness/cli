@@ -194,11 +194,11 @@ func TestCoverageBuildDiffByFile(t *testing.T) {
 		t.Fatalf("compileExcludePatterns: %v", err)
 	}
 
-	got := buildDiffByFile(diff, patterns, map[string]struct{}{})
+	got := buildDiffByFile(diff, NewExclusions(patterns))
 	if len(got) != 1 || !slices.Equal(got["src/a.go"], []uint32{3, 9}) {
 		t.Errorf("diffByFile = %v, want only src/a.go: [3 9]", got)
 	}
-	if got := buildDiffByFile(&changedLineIndex{lines: map[string]map[uint32]bool{"a": {1: false}}}, nil, nil); got != nil {
+	if got := buildDiffByFile(&changedLineIndex{lines: map[string]map[uint32]bool{"a": {1: false}}}, nil); got != nil {
 		t.Errorf("diffByFile = %v, want nil when nothing changed", got)
 	}
 }
@@ -214,7 +214,7 @@ func TestCoverageResolveUnitRepositoryPaths(t *testing.T) {
 		t.Fatalf("compileExcludePatterns: %v", err)
 	}
 
-	got, _, err := resolveUnitRepositoryPaths(records, RepositoryPathOptions{}, patterns, map[string]struct{}{})
+	got, _, err := resolveUnitRepositoryPaths(records, RepositoryPathOptions{}, NewExclusions(patterns))
 	if err != nil {
 		t.Fatalf("resolveUnitRepositoryPaths: %v", err)
 	}
