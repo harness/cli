@@ -456,6 +456,35 @@ commands:
         is_bool: true
         description: Check the version without installing
 
+  - command: serve mcp
+    verb: serve
+    noun: mcp
+    short: Run the installed Harness MCP server over stdio using the active profile
+    long: |
+      Run the Harness MCP server (installed with 'harness install mcp') over stdio, with
+      the active profile's credentials passed to it. Point an MCP client at this command
+      so no token has to be written into the client's config.
+
+      The server is read-only unless --write is passed. Audit events are appended to
+      ~/.harness/mcp-audit.jsonl. Only PAT/SAT profiles are supported; SSO profiles are
+      rejected.
+
+      Examples:
+        harness serve mcp                        # default profile, read-only
+        harness serve mcp --profile work         # named profile
+        harness serve mcp --write                # allow create/update/delete/execute tools
+
+      MCP client config:
+        { "command": "harness", "args": ["serve", "mcp", "--profile", "work"] }
+    no_auth: true
+    handler_type: workflow
+    workflow_id: serve_mcp
+    no_id: true
+    flags:
+      - name: write
+        is_bool: true
+        description: Allow the MCP server's mutating tools (default is read-only)
+
   - command: list module
     verb: list
     noun: module
