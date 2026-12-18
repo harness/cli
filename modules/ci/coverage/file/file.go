@@ -6,6 +6,7 @@ package file
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,25 +23,38 @@ type File struct {
 	Format   string
 }
 
-var filePatterns = map[string]struct {
-	Language string
-	Format   string
-}{
-	"coverage.out":         {"Golang", format.FormatGo},
-	"cover.out":            {"Golang", format.FormatGo},
-	".cov":                 {"Golang", format.FormatGo},
-	".out":                 {"Golang", format.FormatGo},
-	"lcov.info":            {"JavaScript/TypeScript", format.FormatLCOV},
-	"coverage.info":        {"C/C++", format.FormatLCOV},
-	"jacoco.xml":           {"Java/Kotlin", format.FormatJacoco},
-	"jacocoTestReport.xml": {"Java/Kotlin", format.FormatJacoco},
-	"jacocoReport.xml":     {"Java/Kotlin", format.FormatJacoco},
-	"clover.xml":           {"PHP/Java/JavaScript", format.FormatClover},
-	"coverage.xml":         {"Python/C#/C++/JavaScript", format.FormatCobertura},
-	"cobertura.xml":        {"Java/Python/C++", format.FormatCobertura},
-	"scoverage.xml":        {"Scala", format.FormatCobertura},
-	"coveralls.json":       {"JavaScript/TypeScript/Ruby/Python", format.FormatCoveralls},
-	"_tiRunner.json":       {"TI Runner", format.FormatTIRunner},
+// discoveryPatterns are path suffixes that make a file an auto-discovery
+// candidate. They never pick the format; resolveCoverageFile does that.
+var discoveryPatterns = []string{
+	"coverage.out",
+	"cover.out",
+	".cov",
+	".out",
+	"lcov.info",
+	"coverage.info",
+	"jacoco.xml",
+	"jacocoTestReport.xml",
+	"jacocoReport.xml",
+	"clover.xml",
+	"coverage.xml",
+	"cobertura.xml",
+	"scoverage.xml",
+	"coveralls.json",
+	"_tiRunner.json",
+}
+
+// Reports this large typically need more memory to parse than the 500Mi
+// default Kubernetes CI step limit.
+const largeReportWarnBytes = 100 << 20
+
+var formatLanguage = map[string]string{
+	format.FormatGo:        "Golang",
+	format.FormatLCOV:      "JavaScript/TypeScript/C/C++",
+	format.FormatJacoco:    "Java/Kotlin",
+	format.FormatClover:    "PHP/Java/JavaScript",
+	format.FormatCobertura: "Java/Python/C#/C++/JavaScript/Scala",
+	format.FormatCoveralls: "JavaScript/TypeScript/Ruby/Python",
+	format.FormatTIRunner:  "TI Runner",
 }
 
 var searchDirs = []string{
@@ -94,37 +108,43 @@ var skipDirs = map[string]bool{
 	".nuxt":  true,
 }
 
-// Lookup discovers coverage report files. With explicit files it
-// validates each exists and matches a known pattern, erroring otherwise.
-// With none, it searches searchDirs non-recursively, then those same
-// dirs nested one level inside each top-level subdirectory (multi-module
-// layouts), falling back to a full recursive walk only if both find nothing.
+// Lookup discovers coverage report files and picks each one's format from
+// its contents. With explicit files it requires each to exist and skips
+// those with an unrecognized format, erroring if none remain. With none, it
+// searches searchDirs non-recursively, then those same dirs nested one level
+// inside each top-level subdirectory (multi-module layouts), falling back to
+// a full recursive walk only if both find nothing.
 func Lookup(files ...string) ([]File, error) {
 	hlog.Debug("looking up coverage files", "explicit", files)
 
 	var found []File
 
-	checkFile := func(path string) {
-		for pattern, meta := range filePatterns {
-			if strings.HasSuffix(path, pattern) || filepath.Base(path) == pattern {
-				found = append(found, File{
-					Path:     path,
-					Language: meta.Language,
-					Format:   meta.Format,
-				})
-				return
-			}
+	checkCandidate := func(path string) {
+		if !isDiscoveryCandidate(path) {
+			return
 		}
+		coverageFile, err := resolveCoverageFile(path)
+		if err != nil {
+			hlog.Warn("skipping coverage candidate", "path", path, "err", err)
+			return
+		}
+		found = append(found, coverageFile)
 	}
 
 	if len(files) > 0 {
 		var missingFiles []string
 		for _, file := range files {
-			if _, err := os.Stat(file); os.IsNotExist(err) {
+			coverageFile, err := resolveCoverageFile(file)
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
 				missingFiles = append(missingFiles, file)
-				continue
+			case errors.Is(err, format.ErrUnrecognizedFormat):
+				hlog.Warn("skipping coverage file", "path", file, "err", err)
+			case err != nil:
+				return nil, fmt.Errorf("reading coverage file %s: %w", file, err)
+			default:
+				found = append(found, coverageFile)
 			}
-			checkFile(file)
 		}
 
 		if len(missingFiles) > 0 {
@@ -156,7 +176,7 @@ func Lookup(files ...string) ([]File, error) {
 			if slices.Contains(ignoreFileNames, name) {
 				continue
 			}
-			checkFile(filepath.Join(dir, name))
+			checkCandidate(filepath.Join(dir, name))
 		}
 	}
 
@@ -184,7 +204,7 @@ func Lookup(files ...string) ([]File, error) {
 						if slices.Contains(ignoreFileNames, name) {
 							continue
 						}
-						checkFile(filepath.Join(moduleDir, entry.Name()))
+						checkCandidate(filepath.Join(moduleDir, entry.Name()))
 					}
 				}
 			}
@@ -218,7 +238,7 @@ func Lookup(files ...string) ([]File, error) {
 			return nil
 		}
 
-		checkFile(path)
+		checkCandidate(path)
 		return nil
 	})
 	if err != nil {
@@ -230,6 +250,65 @@ func Lookup(files ...string) ([]File, error) {
 	}
 
 	return found, nil
+}
+
+// resolveCoverageFile returns format.ErrUnrecognizedFormat when the file was
+// read but matched no supported format.
+func resolveCoverageFile(path string) (File, error) {
+	// Stat before Open: opening a FIFO without a writer blocks forever.
+	info, err := os.Stat(path)
+	if err != nil {
+		return File{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return File{}, errors.New("not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return File{}, err
+	}
+	defer func() { _ = f.Close() }()
+
+	// These two are picked by name because their contents can't identify
+	// them: TI Runner reports are JSON like Coveralls, and nyc writes an
+	// empty lcov.info when nothing was instrumented.
+	switch {
+	case isTIRunnerName(path):
+		return newFile(path, format.FormatTIRunner), nil
+	case info.Size() == 0 && isLCOVName(path):
+		return newFile(path, format.FormatLCOV), nil
+	}
+
+	detected, err := format.Detect(f)
+	if err != nil {
+		return File{}, err
+	}
+	if info.Size() >= largeReportWarnBytes {
+		hlog.Warn("large coverage report; if the step is OOM-killed, raise its memory limit",
+			"path", path, "size_mib", info.Size()>>20)
+	}
+	return newFile(path, detected), nil
+}
+
+func newFile(path, formatName string) File {
+	return File{Path: path, Language: formatLanguage[formatName], Format: formatName}
+}
+
+func isDiscoveryCandidate(path string) bool {
+	for _, pattern := range discoveryPatterns {
+		if strings.HasSuffix(path, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLCOVName(path string) bool {
+	return strings.HasSuffix(path, "lcov.info") || strings.HasSuffix(path, "coverage.info")
+}
+
+func isTIRunnerName(path string) bool {
+	return strings.HasSuffix(path, "_tiRunner.json")
 }
 
 func logFoundFiles(where string, found []File) {
