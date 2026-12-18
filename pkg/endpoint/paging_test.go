@@ -178,9 +178,7 @@ func (r fetchFnResolver) ResolveFetchFn(string) (cmdctx.FetchFn, error) { return
 func (r fetchFnResolver) GetNoun(string) *spec.NounDef                  { return nil }
 func (r fetchFnResolver) GetSpec(string, string) *spec.CommandSpec      { return nil }
 
-// fakePageIndexAPI serves total items through the real page_index strategy,
-// reporting totalItems only when withTotal is set, and records the requested page sizes.
-func fakePageIndexAPI(total int, withTotal bool, sizes *[]int) cmdctx.FetchFn {
+func fakePageIndexAPI(total int, sizes *[]int) cmdctx.FetchFn {
 	return func(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int, _ any) (*cmdctx.PageResult, error) {
 		st := pageIndexStrategy{}
 		req := &client.Request{}
@@ -232,7 +230,7 @@ func TestFetchItems_PageIndexDriver(t *testing.T) {
 			ctx := &cmdctx.Ctx{
 				Context:  context.Background(),
 				Auth:     &auth.ResolvedAuth{AccountID: "acct"},
-				Resolver: fetchFnResolver{fn: fakePageIndexAPI(tc.total, tc.withTotal, &sizes)},
+				Resolver: fetchFnResolver{fn: fakePageIndexAPI(tc.total, &sizes)},
 			}
 
 			items, _, err := FetchItems(ctx, ep, cmdctx.PagingFlags{All: tc.all, Limit: tc.limit})
