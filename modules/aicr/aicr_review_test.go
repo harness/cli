@@ -5,6 +5,7 @@ package aicr
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -108,6 +109,33 @@ func TestProjectOverview_LegacyStatus(t *testing.T) {
 			t.Errorf("%s: overview = %v, want nil", c.name, out)
 		} else if out["status"] != c.want {
 			t.Errorf("%s: status = %v, want %v", c.name, out["status"], c.want)
+		}
+	}
+}
+
+func TestWriteReview_SanitizesTerminalEscapes(t *testing.T) {
+	var buf strings.Builder
+	WriteReview(&buf, map[string]any{
+		"findings_run_id": "r1",
+		"findings_total":  1,
+		"findings_counts": map[string]any{"critical": 1, "major": 0, "minor": 0},
+		"findings": []any{map[string]any{
+			"severity":   "critical",
+			"status":     "dismissed",
+			"path":       "src/app.go",
+			"line_start": 10,
+			"title":      "Spoof\x1b[31mRed\x1b[0m",
+			"text":       "Line1\x1b]8;;https://evil.test\x07click\x1b]8;;\x07\r\nLine2\x00",
+			"dismissal":  map[string]any{"reason": "accepted_risk\x1b[2J"},
+		}},
+	}, true)
+	got := buf.String()
+	if strings.ContainsAny(got, "\x1b\x07\x00\r") {
+		t.Fatalf("unsanitized control characters remained in output: %q", got)
+	}
+	for _, want := range []string{"SpoofRed", "Line1click", "Line2", "(accepted_risk)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in output:\n%s", want, got)
 		}
 	}
 }

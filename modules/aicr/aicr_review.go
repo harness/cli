@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
@@ -223,6 +225,21 @@ func findingLocation(f map[string]any) string {
 	return loc
 }
 
+var termEscapeRe = regexp.MustCompile(`\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])`)
+
+func sanitizeTerminal(s string) string {
+	s = termEscapeRe.ReplaceAllString(s, "")
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func findingDetailText(f map[string]any) string {
 	for _, k := range []string{"text", "summary", "message"} {
 		if s := strings.TrimSpace(str(f[k])); s != "" {
@@ -257,8 +274,8 @@ func WriteReview(w io.Writer, m map[string]any, detailed bool) {
 		fmt.Fprintln(w, "\nCriteria")
 		for _, c := range criteria {
 			cm := mapOf(c)
-			line := fmt.Sprintf("  %-10s %s", str(cm["status"]), str(cm["id"]))
-			if s := str(cm["summary"]); s != "" {
+			line := fmt.Sprintf("  %-10s %s", sanitizeTerminal(str(cm["status"])), sanitizeTerminal(str(cm["id"])))
+			if s := sanitizeTerminal(str(cm["summary"])); s != "" {
 				line += "  " + s
 			}
 			fmt.Fprintln(w, line)
@@ -301,23 +318,24 @@ func WriteReview(w io.Writer, m map[string]any, detailed bool) {
 				}
 				break
 			}
-			loc := findingLocation(f)
+			loc := sanitizeTerminal(findingLocation(f))
+			title := sanitizeTerminal(str(f["title"]))
 			if !detailed {
-				fmt.Fprintf(w, "  %-8s %s  %s\n", str(f["severity"]), loc, str(f["title"]))
+				fmt.Fprintf(w, "  %-8s %s  %s\n", sanitizeTerminal(str(f["severity"])), loc, title)
 				continue
 			}
-			status := str(f["status"])
+			status := sanitizeTerminal(str(f["status"]))
 			if status == "" {
 				status = "open"
 			}
-			header := fmt.Sprintf("  %-8s %-9s %s  %s", str(f["severity"]), status, loc, str(f["title"]))
+			header := fmt.Sprintf("  %-8s %-9s %s  %s", sanitizeTerminal(str(f["severity"])), status, loc, title)
 			if status == "dismissed" {
-				if reason := str(mapOf(f["dismissal"])["reason"]); reason != "" {
+				if reason := sanitizeTerminal(str(mapOf(f["dismissal"])["reason"])); reason != "" {
 					header += fmt.Sprintf("  (%s)", reason)
 				}
 			}
 			fmt.Fprintln(w, header)
-			if body := findingDetailText(f); body != "" {
+			if body := sanitizeTerminal(findingDetailText(f)); body != "" {
 				for _, line := range strings.Split(body, "\n") {
 					if strings.TrimSpace(line) == "" {
 						continue
@@ -338,7 +356,7 @@ func WriteReview(w io.Writer, m map[string]any, detailed bool) {
 			fmt.Fprintf(w, "  (commit %s)", sha)
 		}
 		fmt.Fprintln(w)
-		if c := strings.TrimSpace(str(ov["content"])); c != "" {
+		if c := sanitizeTerminal(strings.TrimSpace(str(ov["content"]))); c != "" {
 			fmt.Fprintf(w, "%s\n", console.RenderMarkdown(c))
 		}
 	}

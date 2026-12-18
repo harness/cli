@@ -118,8 +118,8 @@ func parseAICRPath(flag, v string) (aicrPath, error) {
 	if !ok || !slices.Contains(aicrPathTypes, typ) {
 		return aicrPath{}, fmt.Errorf("invalid --%s %q: expected <type>:<glob> with type %s", flag, v, strings.Join(aicrPathTypes, " or "))
 	}
-	if pattern == "" || len(pattern) > 512 || strings.HasPrefix(pattern, "/") || strings.Contains(pattern, `\`) || strings.Contains(pattern, "..") {
-		return aicrPath{}, fmt.Errorf("invalid --%s %q: the glob must be non-empty, at most 512 characters, relative, and free of \\ and ..", flag, v)
+	if pattern == "" || len(pattern) > 512 || strings.HasPrefix(pattern, "/") || strings.Contains(pattern, `\`) || slices.Contains(strings.Split(pattern, "/"), "..") {
+		return aicrPath{}, fmt.Errorf("invalid --%s %q: the glob must be non-empty, at most 512 characters, relative, and free of \\ and .. segments", flag, v)
 	}
 	return aicrPath{Type: typ, Pattern: pattern}, nil
 }

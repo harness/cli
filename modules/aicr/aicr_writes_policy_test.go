@@ -240,3 +240,16 @@ func TestUpdateSettingWorkflow_ReadBackFailureKeepsWrite(t *testing.T) {
 		t.Fatalf("writes = %+v, want one PUT", w)
 	}
 }
+
+func TestParseAICRPath_DotSegments(t *testing.T) {
+	for _, okVal := range []string{"excluded:docs/v1..2/**", "tests:*..bak"} {
+		if _, err := parseAICRPath("add-path", okVal); err != nil {
+			t.Errorf("parseAICRPath(%q) rejected valid glob: %v", okVal, err)
+		}
+	}
+	for _, badVal := range []string{"excluded:../secret", "excluded:a/../b", "excluded:.."} {
+		if _, err := parseAICRPath("add-path", badVal); err == nil {
+			t.Errorf("parseAICRPath(%q) accepted traversal segment", badVal)
+		}
+	}
+}

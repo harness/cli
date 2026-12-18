@@ -331,13 +331,8 @@ func projectPolicyForRepo(project func(any) any) func(any) any {
 
 func getPolicyWorkflow(kind policyKind) registry.WorkflowFn {
 	return func(ctx *cmdctx.Ctx) error {
-		cs := ctx.Resolver.GetSpec("get", kind.noun)
-		if cs == nil || cs.Endpoint == nil {
-			return fmt.Errorf("get %s command spec not found", kind.noun)
-		}
 		if cmdctx.GetBool(ctx.FlagValues, "list-fields") {
-			_, err := registry.RunEndpoint(ctx, cs.Endpoint)
-			return err
+			return projectedGetWorkflow(kind.noun, kind.project, nil)(ctx)
 		}
 		if err := validatePolicyID(kind, ctx.Id); err != nil {
 			return err
@@ -349,25 +344,17 @@ func getPolicyWorkflow(kind policyKind) registry.WorkflowFn {
 			if err != nil {
 				return err
 			}
-			repoConfigID, err := repoConfigIDFor(ctx, repo)
+			row, err := repoConfigRow(ctx, rp)
 			if err != nil {
 				return err
 			}
+			repoConfigID := int64(row["id"].(float64))
 			project = projectPolicyForRepo(kind.project)
 			check = func(_ *cmdctx.Ctx, raw any) error {
 				return checkPolicyAppliesToRepo(kind, ctx.Id, mapOf(raw), rp, repoConfigID)
 			}
 		}
-		raw, err := registry.CallEndpoint(ctx, cs.Endpoint)
-		if err != nil {
-			return userError(err)
-		}
-		if check != nil {
-			if err := check(ctx, raw); err != nil {
-				return err
-			}
-		}
-		return registry.RenderSingleItem(ctx, cs.Endpoint, integralNumbers(project(raw)))
+		return projectedGetWorkflow(kind.noun, project, check)(ctx)
 	}
 }
 

@@ -1041,7 +1041,6 @@ commands:
       query_params:
         space_path: 'flags.repo == "" ? auth.scope : ""'
         repo_path: flags.repo
-        repo_config_id: flags.repo_config_id
       text_header: "\nCreated rule {{it.id}}\n"
 
   - command: update aicr_rule
@@ -1154,7 +1153,6 @@ commands:
       query_params:
         space_path: 'flags.repo == "" ? auth.scope : ""'
         repo_path: flags.repo
-        repo_config_id: flags.repo_config_id
       text_header: "\nCreated convention {{it.id}}\n"
 
   - command: update aicr_convention
