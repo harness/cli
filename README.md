@@ -433,6 +433,7 @@ Jump straight to a module reference:
 | `install cli`        | Install or upgrade the Harness CLI and installed modules    |
 | `install module`     | Install a Harness CLI module (e.g. `har`)                   |
 | `install plugin`     | Install a plugin by name, GitHub ref, tarball URL, or path  |
+| `install mcp`        | Install the Harness MCP server (needs Node.js 20+)          |
 | `list plugin`        | List installed external plugin binaries                     |
 | `get plugin <name>`  | Show metadata for an installed plugin                       |
 | `list module`        | Show all available modules                                  |
