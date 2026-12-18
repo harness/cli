@@ -27,7 +27,7 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow("push_artifact_helm", pushHelmArtifact)
 	reg.RegisterWorkflow("push_artifact_docker", pushDockerArtifact)
 	reg.RegisterWorkflow("push_artifact_terraform", withPackageHost(pushTerraformArtifact))
-	reg.RegisterWorkflow(pullArtifactHandlerID, withPackageHost(pullArtifactHandler))
+	reg.RegisterWorkflow(pullArtifactHandlerID, pullArtifactHandler)
 	reg.RegisterWorkflow(executeArtifactFirewallScanHandlerID, executeArtifactFirewallScanHandler)
 	reg.RegisterWorkflow(executeRegistryFirewallScanHandlerID, executeRegistryFirewallScanHandler)
 	reg.RegisterWorkflow(executeRegistryMigrateHandlerID, executeRegistryMigrateHandler)
