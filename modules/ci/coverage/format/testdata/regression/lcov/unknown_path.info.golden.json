@@ -1,0 +1,100 @@
+{
+  "full": {
+    "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
+    "paths": {
+      "exact": 1,
+      "suffix": 0,
+      "not_found": 1,
+      "basename": 0,
+      "dropped": 0,
+      "examples": [
+        "missing/nowhere.js"
+      ]
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "missing/nowhere.js",
+        "covered": [
+          1
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "web/src/util.js",
+        "covered": [
+          3
+        ],
+        "diff": [
+          3
+        ]
+      }
+    ]
+  },
+  "full_excluded": {
+    "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
+    "paths": {
+      "exact": 1,
+      "suffix": 0,
+      "not_found": 1,
+      "basename": 0,
+      "dropped": 0,
+      "examples": [
+        "missing/nowhere.js"
+      ]
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "missing/nowhere.js",
+        "covered": [
+          1
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "web/src/util.js",
+        "covered": [
+          3
+        ],
+        "diff": [
+          3
+        ]
+      }
+    ]
+  },
+  "patch": {
+    "error": "patch coverage path \"missing/nowhere.js\" was not found in the repository",
+    "paths": {
+      "exact": 1,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    }
+  },
+  "patch_excluded": {
+    "error": "patch coverage path \"missing/nowhere.js\" was not found in the repository",
+    "paths": {
+      "exact": 1,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    }
+  }
+}

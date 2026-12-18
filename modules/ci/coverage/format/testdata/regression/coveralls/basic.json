@@ -1,0 +1,4 @@
+{"service_name":"harness","source_files":[
+  {"name":"rb/lib/thing.rb","coverage":[1,0,null,2,0]},
+  {"name":"generated/gen.go","coverage":[1,1]}
+]}

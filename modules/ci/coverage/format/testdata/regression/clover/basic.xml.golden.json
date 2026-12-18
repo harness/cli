@@ -1,0 +1,140 @@
+{
+  "full": {
+    "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
+    "paths": {
+      "exact": 1,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "php/src/Service.php",
+        "covered": [
+          1
+        ],
+        "partial": [
+          4
+        ],
+        "uncovered": [
+          3
+        ],
+        "diff": [
+          3,
+          4
+        ]
+      }
+    ]
+  },
+  "full_excluded": {
+    "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
+    "paths": {
+      "exact": 1,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "php/src/Service.php",
+        "covered": [
+          1
+        ],
+        "partial": [
+          4
+        ],
+        "uncovered": [
+          3
+        ],
+        "diff": [
+          3,
+          4
+        ]
+      }
+    ]
+  },
+  "patch": {
+    "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
+    "paths": {
+      "exact": 1,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "php/src/Service.php",
+        "partial": [
+          4
+        ],
+        "uncovered": [
+          3
+        ],
+        "diff": [
+          3,
+          4
+        ]
+      }
+    ]
+  },
+  "patch_excluded": {
+    "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
+    "paths": {
+      "exact": 1,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "php/src/Service.php",
+        "partial": [
+          4
+        ],
+        "uncovered": [
+          3
+        ],
+        "diff": [
+          3,
+          4
+        ]
+      }
+    ]
+  }
+}

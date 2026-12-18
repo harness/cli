@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -43,13 +44,16 @@ func (p *lcovParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 					p.err = err
 					return
 				}
+				if lineNum == 0 {
+					continue
+				}
 				lineType := LineUncovered
 				if count > 0 {
 					lineType = LineCovered
 				}
 				if !yield(LineRecord{
 					FilePath:   currFile,
-					LineNumber: uint32(lineNum),
+					LineNumber: lineNum,
 					LineType:   lineType,
 				}) {
 					return
@@ -62,18 +66,23 @@ func (p *lcovParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	}, nil
 }
 
-func parseLcovLineData(data string) (int, int, error) {
+// parseLcovLineData reads "<line>,<count>[,<checksum>]". The checksum is ignored.
+// A line below 1 returns line 0, which Parse skips, as the other parsers do.
+func parseLcovLineData(data string) (uint32, int, error) {
 	parts := strings.Split(data, ",")
-	if len(parts) != 2 {
+	if len(parts) != 2 && len(parts) != 3 {
 		return 0, 0, fmt.Errorf("malformed DA line data: %q", data)
 	}
-	lineNum, err := strconv.Atoi(parts[0])
-	if err != nil {
+	lineNum, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || lineNum > math.MaxUint32 {
 		return 0, 0, fmt.Errorf("malformed DA line data: %q", data)
 	}
 	count, err := strconv.Atoi(parts[1])
 	if err != nil {
 		return 0, 0, fmt.Errorf("malformed DA line data: %q", data)
 	}
-	return lineNum, count, nil
+	if lineNum < 1 {
+		return 0, count, nil
+	}
+	return uint32(lineNum), count, nil
 }

@@ -1,0 +1,149 @@
+{
+  "full": {
+    "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
+    "paths": {
+      "exact": 2,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "generated/gen.go",
+        "covered": [
+          1,
+          2
+        ],
+        "diff": [
+          1
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "rb/lib/thing.rb",
+        "covered": [
+          1,
+          4
+        ],
+        "uncovered": [
+          2,
+          5
+        ],
+        "diff": [
+          2
+        ]
+      }
+    ]
+  },
+  "full_excluded": {
+    "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
+    "paths": {
+      "exact": 2,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "rb/lib/thing.rb",
+        "covered": [
+          1,
+          4
+        ],
+        "uncovered": [
+          2,
+          5
+        ],
+        "diff": [
+          2
+        ]
+      }
+    ]
+  },
+  "patch": {
+    "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
+    "paths": {
+      "exact": 2,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "generated/gen.go",
+        "covered": [
+          1
+        ],
+        "diff": [
+          1
+        ]
+      },
+      {
+        "repo_ref": "owner/repo",
+        "path": "rb/lib/thing.rb",
+        "uncovered": [
+          2
+        ],
+        "diff": [
+          2
+        ]
+      }
+    ]
+  },
+  "patch_excluded": {
+    "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
+    "paths": {
+      "exact": 2,
+      "suffix": 0,
+      "not_found": 0,
+      "basename": 0,
+      "dropped": 0
+    },
+    "lines": [
+      {
+        "repo_ref": "owner/repo",
+        "path": "rb/lib/thing.rb",
+        "uncovered": [
+          2
+        ],
+        "diff": [
+          2
+        ]
+      }
+    ]
+  }
+}

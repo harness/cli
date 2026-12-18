@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -151,7 +152,12 @@ func ChangedLines(baseRev, headRev string) (map[string]map[uint32]bool, error) {
 	// Two-dot ("git diff baseRev") would compare the working tree to baseRev directly,
 	// picking up all commits on baseRev not yet merged into the current branch.
 	hlog.Debug("running git diff", "base", baseRev, "head", headRev)
-	cmd := exec.CommandContext(ctx, "git", "diff", "--unified=0", baseRev+"..."+headRev)
+	// The flags pin the output parseDiff reads, whatever the user's git config says.
+	cmd := exec.CommandContext(ctx, "git",
+		"-c", "core.quotePath=false", "-c", "diff.relative=false",
+		"diff", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--src-prefix=a/", "--dst-prefix=b/", "--unified=0",
+		baseRev+"..."+headRev)
 
 	out, err := cmd.Output()
 	if err != nil {
@@ -165,57 +171,75 @@ func ChangedLines(baseRev, headRev string) (map[string]map[uint32]bool, error) {
 	return parseDiff(string(out))
 }
 
-// parseDiff parses the unified diff output and extracts changed line numbers.
+// parseDiff returns the new-side line numbers each file's hunks touch. A deleted file has no entry.
 func parseDiff(diffOutput string) (map[string]map[uint32]bool, error) {
 	result := make(map[string]map[uint32]bool)
 	var currentFile string
+	// File headers sit between "diff --git" and the first hunk; later "+++" lines are content.
+	inHeader := false
 
-	lines := strings.Split(diffOutput, "\n")
-	for _, line := range lines {
-		// Check for the file header (diff --git a/file b/file)
+	for _, line := range strings.Split(diffOutput, "\n") {
 		switch {
 		case strings.HasPrefix(line, "diff --git"):
 			currentFile = ""
-		case strings.HasPrefix(line, "+++"):
-			// Extract filename from +++ b/filename
-			parts := strings.SplitN(line, " ", 2)
-			if len(parts) == 2 {
-				currentFile = strings.TrimPrefix(parts[1], "b/")
-				if result[currentFile] == nil {
-					result[currentFile] = make(map[uint32]bool)
-				}
+			inHeader = true
+		case inHeader && strings.HasPrefix(line, "+++ "):
+			currentFile = newSidePath(line)
+			if currentFile == "" {
+				continue
 			}
-		case strings.HasPrefix(line, "@@") && currentFile != "":
-			// Parse hunk header: @@ -old_start,old_count +new_start,new_count @@
-			// We're interested in the new file lines (after +)
-			parts := strings.Split(line, "@@")
-			if len(parts) >= 2 {
-				hunkInfo := strings.TrimSpace(parts[1])
-				// Split by space to get old and new ranges
-				ranges := strings.Split(hunkInfo, " ")
-				for _, r := range ranges {
-					if !strings.HasPrefix(r, "+") {
-						continue
-					}
-					// Parse +start,count or +start
-					rangeStr := strings.TrimPrefix(r, "+")
-					var start, count uint32
-
-					if strings.Contains(rangeStr, ",") {
-						_, _ = fmt.Sscanf(rangeStr, "%d,%d", &start, &count)
-					} else {
-						_, _ = fmt.Sscanf(rangeStr, "%d", &start)
-						count = 1
-					}
-
-					// Mark all lines in this range as changed
-					for i := uint32(0); i < count; i++ {
-						result[currentFile][start+i] = true
-					}
-				}
+			if result[currentFile] == nil {
+				result[currentFile] = make(map[uint32]bool)
+			}
+		case strings.HasPrefix(line, "@@"):
+			inHeader = false
+			if currentFile == "" {
+				continue
+			}
+			start, count, err := parseHunkNewRange(line)
+			if err != nil {
+				return nil, err
+			}
+			for i := uint32(0); i < count; i++ {
+				result[currentFile][start+i] = true
 			}
 		}
 	}
 
 	return result, nil
+}
+
+// newSidePath returns the path of a "+++ " header, or "" for /dev/null. Git adds a
+// trailing tab to a path with a space, and C-quotes a path with special characters.
+func newSidePath(header string) string {
+	p := strings.TrimSuffix(strings.TrimPrefix(header, "+++ "), "\t")
+	if strings.HasPrefix(p, `"`) {
+		if unquoted, err := strconv.Unquote(p); err == nil {
+			p = unquoted
+		}
+	}
+	if p == "/dev/null" {
+		return ""
+	}
+	return strings.TrimPrefix(p, "b/")
+}
+
+// parseHunkNewRange reads the "+start[,count]" range of "@@ -a,b +start,count @@". Count defaults to 1.
+func parseHunkNewRange(header string) (uint32, uint32, error) {
+	fields := strings.Fields(header)
+	if len(fields) < 3 || !strings.HasPrefix(fields[2], "+") {
+		return 0, 0, fmt.Errorf("malformed hunk header %q", header)
+	}
+	startStr, countStr, hasCount := strings.Cut(strings.TrimPrefix(fields[2], "+"), ",")
+	start, err := strconv.ParseUint(startStr, 10, 32)
+	if err != nil {
+		return 0, 0, fmt.Errorf("malformed hunk header %q: %w", header, err)
+	}
+	count := uint64(1)
+	if hasCount {
+		if count, err = strconv.ParseUint(countStr, 10, 32); err != nil {
+			return 0, 0, fmt.Errorf("malformed hunk header %q: %w", header, err)
+		}
+	}
+	return uint32(start), uint32(count), nil
 }
