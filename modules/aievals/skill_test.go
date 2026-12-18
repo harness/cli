@@ -71,11 +71,27 @@ func TestSkillDocumentsPrivateRunnerRegistry(t *testing.T) {
 		"`harness-pip-internal`",
 		"https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/",
 		"--extra-index-url 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/'",
-		"'ai-evals-runner==0.7.18'",
+		"'ai-evals-runner==0.7.20'",
 		".netrc",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("embedded skill is missing private-runner registry guidance: %s", want)
+		}
+	}
+}
+
+func TestSkillDocumentsOptInEnvFile(t *testing.T) {
+	text := SkillText()
+	for _, want := range []string{
+		"--env-file <path>",
+		"LLM_GATEWAY_API_KEY",
+		"LLM_GATEWAY_BASE_URL",
+		"Process environment values take precedence",
+		"HARNESS_*",
+		"Only after the user explicitly approves that file",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("embedded skill is missing opt-in dotenv guidance: %s", want)
 		}
 	}
 }

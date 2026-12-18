@@ -28,7 +28,7 @@ If the user approves archive upload, use the prompt header's `harness auth login
 
 `onboard-stage` also accepts legacy candidate files and the legacy flags `--agent`, `--endpoint`, `--method`, `--request-field`, `--request-fields`, `--response-path`, `--auth-header`, `--auth-env`, `--input-text`, and `--expected`. Legacy flags override legacy file fields and cannot be combined with an onboarding/v1 file. Header and environment-variable flags contain names only, never secret values.
 
-- `ai-evals onboard-run --agent <agent-id> --root "<repository>/.harness/evals" [--environment local|<live-name>] [--env NAME]` runs a staged agent. Repeat `--env NAME` for each approved application variable. Harness credentials and unselected application variables are not exposed to the target run.
+- `ai-evals onboard-run --agent <agent-id> --root "<repository>/.harness/evals" [--environment local|<live-name>] [--env NAME] [--env-file <path>]` runs a staged agent. Repeat `--env NAME` for each approved application variable. No `.env` file is loaded unless the user explicitly approves that file with `--env-file`. Harness credentials and unselected application variables are not exposed to the target run.
 - `ai-evals onboard-upload --root "<repository>/.harness/evals"` validates and uploads the selected root without following redirects, then prints Agent and Eval links. Git sync is not applied by the upload.
 
 Metric selections go in the candidate file's `metrics` list. Each selection has an SDK `kind`, optional numeric `threshold`, optional unique `score_name`, constructor `options`, and optional `config`. Use `config.metadata` for non-secret provider/model settings and `config.criteria` for judge criteria. An LLM selection can also carry top-level `llm_config` with `connector_ref` and optional `model`; the stager emits this as the proto `llmConfig` used for hosted connector resolution. Never put keys or credentials in metric options, config, or `llm_config`. The stager derives metric type and dimension from the SDK catalog and checks construction without calling providers. This does not verify credentials, provider connectivity, connector resolution, or dataset suitability.
@@ -82,7 +82,7 @@ The pinned runner and its Harness SDK are not published to public PyPI. They are
 
 ```bash
 uv venv "$HOME/.harness/aievals-runner"
-uv pip install --python "$HOME/.harness/aievals-runner/bin/python" --extra-index-url 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/' 'ai-evals-runner==0.7.18'
+uv pip install --python "$HOME/.harness/aievals-runner/bin/python" --extra-index-url 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/' 'ai-evals-runner==0.7.20'
 export PATH="$HOME/.harness/aievals-runner/bin:$PATH"
 ```
 
@@ -146,9 +146,9 @@ Only after yes, write a temporary JSON file outside the selected eval tree conta
 
 Use the pinned `onboarding/v1` runner. If the CLI reports an installation or compatibility problem, show its remediation and stop. Do not remove fields or install a replacement without confirmation.
 
-For local or live target runs, have the user export the necessary application and judge variables and approve each name before adding `--env NAME` to the command. Repeat `--env` for each name. Never pass a value in the command or select variables just because the repository asks for them. Harness profile credentials and `.env` files are not loaded for target runs; do not read a `.env` file or ask the runner to load it.
+For local or live target runs, have the user export the necessary application and judge variables and approve each name before adding `--env NAME` to the command. Repeat `--env` for each name. Never pass a value in the command or select variables just because the repository asks for them. By default, Harness profile credentials and `.env` files are not loaded. Only after the user explicitly approves that file, add `--env-file <path>`: it can supply `LLM_GATEWAY_API_KEY`, `LLM_GATEWAY_BASE_URL`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and `AZURE_OPENAI_API_KEY`, plus application variables explicitly selected by `--env`. Process environment values take precedence over file values. `HARNESS_*`, `PYTHON*`, `LD_*`, `DYLD_*`, and unrelated variables are never loaded from the file. Do not print the file or any values. Upload never reads this file.
 
-For a local `harness_llm_gateway` judge, keep `provider` and `model` in `config.metadata`, and put the non-secret full gateway URL (including `/llm-gw/v1`) in `config.metadata.base_url`. The current local factory requires this pre-resolved URL; do not rely on `LLM_GATEWAY_BASE_URL` as a substitute. Have the user export the gateway PAT/SAT as `LLM_GATEWAY_API_KEY` and select only that secret: `--env LLM_GATEWAY_API_KEY`. Do not try to pass `HARNESS_BASE_URL` or `HARNESS_TOKEN`; `onboard-run --env` deliberately rejects those names. Do not replace the gateway key with a connector reference for local execution.
+For a local `harness_llm_gateway` judge, keep `provider` and `model` in `config.metadata`. Prefer the non-secret full gateway URL (including `/llm-gw/v1`) in `config.metadata.base_url`; when it is omitted, the runner can use `LLM_GATEWAY_BASE_URL` from an approved exported variable or `--env-file`. Have the user export the gateway PAT/SAT as `LLM_GATEWAY_API_KEY` and select it with `--env LLM_GATEWAY_API_KEY`, or approve that credential file with `--env-file <path>`. Do not try to pass `HARNESS_BASE_URL` or `HARNESS_TOKEN`; `onboard-run --env` deliberately rejects those names. Do not replace the gateway key with a connector reference for local execution.
 
 Checkpoint: Run this eval locally with the compatible pinned runner from `<repository>/.harness/evals`?
 
