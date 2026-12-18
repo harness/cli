@@ -272,7 +272,7 @@ func TestCoverageUpload_FullSequence(t *testing.T) {
 		if req.Provider != "github" || req.Owner != "owner" || req.Identifier != "repo" ||
 			req.CommitID != "deadbeef" || req.Branch != "feature" || req.BaseURL != "https://example.com" ||
 			req.PipelineID != "acct/org/proj/pipe" || req.ExecutionID != "exec-1" ||
-			req.Version != 1 || req.Format != "parquet" ||
+			req.Version != 1 || req.Format != "parquet-bitmap" ||
 			req.PullRequestID != 42 || !reflect.DeepEqual(req.Tags, []string{"nightly", "release"}) ||
 			req.TargetScope != "acct/org/proj" {
 			t.Errorf("presign request = %+v", req)

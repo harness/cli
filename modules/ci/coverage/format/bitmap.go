@@ -52,18 +52,9 @@ func writeParquetBitmap(
 
 	ranKeys := distinctUnitKeys(records)
 
-	diff, err := loadChangedLineIndex(options)
+	diff, err := loadWriteDiff(options)
 	if err != nil {
-		// --patch still fails when the diff is missing, so a green upload
-		// cannot mean the patch diff was omitted.
-		if options.patch {
-			return EncodeResult{Paths: pathResolution}, fmt.Errorf("failed to compute patch diff: %w", err)
-		}
-		hlog.Warn("failed to get diff lines, continuing without diff tracking", "err", err)
-		diff = nil
-	}
-	if options.patch && diff == nil {
-		return EncodeResult{Paths: pathResolution}, fmt.Errorf("patch coverage requires a diff base")
+		return EncodeResult{Paths: pathResolution}, err
 	}
 
 	// Covers every changed file whether or not a test ran for it, which is

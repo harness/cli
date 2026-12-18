@@ -6,10 +6,8 @@ package format
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,7 +94,6 @@ type regressionSnapshot struct {
 	SkippedKeys []string            `json:"skipped_keys,omitempty"`
 	DiffByFile  map[string][]uint32 `json:"diff_by_file,omitempty"`
 	Paths       regressionPaths     `json:"paths"`
-	Lines       []regressionFile    `json:"lines,omitempty"`
 	Units       []regressionUnit    `json:"units,omitempty"`
 }
 
@@ -107,15 +104,6 @@ type regressionPaths struct {
 	Basename int      `json:"basename"`
 	Dropped  int      `json:"dropped"`
 	Examples []string `json:"examples,omitempty"`
-}
-
-type regressionFile struct {
-	RepoRef   string   `json:"repo_ref"`
-	Path      string   `json:"path"`
-	Covered   []uint32 `json:"covered,omitempty"`
-	Partial   []uint32 `json:"partial,omitempty"`
-	Uncovered []uint32 `json:"uncovered,omitempty"`
-	Diff      []uint32 `json:"diff,omitempty"`
 }
 
 type regressionUnit struct {
@@ -181,22 +169,14 @@ func encodeRegressionSnapshot(t *testing.T, format string, report []byte, opts [
 	for _, path := range file.Schema().Columns() {
 		snapshot.Columns = append(snapshot.Columns, strings.Join(path, "."))
 	}
-	switch result.Format {
-	case formatParquet:
-		records, err := readRegressionLineRecords(data)
-		if err != nil {
-			t.Fatalf("decode parquet output: %v", err)
-		}
-		snapshot.Lines = groupRegressionLines(records)
-	case formatParquetBitmap:
-		records, err := readUnitCoverageRecords(data)
-		if err != nil {
-			t.Fatalf("decode parquet-bitmap output: %v", err)
-		}
-		snapshot.Units = regressionUnitsOf(records)
-	default:
+	if result.Format != formatParquetBitmap {
 		t.Fatalf("unexpected output format %q", result.Format)
 	}
+	records, err := readUnitCoverageRecords(data)
+	if err != nil {
+		t.Fatalf("decode parquet-bitmap output: %v", err)
+	}
+	snapshot.Units = regressionUnitsOf(records)
 	return snapshot
 }
 
@@ -290,56 +270,6 @@ func regressionPathsOf(p PathResolution) regressionPaths {
 		Dropped:  p.stats.dropped,
 		Examples: p.stats.examples,
 	}
-}
-
-func readRegressionLineRecords(r io.ReaderAt) ([]LineRecord, error) {
-	reader := parquet.NewGenericReader[LineRecord](r)
-	defer func() { _ = reader.Close() }()
-
-	var records []LineRecord
-	buf := make([]LineRecord, 1024)
-	for {
-		n, err := reader.Read(buf)
-		records = append(records, buf[:n]...)
-		if errors.Is(err, io.EOF) || (err == nil && n == 0) {
-			return records, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read parquet records: %w", err)
-		}
-	}
-}
-
-// groupRegressionLines folds line rows into one entry per file, sorted by path.
-func groupRegressionLines(records []LineRecord) []regressionFile {
-	byPath := make(map[string]*regressionFile)
-	for _, r := range records {
-		file, ok := byPath[r.FilePath]
-		if !ok {
-			file = &regressionFile{RepoRef: r.RepoRef, Path: r.FilePath}
-			byPath[r.FilePath] = file
-		}
-		switch r.LineType {
-		case LineCovered:
-			file.Covered = append(file.Covered, r.LineNumber)
-		case LinePartial:
-			file.Partial = append(file.Partial, r.LineNumber)
-		default:
-			file.Uncovered = append(file.Uncovered, r.LineNumber)
-		}
-		if r.Diff {
-			file.Diff = append(file.Diff, r.LineNumber)
-		}
-	}
-	files := make([]regressionFile, 0, len(byPath))
-	for _, file := range byPath {
-		for _, lines := range [][]uint32{file.Covered, file.Partial, file.Uncovered, file.Diff} {
-			slices.Sort(lines)
-		}
-		files = append(files, *file)
-	}
-	slices.SortFunc(files, func(a, b regressionFile) int { return strings.Compare(a.Path, b.Path) })
-	return files
 }
 
 func regressionUnitsOf(records []UnitCoverageRecord) []regressionUnit {

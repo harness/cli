@@ -6,20 +6,17 @@ package format
 import (
 	"fmt"
 	"io"
-
-	"github.com/parquet-go/parquet-go"
-	"github.com/parquet-go/parquet-go/compress/snappy"
+	"iter"
+	"slices"
+	"strings"
 
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
 	"github.com/harness/cli/v3/pkg/hlog"
 )
 
-// Sent verbatim in the presign request, so these must match the coverage
-// server's types.CoverageFormat values.
-const (
-	formatParquet       = "parquet"
-	formatParquetBitmap = "parquet-bitmap"
-)
+// Sent verbatim in the presign request, so it must match the coverage
+// server's types.CoverageFormat value.
+const formatParquetBitmap = "parquet-bitmap"
 
 // EncodeResult describes what Write produced for the server
 // (mirrors format.IndexResult).
@@ -29,11 +26,6 @@ type EncodeResult struct {
 	DiffByFile  map[string][]uint32
 	// Paths is this report's path-resolution summary. Callers log it with the report file.
 	Paths PathResolution
-}
-
-// parquetEncode builds the result for the Parquet format.
-func parquetEncode() EncodeResult {
-	return EncodeResult{Format: formatParquet}
 }
 
 // parquetBitmapEncode builds the result for the parquet-bitmap format.
@@ -90,9 +82,10 @@ func WithChangedLines(lines map[string]map[uint32]bool) WriteOption {
 	}
 }
 
-// WithPatch enables patch coverage mode, which only includes coverage
-// data for lines that are part of the diff. When enabled, lines not in the
-// diff are excluded from the output. Requires WithDiff or WithChangedLines.
+// WithPatch enables patch coverage mode. The output still carries every
+// line; the server scores the patch from DiffByFile. Patch mode fails when the
+// diff is missing or a report path does not resolve, because such a path
+// cannot be joined to the diff. Requires WithDiff or WithChangedLines.
 func WithPatch(v bool) WriteOption {
 	return func(o *writeOptions) {
 		o.patch = v
@@ -138,8 +131,9 @@ func WithPathResolver(resolver *env.Tree) WriteOption {
 // returned EncodeResult tells the caller what it produced and what
 // metadata the coverage server needs with it.
 //
-// Per-test (TI runner) coverage bypasses the line parsers for a
-// bitmap-shaped schema; every other format is line-coverage parquet.
+// Every format is written as parquet-bitmap. Per-test (TI runner) coverage
+// has its own reader and writes one row per test and file; every other format
+// goes through a line parser and writes one row per file.
 func Write(
 	repoRef string,
 	format string,
@@ -159,7 +153,7 @@ func Write(
 		return writeParquetBitmap(repoRef, r, w, options)
 	}
 
-	return writeParquet(repoRef, format, r, w, options)
+	return writeLineBitmap(repoRef, format, r, w, options)
 }
 
 type lineRecordKey struct {
@@ -167,28 +161,21 @@ type lineRecordKey struct {
 	line uint32
 }
 
-// writeParquet encodes one of the conventional line-coverage formats
-// as parquet: parse to LineRecord, annotate with diff state, and
-// write one row per source line.
-func writeParquet(
+// writeLineBitmap encodes a line-coverage format as parquet-bitmap: parse to
+// LineRecord, resolve and merge the lines, then fold them into one row per
+// file with an empty unit key. Rows carry every line in patch mode too; the
+// server takes the patch from DiffByFile.
+func writeLineBitmap(
 	repoRef string,
 	format string,
 	r io.Reader,
 	w io.Writer,
 	options *writeOptions,
 ) (result EncodeResult, err error) {
-	var paths *RepositoryPathResolver
-	defer func() {
-		if paths != nil {
-			result.Paths = paths.PathResolution()
-		}
-	}()
-
 	parser, err := NewParser(format)
 	if err != nil {
 		return EncodeResult{}, err
 	}
-
 	excludePatterns, err := options.excludeMatchers()
 	if err != nil {
 		return EncodeResult{}, err
@@ -196,24 +183,13 @@ func writeParquet(
 	logExcludePatterns(excludePatterns)
 	excludedFiles := make(map[string]struct{})
 
-	pw := parquet.NewGenericWriter[LineRecord](w, parquet.Compression(&snappy.Codec{}))
-	defer func() { _ = pw.Close() }()
-
-	diff, err := loadChangedLineIndex(options)
+	diff, err := loadWriteDiff(options)
 	if err != nil {
-		if options.patch {
-			return EncodeResult{}, fmt.Errorf("failed to compute patch diff: %w", err)
-		}
-		hlog.Warn("failed to get diff lines, continuing without diff tracking", "err", err)
-		diff = nil
-	}
-	if options.patch && diff == nil {
-		return EncodeResult{}, fmt.Errorf("patch coverage requires a diff base")
+		return EncodeResult{}, err
 	}
 
 	hlog.Debug("parsing coverage data")
 	defer hlog.Debug("finished parsing coverage data")
-
 	lines, err := parser.Parse(r)
 	if err != nil {
 		return EncodeResult{}, err
@@ -222,14 +198,43 @@ func writeParquet(
 	if rootErr != nil {
 		gitRoot = ""
 	}
-	paths = NewRepositoryPathResolver(RepositoryPathOptions{
+	paths := NewRepositoryPathResolver(RepositoryPathOptions{
 		Tree:     options.pathResolver,
 		HintDirs: options.hintDirs,
 		GitRoot:  gitRoot,
 		Patch:    options.patch,
 		Format:   format,
 	})
-	covLines := make([]LineRecord, 0, 1000)
+	defer func() { result.Paths = paths.PathResolution() }()
+
+	covLines, pathErr := mergeLineRecords(lines, paths, excludePatterns, excludedFiles)
+	// The iterator reports its own error only once it is consumed.
+	if err := parser.Err(); err != nil {
+		return EncodeResult{}, fmt.Errorf("failed to parse %s coverage report: %w", format, err)
+	}
+	if pathErr != nil {
+		return EncodeResult{}, pathErr
+	}
+
+	records := lineUnitRecords(repoRef, covLines)
+	diffByFile := buildDiffByFile(diff, excludePatterns, excludedFiles)
+	if err := writeUnitCoverageRecords(w, records); err != nil {
+		return EncodeResult{}, err
+	}
+	hlog.Debug("encoded line coverage as parquet-bitmap", "files", len(records), "diff_files", len(diffByFile))
+	return parquetBitmapEncode(nil, diffByFile), nil
+}
+
+// mergeLineRecords resolves each line to a repository path, drops excluded
+// files, and merges repeated observations of a line with MergeLineType.
+// It returns the joined path errors.
+func mergeLineRecords(
+	lines iter.Seq[LineRecord],
+	paths *RepositoryPathResolver,
+	excludePatterns []ExcludePattern,
+	excludedFiles map[string]struct{},
+) ([]LineRecord, error) {
+	merged := make([]LineRecord, 0, 1000)
 	lineIndex := make(map[lineRecordKey]int)
 	var pathErrs []error
 	seenPathErrs := make(map[string]struct{})
@@ -242,53 +247,48 @@ func writeParquet(
 		if choice.Skip {
 			continue
 		}
-
-		line.RepoRef = repoRef
 		line.FilePath = choice.Path
-		if fileLines, exists := diff.linesFor(choice.Path); exists {
-			line.Diff = fileLines[line.LineNumber]
-		}
-
-		if options.patch && !line.Diff {
-			continue
-		}
 
 		key := lineRecordKey{path: line.FilePath, line: line.LineNumber}
 		if existing, ok := lineIndex[key]; ok {
-			covLines[existing].LineType = MergeLineType(covLines[existing].LineType, line.LineType)
-			covLines[existing].Diff = covLines[existing].Diff || line.Diff
+			merged[existing].LineType = MergeLineType(merged[existing].LineType, line.LineType)
 			continue
 		}
-		lineIndex[key] = len(covLines)
-		covLines = append(covLines, line)
+		lineIndex[key] = len(merged)
+		merged = append(merged, line)
 	}
+	return merged, JoinPathErrors(pathErrs)
+}
 
-	// Check for errors after consuming the iterator.
-	if err := parser.Err(); err != nil {
-		return EncodeResult{}, fmt.Errorf("failed to parse %s coverage report: %w", format, err)
-	}
-	if err := JoinPathErrors(pathErrs); err != nil {
-		return EncodeResult{}, err
-	}
-
-	for len(covLines) > 0 {
-		batch := covLines
-		if len(batch) > 1000 {
-			batch = covLines[:1000]
-			covLines = covLines[1000:]
-		} else {
-			covLines = nil
+// lineUnitRecords folds merged lines into one row per file, sorted by path.
+// It matches how the server folds a legacy line upload: every line is
+// executable, a covered line is also hit, and a partial line is also partial.
+func lineUnitRecords(repoRef string, lines []LineRecord) []UnitCoverageRecord {
+	byPath := make(map[string]*UnitCoverageRecord)
+	for _, line := range lines {
+		record, ok := byPath[line.FilePath]
+		if !ok {
+			record = &UnitCoverageRecord{RepoRef: repoRef, FilePath: line.FilePath}
+			byPath[line.FilePath] = record
 		}
-		if _, err = pw.Write(batch); err != nil {
-			return EncodeResult{}, err
+		switch line.LineType {
+		case LineCovered:
+			record.HitLines = append(record.HitLines, line.LineNumber)
+		case LinePartial:
+			record.PartialLines = append(record.PartialLines, line.LineNumber)
 		}
+		record.ExecutableLines = append(record.ExecutableLines, line.LineNumber)
 	}
 
-	if err := pw.Flush(); err != nil {
-		return EncodeResult{}, err
+	records := make([]UnitCoverageRecord, 0, len(byPath))
+	for _, record := range byPath {
+		slices.Sort(record.HitLines)
+		slices.Sort(record.PartialLines)
+		slices.Sort(record.ExecutableLines)
+		records = append(records, *record)
 	}
-
-	return parquetEncode(), nil
+	slices.SortFunc(records, func(a, b UnitCoverageRecord) int { return strings.Compare(a.FilePath, b.FilePath) })
+	return records
 }
 
 // MergeLineType combines two observations of the same source line.

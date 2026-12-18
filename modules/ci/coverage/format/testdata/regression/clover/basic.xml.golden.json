@@ -1,13 +1,69 @@
 {
   "full": {
-    "format": "parquet",
+    "format": "parquet-bitmap",
     "columns": [
       "repo_ref",
+      "unit_key",
       "file_path",
-      "line_number",
-      "line_type",
-      "diff"
+      "hit_lines.list.element",
+      "partial_lines.list.element",
+      "executable_lines.list.element"
     ],
+    "diff_by_file": {
+      "app/calc.go": [
+        3,
+        4
+      ],
+      "app/new.go": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20
+      ],
+      "generated/gen.go": [
+        1
+      ],
+      "lib/src/main/java/com/example/Foo.java": [
+        3
+      ],
+      "php/src/Service.php": [
+        3,
+        4
+      ],
+      "py/pkg/mod.py": [
+        2,
+        3
+      ],
+      "rb/lib/thing.rb": [
+        2
+      ],
+      "svc/src/main/java/com/example/Bar.java": [
+        3,
+        4
+      ],
+      "svc/src/main/java/com/example/Foo.java": [
+        4
+      ],
+      "web/src/util.js": [
+        3
+      ]
+    },
     "paths": {
       "exact": 1,
       "suffix": 0,
@@ -15,20 +71,19 @@
       "basename": 0,
       "dropped": 0
     },
-    "lines": [
+    "units": [
       {
         "repo_ref": "owner/repo",
+        "unit_key": "",
         "path": "php/src/Service.php",
-        "covered": [
+        "hit": [
           1
         ],
         "partial": [
           4
         ],
-        "uncovered": [
-          3
-        ],
-        "diff": [
+        "executable": [
+          1,
           3,
           4
         ]
@@ -36,14 +91,60 @@
     ]
   },
   "full_excluded": {
-    "format": "parquet",
+    "format": "parquet-bitmap",
     "columns": [
       "repo_ref",
+      "unit_key",
       "file_path",
-      "line_number",
-      "line_type",
-      "diff"
+      "hit_lines.list.element",
+      "partial_lines.list.element",
+      "executable_lines.list.element"
     ],
+    "diff_by_file": {
+      "app/calc.go": [
+        3,
+        4
+      ],
+      "app/new.go": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20
+      ],
+      "lib/src/main/java/com/example/Foo.java": [
+        3
+      ],
+      "php/src/Service.php": [
+        3,
+        4
+      ],
+      "py/pkg/mod.py": [
+        2,
+        3
+      ],
+      "rb/lib/thing.rb": [
+        2
+      ],
+      "web/src/util.js": [
+        3
+      ]
+    },
     "paths": {
       "exact": 1,
       "suffix": 0,
@@ -51,20 +152,19 @@
       "basename": 0,
       "dropped": 0
     },
-    "lines": [
+    "units": [
       {
         "repo_ref": "owner/repo",
+        "unit_key": "",
         "path": "php/src/Service.php",
-        "covered": [
+        "hit": [
           1
         ],
         "partial": [
           4
         ],
-        "uncovered": [
-          3
-        ],
-        "diff": [
+        "executable": [
+          1,
           3,
           4
         ]
@@ -72,14 +172,70 @@
     ]
   },
   "patch": {
-    "format": "parquet",
+    "format": "parquet-bitmap",
     "columns": [
       "repo_ref",
+      "unit_key",
       "file_path",
-      "line_number",
-      "line_type",
-      "diff"
+      "hit_lines.list.element",
+      "partial_lines.list.element",
+      "executable_lines.list.element"
     ],
+    "diff_by_file": {
+      "app/calc.go": [
+        3,
+        4
+      ],
+      "app/new.go": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20
+      ],
+      "generated/gen.go": [
+        1
+      ],
+      "lib/src/main/java/com/example/Foo.java": [
+        3
+      ],
+      "php/src/Service.php": [
+        3,
+        4
+      ],
+      "py/pkg/mod.py": [
+        2,
+        3
+      ],
+      "rb/lib/thing.rb": [
+        2
+      ],
+      "svc/src/main/java/com/example/Bar.java": [
+        3,
+        4
+      ],
+      "svc/src/main/java/com/example/Foo.java": [
+        4
+      ],
+      "web/src/util.js": [
+        3
+      ]
+    },
     "paths": {
       "exact": 1,
       "suffix": 0,
@@ -87,17 +243,19 @@
       "basename": 0,
       "dropped": 0
     },
-    "lines": [
+    "units": [
       {
         "repo_ref": "owner/repo",
+        "unit_key": "",
         "path": "php/src/Service.php",
+        "hit": [
+          1
+        ],
         "partial": [
           4
         ],
-        "uncovered": [
-          3
-        ],
-        "diff": [
+        "executable": [
+          1,
           3,
           4
         ]
@@ -105,14 +263,60 @@
     ]
   },
   "patch_excluded": {
-    "format": "parquet",
+    "format": "parquet-bitmap",
     "columns": [
       "repo_ref",
+      "unit_key",
       "file_path",
-      "line_number",
-      "line_type",
-      "diff"
+      "hit_lines.list.element",
+      "partial_lines.list.element",
+      "executable_lines.list.element"
     ],
+    "diff_by_file": {
+      "app/calc.go": [
+        3,
+        4
+      ],
+      "app/new.go": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20
+      ],
+      "lib/src/main/java/com/example/Foo.java": [
+        3
+      ],
+      "php/src/Service.php": [
+        3,
+        4
+      ],
+      "py/pkg/mod.py": [
+        2,
+        3
+      ],
+      "rb/lib/thing.rb": [
+        2
+      ],
+      "web/src/util.js": [
+        3
+      ]
+    },
     "paths": {
       "exact": 1,
       "suffix": 0,
@@ -120,17 +324,19 @@
       "basename": 0,
       "dropped": 0
     },
-    "lines": [
+    "units": [
       {
         "repo_ref": "owner/repo",
+        "unit_key": "",
         "path": "php/src/Service.php",
+        "hit": [
+          1
+        ],
         "partial": [
           4
         ],
-        "uncovered": [
-          3
-        ],
-        "diff": [
+        "executable": [
+          1,
           3,
           4
         ]
