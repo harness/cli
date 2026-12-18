@@ -178,6 +178,10 @@ Say that this validates and uploads the selected root `<repository>/.harness/eva
 
 Checkpoint: Upload the eval from `<repository>/.harness/evals` to Harness?
 
+Before uploading, check `harness auth status --profile <name>` and ensure the selected profile has the confirmed account, org, and project. If org or project is missing, confirm the intended scope with the user and set it with `harness auth setscope --profile <name> --org <org> --project <project>`; do not change profiles automatically.
+
+Do not hand-roll an API preflight against the unscoped `/ai-evals/api/v1` or `/gateway/ai-evals/api/v1` paths. Core Harness authentication success does not validate an AI Evals request. AI Evals expects a PAT/SAT in `x-api-key`, not `Authorization: Bearer`; the runner already selects the correct header. If a read-only preflight is needed, run `harness list eval_run:all --profile <name> --limit 1` after setting scope. This exercises the scoped AI Evals API without creating resources.
+
 Then run this command, which supplies the selected profile's credentials only to the upload process instead of exporting them into the user's shell:
 
 ```bash

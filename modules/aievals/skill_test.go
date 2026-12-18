@@ -98,6 +98,23 @@ func TestSkillScopesUploadCredentialsWithoutShellEval(t *testing.T) {
 	}
 }
 
+func TestSkillUsesScopedAIEvalsPreflight(t *testing.T) {
+	text := SkillText()
+	for _, want := range []string{
+		"harness list eval_run:all --profile <name> --limit 1",
+		"Do not hand-roll an API preflight",
+		"unscoped `/ai-evals/api/v1` or `/gateway/ai-evals/api/v1`",
+		"PAT/SAT",
+		"`x-api-key`",
+		"`Authorization: Bearer`",
+		"harness auth setscope --profile <name> --org <org> --project <project>",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("embedded skill is missing scoped AI Evals preflight guidance: %s", want)
+		}
+	}
+}
+
 func TestSkillCommandsUseTheApprovedRootForEveryRunAndUpload(t *testing.T) {
 	text := SkillText()
 	if !strings.Contains(text, "Selected root: `<repository>/.harness/evals`.") {
