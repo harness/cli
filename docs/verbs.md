@@ -207,7 +207,9 @@ server installed by `install mcp` over stdio so an MCP client can launch it with
 its own config.
 
 The boundary against `execute`: `execute` initiates work that yields a run or result;
-`serve` yields neither, it just stays up.
+`serve` yields neither, it just stays up. The boundary against [`wrap`](#wrap): `serve` is a
+noun-addressed Harness component with its own auth handling, while `wrap` is an env translator
+for an arbitrary third-party tool.
 
 A server speaking a protocol on stdout (as MCP does) must not have the CLI's own output mixed
 into it: everything the command says before handing over goes to stderr or the error return.
