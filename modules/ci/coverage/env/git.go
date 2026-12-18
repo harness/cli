@@ -152,7 +152,12 @@ func ChangedLines(baseRev, headRev string) (map[string]map[uint32]bool, error) {
 	// Two-dot ("git diff baseRev") would compare the working tree to baseRev directly,
 	// picking up all commits on baseRev not yet merged into the current branch.
 	hlog.Debug("running git diff", "base", baseRev, "head", headRev)
-	cmd := exec.CommandContext(ctx, "git", "diff", "--unified=0", baseRev+"..."+headRev)
+	// The flags pin the output parseDiff reads, whatever the user's git config says.
+	cmd := exec.CommandContext(ctx, "git",
+		"-c", "core.quotePath=false", "-c", "diff.relative=false",
+		"diff", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--src-prefix=a/", "--dst-prefix=b/", "--unified=0",
+		baseRev+"..."+headRev)
 
 	out, err := cmd.Output()
 	if err != nil {
@@ -179,12 +184,10 @@ func parseDiff(diffOutput string) (map[string]map[uint32]bool, error) {
 			currentFile = ""
 			inHeader = true
 		case inHeader && strings.HasPrefix(line, "+++ "):
-			currentFile = strings.TrimPrefix(line, "+++ ")
-			if currentFile == "/dev/null" {
-				currentFile = ""
+			currentFile = newSidePath(line)
+			if currentFile == "" {
 				continue
 			}
-			currentFile = strings.TrimPrefix(currentFile, "b/")
 			if result[currentFile] == nil {
 				result[currentFile] = make(map[uint32]bool)
 			}
@@ -204,6 +207,21 @@ func parseDiff(diffOutput string) (map[string]map[uint32]bool, error) {
 	}
 
 	return result, nil
+}
+
+// newSidePath returns the path of a "+++ " header, or "" for /dev/null. Git adds a
+// trailing tab to a path with a space, and C-quotes a path with special characters.
+func newSidePath(header string) string {
+	p := strings.TrimSuffix(strings.TrimPrefix(header, "+++ "), "\t")
+	if strings.HasPrefix(p, `"`) {
+		if unquoted, err := strconv.Unquote(p); err == nil {
+			p = unquoted
+		}
+	}
+	if p == "/dev/null" {
+		return ""
+	}
+	return strings.TrimPrefix(p, "b/")
 }
 
 // parseHunkNewRange reads the "+start[,count]" range of "@@ -a,b +start,count @@". Count defaults to 1.

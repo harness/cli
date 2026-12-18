@@ -1,6 +1,14 @@
 {
   "full": {
     "format": "parquet-bitmap",
+    "columns": [
+      "repo_ref",
+      "unit_key",
+      "file_path",
+      "hit_lines.list.element",
+      "partial_lines.list.element",
+      "executable_lines.list.element"
+    ],
     "skipped_keys": [
       "key-c"
     ],
@@ -114,6 +122,14 @@
   },
   "full_excluded": {
     "format": "parquet-bitmap",
+    "columns": [
+      "repo_ref",
+      "unit_key",
+      "file_path",
+      "hit_lines.list.element",
+      "partial_lines.list.element",
+      "executable_lines.list.element"
+    ],
     "skipped_keys": [
       "key-c"
     ],
@@ -204,6 +220,14 @@
   },
   "patch": {
     "format": "parquet-bitmap",
+    "columns": [
+      "repo_ref",
+      "unit_key",
+      "file_path",
+      "hit_lines.list.element",
+      "partial_lines.list.element",
+      "executable_lines.list.element"
+    ],
     "skipped_keys": [
       "key-c"
     ],
@@ -317,6 +341,14 @@
   },
   "patch_excluded": {
     "format": "parquet-bitmap",
+    "columns": [
+      "repo_ref",
+      "unit_key",
+      "file_path",
+      "hit_lines.list.element",
+      "partial_lines.list.element",
+      "executable_lines.list.element"
+    ],
     "skipped_keys": [
       "key-c"
     ],

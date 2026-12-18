@@ -1,6 +1,13 @@
 {
   "full": {
     "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
     "paths": {
       "exact": 2,
       "suffix": 0,
@@ -41,6 +48,13 @@
   },
   "full_excluded": {
     "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
     "paths": {
       "exact": 2,
       "suffix": 0,
@@ -71,6 +85,13 @@
   },
   "patch": {
     "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
     "paths": {
       "exact": 2,
       "suffix": 0,
@@ -107,6 +128,13 @@
   },
   "patch_excluded": {
     "format": "parquet",
+    "columns": [
+      "repo_ref",
+      "file_path",
+      "line_number",
+      "line_type",
+      "diff"
+    ],
     "paths": {
       "exact": 2,
       "suffix": 0,

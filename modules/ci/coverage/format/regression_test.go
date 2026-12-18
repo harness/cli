@@ -87,11 +87,12 @@ var regressionModes = []struct {
 	{"patch_excluded", true, regressionExcludes},
 }
 
-// regressionSnapshot is one Write call, decoded. It does not reuse the
-// parquet structs, so a renamed column shows as a value change.
+// regressionSnapshot is one Write call, decoded. Columns comes from the file schema, not
+// the struct tags the decoder uses, so a renamed column changes the golden.
 type regressionSnapshot struct {
 	Error       string              `json:"error,omitempty"`
 	Format      string              `json:"format,omitempty"`
+	Columns     []string            `json:"columns,omitempty"`
 	SkippedKeys []string            `json:"skipped_keys,omitempty"`
 	DiffByFile  map[string][]uint32 `json:"diff_by_file,omitempty"`
 	Paths       regressionPaths     `json:"paths"`
@@ -126,7 +127,6 @@ type regressionUnit struct {
 	Executable []uint32 `json:"executable"`
 }
 
-// TestCoverageRegression changes the working directory, so it must not run in parallel.
 func TestCoverageRegression(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
@@ -174,6 +174,13 @@ func encodeRegressionSnapshot(t *testing.T, format string, report []byte, opts [
 	snapshot.DiffByFile = result.DiffByFile
 
 	data := bytes.NewReader(buf.Bytes())
+	file, err := parquet.OpenFile(data, data.Size())
+	if err != nil {
+		t.Fatalf("open parquet output: %v", err)
+	}
+	for _, path := range file.Schema().Columns() {
+		snapshot.Columns = append(snapshot.Columns, strings.Join(path, "."))
+	}
 	switch result.Format {
 	case formatParquet:
 		records, err := readRegressionLineRecords(data)

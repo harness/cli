@@ -17,5 +17,5 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("GIT_CONFIG_NOSYSTEM", "1"); err != nil {
 		panic(err)
 	}
-	os.Exit(m.Run())
+	m.Run()
 }
