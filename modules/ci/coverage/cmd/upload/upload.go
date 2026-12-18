@@ -28,7 +28,6 @@ import (
 	"github.com/harness/cli/v3/pkg/hlog"
 )
 
-// maxConcurrentUploads caps how many coverage files are encoded and uploaded at once.
 const maxConcurrentUploads = 4
 
 var errCoverageExecutionIDMandatory = errors.New("execution ID is mandatory")
@@ -361,22 +360,19 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 	return errGroup.Wait()
 }
 
-// resolveUploadGitState fetches the base, finds the merge base, and computes
-// the changed lines once, before files are processed in parallel. A diff
-// failure is fatal only with --patch; otherwise the upload goes on without diff tracking.
+// resolveUploadGitState finds the merge base and computes the changed lines once,
+// before files are processed in parallel. The base is fetched only when commit
+// before is not set. A diff failure is fatal only with --patch; otherwise the
+// upload goes on without diff tracking.
 func resolveUploadGitState(params *uploadParams) (uploadGitState, error) {
-	baseRef := ""
-	if params.base != "" {
-		baseRef = env.EnsureRefFetched(params.base)
-	}
-
 	var state uploadGitState
 	var diffBase string
 	switch {
 	case params.commitBefore != "":
 		state.mergeBaseSHA = params.commitBefore
 		diffBase = params.commitBefore
-	case baseRef != "":
+	case params.base != "":
+		baseRef := env.EnsureRefFetched(params.base)
 		diffBase = baseRef
 		if params.branch != "" && params.base != params.branch {
 			mergeBase, err := env.GetMergeBase(baseRef, params.branch)

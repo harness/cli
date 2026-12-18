@@ -92,7 +92,7 @@ func WithChangedLines(lines map[string]map[uint32]bool) WriteOption {
 
 // WithPatch enables patch coverage mode, which only includes coverage
 // data for lines that are part of the diff. When enabled, lines not in the
-// diff are excluded from the output. Requires WithDiff to be set.
+// diff are excluded from the output. Requires WithDiff or WithChangedLines.
 func WithPatch(v bool) WriteOption {
 	return func(o *writeOptions) {
 		o.patch = v

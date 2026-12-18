@@ -400,6 +400,26 @@ func TestCoverageResolveUploadGitState(t *testing.T) {
 	}
 }
 
+// origin is the repo itself, so a fetch of origin/main would succeed and leave its ref behind.
+func TestCoverageResolveUploadGitState_CommitBeforeSkipsFetch(t *testing.T) {
+	baseSHA, headSHA := withGitHistory(t)
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "remote", "add", "origin", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v\n%s", err, out)
+	}
+
+	params := uploadParams{base: "origin/main", branch: "feature", commitBefore: baseSHA, commitID: headSHA}
+	if _, err := resolveUploadGitState(&params); err != nil {
+		t.Fatalf("resolveUploadGitState() error = %v", err)
+	}
+	if exec.Command("git", "rev-parse", "--verify", "-q", "refs/remotes/origin/main").Run() == nil {
+		t.Fatal("origin/main was fetched although commit before is set")
+	}
+}
+
 func uploadTestCoverageFile(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "coverage.out")
