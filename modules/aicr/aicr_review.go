@@ -325,9 +325,6 @@ func WriteReview(w io.Writer, m map[string]any, detailed bool) {
 					fmt.Fprintf(w, "    %s\n", line)
 				}
 			}
-			if key := str(f["key"]); key != "" {
-				fmt.Fprintf(w, "    key: %s\n", key)
-			}
 		}
 		if t, _ := m["truncated"].(bool); t {
 			fmt.Fprintf(w, "  Showing the first %d of %s findings; list the rest with `harness list aicr_finding %s/%s`\n",
