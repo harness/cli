@@ -541,7 +541,7 @@ func getPresignedURL(
 	}
 
 	accountID := params.accountID
-	raw, _, err := client.New(ctx).DoRequest(client.Request{
+	raw, _, err := client.New(ctx).DoRequest(covclient.WithRequestID(client.Request{
 		Method: "POST",
 		Path:   uploadPath(accountID),
 		QueryParams: map[string]string{
@@ -550,7 +550,7 @@ func getPresignedURL(
 		},
 		Body:        req,
 		NoAccountID: true,
-	})
+	}))
 	if err != nil {
 		return signURLResponse{}, err
 	}
@@ -584,7 +584,7 @@ func putReportBytes(ctx context.Context, location string, data []byte) error {
 }
 
 func completeReport(ctx *cmdctx.Ctx, accountID, externalID string) error {
-	_, _, err := client.New(ctx).DoRequest(client.Request{
+	_, _, err := client.New(ctx).DoRequest(covclient.WithRequestID(client.Request{
 		Method: "PUT",
 		Path:   completePath(accountID, externalID),
 		QueryParams: map[string]string{
@@ -592,7 +592,7 @@ func completeReport(ctx *cmdctx.Ctx, accountID, externalID string) error {
 			"accountId": accountID,
 		},
 		NoAccountID: true,
-	})
+	}))
 	return err
 }
 
