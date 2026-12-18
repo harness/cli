@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/spec"
 )
 
@@ -23,7 +24,7 @@ func verbGerund(verb string) string {
 // runConfirmGate enforces the confirmation prompt for delete commands.
 // It returns an error if the user declines or input cannot be read.
 // It is a no-op when mode is ConfirmNone or force is true.
-func runConfirmGate(mode string, verb string, noun string, id string, isTTY bool, force bool) error {
+func runConfirmGate(mode string, verb string, noun string, id string, scope string, isTTY bool, force bool) error {
 	if mode == spec.ConfirmNone {
 		return nil
 	}
@@ -38,7 +39,7 @@ func runConfirmGate(mode string, verb string, noun string, id string, isTTY bool
 
 	switch mode {
 	case spec.ConfirmPrompt:
-		fmt.Fprintf(os.Stderr, "%s %q — are you sure? [y/N]: ", gerund, id)
+		fmt.Fprintf(os.Stderr, "%s %s - are you sure? [y/N]: ", gerund, confirmTarget(id, scope))
 		line, err := readLine()
 		fmt.Fprintln(os.Stderr)
 		if err != nil {
@@ -61,6 +62,33 @@ func runConfirmGate(mode string, verb string, noun string, id string, isTTY bool
 	}
 
 	return nil
+}
+
+func confirmationScope(ctx *cmdctx.Ctx) string {
+	environment := cmdctx.GetString(ctx.FlagValues, "env")
+	if environment == "" {
+		return ""
+	}
+	parts := []string{fmt.Sprintf("environment %q", environment)}
+	if ctx.Auth != nil {
+		if ctx.Auth.ProjectID != "" {
+			parts = append([]string{fmt.Sprintf("project %q", ctx.Auth.ProjectID)}, parts...)
+		}
+		if ctx.Auth.OrgID != "" {
+			parts = append([]string{fmt.Sprintf("org %q", ctx.Auth.OrgID)}, parts...)
+		}
+		if ctx.Auth.AccountID != "" {
+			parts = append([]string{fmt.Sprintf("account %q", ctx.Auth.AccountID)}, parts...)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func confirmTarget(id, scope string) string {
+	if scope != "" {
+		return fmt.Sprintf("%q in %s", id, scope)
+	}
+	return fmt.Sprintf("%q", id)
 }
 
 func confirmYes(answer string) bool {
