@@ -57,7 +57,7 @@ with a single consistent grammar.
 - **Interactive when you want, headless when you don't** — TUI wizards for onboarding and picking, non-interactive flags for CI, and `HARNESS_API_KEY` for zero-config env-var auth.
 - **Live log streaming** — follow pipeline executions with real-time SSE-based log tailing; `get execution_log --ui` opens an interactive log viewer with step navigation and back (`b`).
 - **Interactive TUI (`--ui`)** — browse paginated lists, drill into PRs (details → conversation → checks → logs), and pick resources without memorizing IDs. Browser-like back navigation and link replay.
-- **Harness Code, end to end** — clone repos (`pull repository`), review PRs (`list pr:review_pending`, `execute pr:review`), merge/label/comment, configure AI code review (`update aicr_setting`, `update aicr_repository:enable`), and read AI review output (`get aicr_review`, `list aicr_finding`, `get pr:conversation`).
+- **Harness Code & AI Code Review, end to end** — clone repos (`pull repository`), review PRs (`list pr:review_pending`, `execute pr:review`), merge/label/comment, and manage AI Code Review (`aicr` module: `get aicr_review`, `list aicr_finding`, `update aicr_setting`, `update aicr_repository:enable`).
 - **GitOps & load testing** — manage Argo CD agents, applications, clusters, and ApplicationSets; run JMeter/Locust/k6 load tests with `--follow` streaming.
 - **Cost, supply chain & security** — explore cost perspectives, budgets, anomalies and savings recommendations (`ccm`), SBOMs and component risk (`scs`), and security issues and exemptions (`sto`).
 - **CI step helpers & Test Intelligence** — annotations, coverage gates, and pipeline artifacts (`ci`), plus the `ti` plugin for smart test execution, flaky/quarantine management, and test reports — the `harness` replacement for `hcli`.
@@ -399,6 +399,7 @@ Jump straight to a module reference:
 | [Pipelines / CI · CD](#module-pipeline) |
 | [CD (Deployment)](#module-cd) |
 | [Code (Repositories & Pull Requests)](#module-code) |
+| [AI Code Review (`aicr`)](#module-aicr) |
 | [Artifact Registry (`har`) — external module](#module-har) |
 | [Infrastructure as Code Management (`iacm`)](#module-iacm) |
 | [GitOps (`gitops`)](#module-gitops) |
@@ -555,16 +556,8 @@ CD nouns are multi-level: pass `--level account|org|project` (with `--org` / `--
 | `pr_suggested_reviewer` |  ✓   |     |        |        |        |         |      |
 | `pr_suggested_label`    |  ✓   |     |        |        |        |         |      |
 | `repo_settings:general` |      |  ✓  |        |        |        |         |      |
-| `aicr_review`           |  ✓   |  ✓  |        |        |        |    ✓    |      |
-| `aicr_finding`          |  ✓   |     |        |   ✓    |        |         |      |
-| `aicr_run`              |  ✓   |  ✓  |        |        |        |         |      |
-| `aicr_repository`       |  ✓   |     |        |   ✓    |        |         |      |
-| `aicr_setting`          |      |  ✓  |        |   ✓    |        |         |      |
-| `aicr_gate`             |      |  ✓  |        |   ✓    |        |         |      |
-| `aicr_rule`             |  ✓   |  ✓  |   S    |   S    |        |         |      |
-| `aicr_convention`       |  ✓   |  ✓  |   S    |   S    |        |         |      |
 
-`get pr` renders a rich PR summary, including an AI Review section when a review exists; add `--ui` to browse details, conversation, checks, and logs interactively.
+`get pr` renders a rich PR summary, including a compact AI Review section when a review exists; add `--ui` to browse details, conversation, checks, and logs interactively.
 
 **Review workflow** — list PRs awaiting your review, submit a decision, and inspect CI checks:
 
@@ -576,7 +569,32 @@ harness get pr_check:log <repo>/<pr>/<check-id>
 harness pull repository <repo_id> [<dest-dir>]   # clone to a local directory
 ```
 
-**AI code review** — read and manage Harness Code's AI review of pull requests. Repo ids are full paths, `<account>/<org>/<project>/<repo>`, followed by `/<pr>` (or `/<run_id>` for runs). A **review** is the per-PR summary (verdict, criteria, overview); a **run** is one execution of the reviewer on one commit, and a PR can have many. Findings come from the latest successful run, which may be older than the PR head. Custom rules (`aicr_rule`) replace the removed success criteria. Settings, gates, rules and conventions inherit from space to repository; reads show the effective values and where each came from. Disabling a repository keeps its config, rules and history; enabling recreates the triggers.
+**PR review helpers**:
+
+```sh
+harness get pr:review_group <repo>/<pr>         # findings bucketed by risk group
+harness get pr:conversation <repo>/<pr>         # full conversation thread view
+harness list pr_suggested_reviewer <repo>/<pr>  # AI-suggested reviewers
+harness list pr_suggested_label <repo>/<pr>     # AI-suggested labels
+```
+
+
+<a id="module-aicr"></a>
+
+### AI Code Review (`aicr`)
+
+Read and manage Harness AI Code Review across Harness Code and connected external repositories. Repo ids are full paths, `<account>/<org>/<project>/<repo>`, followed by `/<pr>` (or `/<run_id>` for runs). A **review** is the per-PR summary (verdict, criteria, findings, overview); a **run** is one execution of the reviewer on one commit, and a PR can have many. Findings come from the latest successful run, which may be older than the PR head. Custom rules (`aicr_rule`) replace the removed success criteria. Settings, gates, rules and conventions inherit from space to repository; reads show the effective values and where each came from. Disabling a repository keeps its config, rules and history; enabling recreates the triggers.
+
+| Noun              | list | get | create | update | delete | execute |
+| ----------------- | :--: | :-: | :----: | :----: | :----: | :-----: |
+| `aicr_review`     |  ✓   |  ✓  |        |        |        |    ✓    |
+| `aicr_finding`    |  ✓   |     |        |   ✓    |        |         |
+| `aicr_run`        |  ✓   |  ✓  |        |        |        |         |
+| `aicr_repository` |  ✓   |     |        |   ✓    |        |         |
+| `aicr_setting`    |      |  ✓  |        |   ✓    |        |         |
+| `aicr_gate`       |      |  ✓  |        |   ✓    |        |         |
+| `aicr_rule`       |  ✓   |  ✓  |   S    |   S    |        |         |
+| `aicr_convention` |  ✓   |  ✓  |   S    |   S    |        |         |
 
 ```sh
 # Reviews and status
@@ -619,15 +637,6 @@ harness create aicr_convention --repo <account>/<org>/<project>/<repo> --set tit
 
 # Print any write's request without sending it
 harness update aicr_setting --on-push false --preview-request
-```
-
-**PR review helpers**:
-
-```sh
-harness get pr:review_group <repo>/<pr>         # findings bucketed by risk group
-harness get pr:conversation <repo>/<pr>         # full conversation thread view
-harness list pr_suggested_reviewer <repo>/<pr>  # AI-suggested reviewers
-harness list pr_suggested_label <repo>/<pr>     # AI-suggested labels
 ```
 
 

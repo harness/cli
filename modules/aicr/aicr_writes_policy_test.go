@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package code
+package aicr
 
 import (
 	"encoding/json"
@@ -76,6 +76,7 @@ func TestUpdateSetting_Rejections(t *testing.T) {
 		{"repo connector", map[string]any{"repo": "acct/org/proj/repo", "connector": "account.x"}, "--connector apply to a space"},
 		{"repo mcp", map[string]any{"repo": "acct/org/proj/repo", "set-mcp-server": []string{"a=b"}}, "--set-mcp-server apply to a space"},
 		{"tools for unknown server", map[string]any{"mcp-tools": []string{"nope=a"}}, "not configured"},
+		{"set and remove same server", map[string]any{"set-mcp-server": []string{"s1=account.x"}, "remove-mcp-server": []string{"s1"}}, `MCP server "s1" is both set and removed`},
 		{"repo without own row", map[string]any{"repo": "acct/org/proj/repo", "drafts": "true"}, "AI code review is not enabled for acct/org/proj/repo"},
 		{"dot segment", map[string]any{"repo": "acct/../repo", "drafts": "true"}, "invalid repo_path"},
 	}

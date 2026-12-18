@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package code
+package aicr
 
 import (
 	"errors"
@@ -40,7 +40,7 @@ const (
 	aicrIDsValidatorID            = "aicr_ids_validator"
 )
 
-func registerAICR(reg registry.ModuleRegistrar) {
+func ModuleInit(reg registry.ModuleRegistrar) {
 	registerAICRRepoWrites(reg)
 	reg.RegisterFetchFn(aicrReviewFetchFnID, projectedFetchFn(projectReviewRow, nil))
 	reg.RegisterFetchFn(aicrFindingFetchFnID, projectedFetchFn(projectFinding, warnWhenNoSuccessfulReview))
@@ -72,7 +72,7 @@ type repoPath struct {
 
 var (
 	errNoRepository = errors.New("no repository")
-	errNoPR         = errors.New("no PR")
+	ErrNoPR         = errors.New("no PR")
 )
 
 func splitRepoPath(p string) (repoPath, error) {

@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package code
+package aicr
 
 import (
 	"encoding/json"
@@ -106,7 +106,7 @@ func TestProjections_ExposePrincipalNameOnly(t *testing.T) {
 }
 
 func TestFindingTotalExpr(t *testing.T) {
-	loadCodeSpec(t)
+	loadAICRSpec(t)
 	raw := map[string]any{"counts": map[string]any{"total": 10.0, "critical": 2.0, "major": 3.0, "minor": 5.0}}
 	cases := []struct {
 		severity []any
@@ -133,7 +133,7 @@ func TestFindingTotalExpr(t *testing.T) {
 }
 
 func TestAICRFieldExprs(t *testing.T) {
-	loadCodeSpec(t)
+	loadAICRSpec(t)
 	exprOf := func(noun, id string) string {
 		n := specResolver{}.GetNoun(noun)
 		for _, f := range n.Fields {
@@ -325,7 +325,7 @@ func TestSameLeafInDifferentProjects(t *testing.T) {
 }
 
 func TestListRunsAndStatusCheckRepoOnlyWhenEmpty(t *testing.T) {
-	loadCodeSpec(t)
+	loadAICRSpec(t)
 	ids := map[string]string{"repo_path": "acc/org/proj/repo", "pr_number": "7"}
 	ep := specResolver{}.GetSpec("list", "aicr_run").Endpoint
 	cases := map[string]struct {

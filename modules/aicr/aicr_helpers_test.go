@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package code
+package aicr
 
 import (
 	"context"
@@ -113,7 +113,7 @@ var (
 )
 
 // specResolver answers spec, noun, field-type and validator lookups for real endpoints.
-type specResolver struct{ noopResolver }
+type specResolver struct{ cmdctx.Resolver }
 
 func (specResolver) GetSpec(verb, noun string) *spec.CommandSpec {
 	for i := range loadedSpec.Commands {
@@ -142,6 +142,9 @@ func (specResolver) ResolveEndpointValidator(id string) cmdctx.EndpointValidator
 	return nil
 }
 
+func (specResolver) ResolveTextFormatter(string) cmdctx.TextFormatterFn { return nil }
+func (specResolver) ResolveBodyTransformFn(string) cmdctx.BodyTransformFn { return nil }
+
 func (specResolver) GetNoun(noun string) *spec.NounDef {
 	for i := range loadedSpec.Nouns {
 		if loadedSpec.Nouns[i].Noun == noun {
@@ -151,10 +154,10 @@ func (specResolver) GetNoun(noun string) *spec.NounDef {
 	return nil
 }
 
-func loadCodeSpec(t *testing.T) {
+func loadAICRSpec(t *testing.T) {
 	t.Helper()
 	specOnce.Do(func() {
-		data, err := spec.Read("code.spec.yaml")
+		data, err := spec.Read("aicr.spec.yaml")
 		if err == nil {
 			err = yaml.Unmarshal(data, &loadedSpec)
 		}
@@ -167,7 +170,7 @@ func loadCodeSpec(t *testing.T) {
 
 func testCtx(t *testing.T, f *fakeAICR, ids map[string]string, flags map[string]any) *cmdctx.Ctx {
 	t.Helper()
-	loadCodeSpec(t)
+	loadAICRSpec(t)
 	ctx := &cmdctx.Ctx{
 		Context:       context.Background(),
 		Auth:          &auth.ResolvedAuth{AuthType: auth.AuthTypePAT, APIUrl: f.URL, AccountID: "acct", PATToken: "t"},

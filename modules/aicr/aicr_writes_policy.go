@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package code
+package aicr
 
 import (
 	"errors"
@@ -47,7 +47,7 @@ func registerAICRPolicyWrites(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow(updateAICRConventionWorkflowID, updatePolicyWorkflow(aicrConventions))
 }
 
-func aicrScope(ctx *cmdctx.Ctx) string {
+func Scope(ctx *cmdctx.Ctx) string {
 	a := ctx.ScopedAuth()
 	var parts []string
 	for _, p := range []string{a.AccountID, a.OrgID, a.ProjectID} {
@@ -192,6 +192,11 @@ func parseSettingsChange(ctx *cmdctx.Ctx) (settingsChange, error) {
 		ch.serverTools[name] = tools
 	}
 	ch.rmServers = cmdctx.GetStringSlice(fv, "remove-mcp-server")
+	for _, name := range ch.rmServers {
+		if _, both := ch.setServers[name]; both {
+			return ch, fmt.Errorf("MCP server %q is both set and removed", name)
+		}
+	}
 	for _, raw := range cmdctx.GetStringSlice(fv, "add-path") {
 		p, err := parseAICRPath("add-path", raw)
 		if err != nil {
@@ -360,7 +365,7 @@ func updateAICRSetting(ctx *cmdctx.Ctx) (any, error) {
 		return nil, err
 	}
 	var rp *repoPath
-	scope := aicrScope(ctx)
+	scope := Scope(ctx)
 	if repo := cmdctx.GetString(ctx.FlagValues, "repo"); repo != "" {
 		parsed, err := splitRepoPath(repo)
 		if err != nil {
@@ -441,7 +446,7 @@ func aicrGateRequest(ctx *cmdctx.Ctx) (map[string]string, map[string]any, error)
 
 	repo := cmdctx.GetString(fv, "repo")
 	if repo == "" {
-		return map[string]string{"space_path": aicrScope(ctx)}, body, nil
+		return map[string]string{"space_path": Scope(ctx)}, body, nil
 	}
 	id, err := repoConfigIDFor(ctx, repo)
 	if err != nil {
@@ -585,7 +590,7 @@ func updatePolicyWorkflow(kind policyKind) registry.WorkflowFn {
 			return err
 		}
 		repo := cmdctx.GetString(ctx.FlagValues, "repo")
-		scope := aicrScope(ctx)
+		scope := Scope(ctx)
 		qp := map[string]string{}
 		var repoConfigID int64
 		if repo != "" {

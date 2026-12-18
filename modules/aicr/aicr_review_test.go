@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package code
+package aicr
 
 import (
 	"errors"
@@ -16,7 +16,7 @@ const (
 func runReview(t *testing.T, routes map[string]reply) (*fakeAICR, map[string]any, error) {
 	t.Helper()
 	f := newFake(t, routes)
-	out, err := fetchAICRReview(testCtx(t, f, nil, nil), "acc/org/proj/repo", "7")
+	out, err := FetchReview(testCtx(t, f, nil, nil), "acc/org/proj/repo", "7")
 	return f, out, err
 }
 
@@ -76,7 +76,7 @@ func TestFetchAICRReview(t *testing.T) {
 
 	t.Run("review 404 is fatal and makes no further request", func(t *testing.T) {
 		f, _, err := runReview(t, map[string]reply{prRoutePrefix + "review": resp(404, `{}`)})
-		if !errors.Is(err, errNoPR) || err.Error() != "no PR 7 in acc/org/proj/repo, or repo not found" || len(f.reqs) != 1 {
+		if !errors.Is(err, ErrNoPR) || err.Error() != "no PR 7 in acc/org/proj/repo, or repo not found" || len(f.reqs) != 1 {
 			t.Fatalf("err=%v requests=%d", err, len(f.reqs))
 		}
 	})

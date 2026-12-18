@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package code
+package aicr
 
 import (
 	"net/http"
@@ -122,6 +122,11 @@ func TestValidateDismissInput_NoteBytes(t *testing.T) {
 	}
 	if _, _, err := validateDismissInput("k", "bogus", ""); err == nil {
 		t.Error("bad reason accepted")
+	}
+	for _, bad := range []string{".", "..", " .. "} {
+		if _, err := validateFindingKey(bad); err == nil {
+			t.Errorf("dot key %q accepted", bad)
+		}
 	}
 }
 

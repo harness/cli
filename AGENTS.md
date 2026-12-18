@@ -265,6 +265,7 @@ Do not add tests for mechanical pass-through or framework guarantees (e.g. Cobra
 
 | File | Commands |
 |------|---------|
+| `aicr.spec.yaml` | list/get/execute aicr_review; list/update aicr_finding; list/get aicr_run; list/update aicr_repository; get/update aicr_setting, aicr_gate; list/get/create/update aicr_rule, aicr_convention |
 | `aievals.spec.yaml` | list/get/create/delete for eval_dataset, evaluation, eval_run, eval_metric, eval_metric_set, eval_target, eval_suite; execute evaluation:run, execute eval_suite:run |
 | `code.spec.yaml` | list/get/create/update/delete repository; list/get/create/update/execute pr (pr:merge, pr:close); list/get/create/delete branch; list/get commit; list/create/delete tag; list pr_activity |
 | `kg.spec.yaml` | list/get kg:type; list kg:queryable_type, kg:related_type, kg:connection; execute hql:grammar, hql:validate, hql:run, hql:explain |

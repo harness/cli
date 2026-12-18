@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/harness/cli/v3/modules/aicr"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/console"
 	"github.com/harness/cli/v3/pkg/exprenv"
@@ -69,12 +70,12 @@ func fetchPRAICRReview(ctx *cmdctx.Ctx) map[string]any {
 		return nil
 	}
 	repo := parts[0]
-	if scope := aicrScope(ctx); scope != "" {
+	if scope := aicr.Scope(ctx); scope != "" {
 		repo = scope + "/" + repo
 	}
-	review, err := fetchAICRReview(ctx, repo, parts[1])
+	review, err := aicr.FetchReview(ctx, repo, parts[1])
 	if err != nil {
-		if errors.Is(err, errNoPR) {
+		if errors.Is(err, aicr.ErrNoPR) {
 			return nil
 		}
 		hlog.Warn("AI review fetch failed, omitting it from get pr", "err", err)
@@ -85,7 +86,7 @@ func fetchPRAICRReview(ctx *cmdctx.Ctx) map[string]any {
 
 // renderPR prints "get pr" in parts: labeled fields, description, comments summary,
 // AI review, footer.
-func renderPR(ctx *cmdctx.Ctx, baseSpec *spec.CommandSpec, pr any, activityData any, aicr map[string]any) error {
+func renderPR(ctx *cmdctx.Ctx, baseSpec *spec.CommandSpec, pr any, activityData any, aicrReview map[string]any) error {
 	w, err := format.OpenWriter(ctx.FormatFlags.OutFile)
 	if err != nil {
 		return err
@@ -107,10 +108,10 @@ func renderPR(ctx *cmdctx.Ctx, baseSpec *spec.CommandSpec, pr any, activityData 
 		renderCommentsSummary(w, activities, time.Now(), "harness list pr_comment "+ctx.Id)
 	}
 
-	if aicr != nil {
+	if aicrReview != nil {
 		fmt.Fprintln(w)
 		printDivider(w, "AI Review")
-		writeAICRReview(w, aicr, false)
+		aicr.WriteReview(w, aicrReview, false)
 		fmt.Fprintln(w)
 	}
 

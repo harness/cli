@@ -37,5 +37,4 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterTextFormatter(reviewGroupTextFormatterID, reviewGroupTextFormatter)
 	reg.RegisterTextFormatter(prConversationTextFormatterID, prConversationTextFormatter)
 	reg.RegisterTextFormatter(prTextFormatterID, prTextFormatter)
-	registerAICR(reg)
 }

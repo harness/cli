@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package code
+package aicr
 
 import (
 	"errors"
@@ -29,7 +29,7 @@ func aicrPRPath(pr, leaf string) string {
 	return "/gateway/aicr/api/v1/pullreqs/" + pr + "/" + leaf
 }
 
-func fetchAICRReview(ctx *cmdctx.Ctx, repo, pr string) (map[string]any, error) {
+func FetchReview(ctx *cmdctx.Ctx, repo, pr string) (map[string]any, error) {
 	if _, err := splitRepoPath(repo); err != nil {
 		return nil, err
 	}
@@ -42,7 +42,7 @@ func fetchAICRReview(ctx *cmdctx.Ctx, repo, pr string) (map[string]any, error) {
 
 	rawReview, _, err := c.Get(aicrPRPath(pr, "review"), query)
 	if isNotFound(err) {
-		return nil, fmt.Errorf("%w %s in %s, or repo not found", errNoPR, pr, repo)
+		return nil, fmt.Errorf("%w %s in %s, or repo not found", ErrNoPR, pr, repo)
 	}
 	if err != nil {
 		return nil, err
@@ -166,7 +166,7 @@ func getAICRReviewWorkflow(ctx *cmdctx.Ctx) error {
 	if err := aicrIDsValidator(ctx, cmdctx.EndpointRequest{}); err != nil {
 		return err
 	}
-	review, err := fetchAICRReview(ctx, ctx.Ids["repo_path"], ctx.Ids["pr_number"])
+	review, err := FetchReview(ctx, ctx.Ids["repo_path"], ctx.Ids["pr_number"])
 	if err != nil {
 		return err
 	}
@@ -176,7 +176,7 @@ func getAICRReviewWorkflow(ctx *cmdctx.Ctx) error {
 func aicrReviewTextFormatter(w io.Writer, d cmdctx.DataAccessor) error {
 	m, _ := d.GetData().(map[string]any)
 	fmt.Fprintf(w, "\n%s  PR #%v\n", console.WithBold(str(m["repo_path"])), m["pr_number"])
-	writeAICRReview(w, m, true)
+	WriteReview(w, m, true)
 	return nil
 }
 
@@ -232,7 +232,7 @@ func findingDetailText(f map[string]any) string {
 	return ""
 }
 
-func writeAICRReview(w io.Writer, m map[string]any, detailed bool) {
+func WriteReview(w io.Writer, m map[string]any, detailed bool) {
 	if sha := str(m["source_sha"]); sha != "" {
 		fmt.Fprintf(w, "Criteria SHA (current head): %s\n", sha)
 	}

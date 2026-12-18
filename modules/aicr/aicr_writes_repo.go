@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package code
+package aicr
 
 import (
 	"errors"
@@ -210,11 +210,24 @@ func checkDisableResult(repo string, raw any) (confirmed bool, err error) {
 	return ok, nil
 }
 
-// validateDismissInput limits the note by bytes, as the backend does, not characters.
-func validateDismissInput(key, reason, note string) (string, string, error) {
+// validateFindingKey rejects empty and dot path segments so url.PathEscape cannot
+// produce a /../ traversal segment inside the finding URL.
+func validateFindingKey(key string) (string, error) {
 	key = strings.TrimSpace(key)
 	if key == "" {
-		return "", "", errors.New("--key must not be empty")
+		return "", errors.New("--key must not be empty")
+	}
+	if key == "." || key == ".." {
+		return "", fmt.Errorf("invalid --key %q: must not be . or ..", key)
+	}
+	return key, nil
+}
+
+// validateDismissInput limits the note by bytes, as the backend does, not characters.
+func validateDismissInput(key, reason, note string) (string, string, error) {
+	key, err := validateFindingKey(key)
+	if err != nil {
+		return "", "", err
 	}
 	if !slices.Contains(dismissReasons, reason) {
 		return "", "", fmt.Errorf("--reason must be one of %s, got %q", strings.Join(dismissReasons, ", "), reason)
@@ -258,9 +271,9 @@ func undoDismissAICRFindingWorkflow(ctx *cmdctx.Ctx) error {
 	if err != nil {
 		return err
 	}
-	key := strings.TrimSpace(cmdctx.GetString(ctx.FlagValues, "key"))
-	if key == "" {
-		return errors.New("--key must not be empty")
+	key, err := validateFindingKey(cmdctx.GetString(ctx.FlagValues, "key"))
+	if err != nil {
+		return err
 	}
 	_, _, err = client.New(ctx).Post(aicrFindingPath(pr, key, "undo"), map[string]string{"repo_path": repo}, nil)
 	if e := apiError(err); e != nil && e.Status == http.StatusNotFound && strings.Contains(strings.ToLower(e.Msg), "is not dismissed") {
