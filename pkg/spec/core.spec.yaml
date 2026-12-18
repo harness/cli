@@ -425,6 +425,37 @@ commands:
       - name: plugin-name
         description: Plugin to pick when a GitHub-ref release ships more than one plugin asset for the platform (uncommon)
 
+  - command: install mcp
+    verb: install
+    noun: mcp
+    short: Install the Harness MCP server
+    long: |
+      Install the Harness MCP server (the npm package harness-mcp-v2) into
+      ~/.harness/mcp, pinned to one resolved version. Requires Node.js 20 or newer
+      and npm on PATH. No Harness login is needed to install.
+
+      Version defaults to "latest". If the resolved version is already installed,
+      the command exits without installing unless --force is passed.
+
+      Examples:
+        harness install mcp                       # install latest
+        harness install mcp --version 3.2.45      # install a specific version
+        harness install mcp --force               # reinstall even if up to date
+        harness install mcp --check               # check the version without installing
+    no_auth: true
+    handler_type: workflow
+    workflow_id: install_mcp
+    no_id: true
+    flags:
+      - name: version
+        description: "Version to install (default: latest)"
+      - name: force
+        is_bool: true
+        description: Install even if the current version is already up to date
+      - name: check
+        is_bool: true
+        description: Check the version without installing
+
   - command: list module
     verb: list
     noun: module

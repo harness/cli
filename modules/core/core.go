@@ -30,6 +30,7 @@ const (
 	installCLIHandlerID       = "install_cli"
 	installModuleHandlerID    = "install_module"
 	installPluginHandlerID    = "install_plugin"
+	installMCPHandlerID       = "install_mcp"
 	listModulesFetchFnID      = "list_modules_fetch"
 	listPluginsFetchFnID      = "list_plugins_fetch"
 	getModuleHandlerID        = "get_module"
@@ -56,6 +57,7 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow(installCLIHandlerID, mgmt.InstallCLIHandler)
 	reg.RegisterWorkflow(installModuleHandlerID, mgmt.InstallModuleHandler)
 	reg.RegisterWorkflow(installPluginHandlerID, mgmt.InstallPluginHandler)
+	reg.RegisterWorkflow(installMCPHandlerID, mgmt.InstallMCPHandler)
 	reg.RegisterFetchFn(listModulesFetchFnID, mgmt.ListModulesFetchFn)
 	reg.RegisterFetchFn(listPluginsFetchFnID, mgmt.ListPluginsFetchFn)
 	reg.RegisterWorkflow(getModuleHandlerID, mgmt.GetModuleHandler)
