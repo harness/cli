@@ -15,3 +15,6 @@
 
 /modules/aievals/           shivakumar.ningappa@harness.io krishna.dunaka@harness.io himnish.jain@harness.io biswajit.nayak@harness.io tina.huang@harness.io benjamin.markines@harness.io sumit.khaitan@harness.io
 /pkg/spec/aievals.spec.yaml shivakumar.ningappa@harness.io krishna.dunaka@harness.io himnish.jain@harness.io biswajit.nayak@harness.io tina.huang@harness.io benjamin.markines@harness.io sumit.khaitan@harness.io
+
+/modules/ci/coverage/      abhishek.choudhary@harness.io tom.hu@harness.io
+/pkg/spec/ci.spec.yaml    abhishek.choudhary@harness.io tom.hu@harness.io
