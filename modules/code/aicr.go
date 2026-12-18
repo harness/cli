@@ -55,8 +55,8 @@ func registerAICR(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow(getAICRRunWorkflowID, projectedGetWorkflow("aicr_run", projectRun, nil))
 	reg.RegisterWorkflow(getAICRSettingWorkflowID, projectedGetWorkflow("aicr_setting", projectSetting, checkRepoWhenNoOwnRow))
 	reg.RegisterWorkflow(getAICRGateWorkflowID, projectedGetWorkflow("aicr_gate", projectGate, nil))
-	reg.RegisterWorkflow(getAICRRuleWorkflowID, getAICRRuleWorkflow)
-	reg.RegisterWorkflow(getAICRConventionWorkflowID, projectedGetWorkflow("aicr_convention", projectConvention, nil))
+	reg.RegisterWorkflow(getAICRRuleWorkflowID, getPolicyWorkflow(aicrRules))
+	reg.RegisterWorkflow(getAICRConventionWorkflowID, getPolicyWorkflow(aicrConventions))
 
 	reg.RegisterQueryParamsFn(aicrSettingQueryParamsFnID, aicrSettingQueryParamsFn)
 	reg.RegisterQueryParamsFn(aicrRepoConfigQueryParamsFnID, aicrRepoConfigQueryParamsFn)
@@ -222,7 +222,7 @@ func aicrIDsValidator(ctx *cmdctx.Ctx, _ cmdctx.EndpointRequest) error {
 		}
 	}
 	if n := ctx.Ids["pr_number"]; n != "" {
-		if _, err := strconv.ParseUint(n, 10, 64); err != nil {
+		if num, err := strconv.ParseUint(n, 10, 64); err != nil || num == 0 {
 			return fmt.Errorf("invalid PR number %q", n)
 		}
 	}
@@ -278,6 +278,10 @@ func projectedGetWorkflow(noun string, project func(any) any, check func(*cmdctx
 		if cs == nil || cs.Endpoint == nil {
 			return fmt.Errorf("get %s command spec not found", noun)
 		}
+		if cmdctx.GetBool(ctx.FlagValues, "list-fields") {
+			_, err := registry.RunEndpoint(ctx, cs.Endpoint)
+			return err
+		}
 		raw, err := registry.CallEndpoint(ctx, cs.Endpoint)
 		if err != nil {
 			return userError(err)
@@ -291,24 +295,80 @@ func projectedGetWorkflow(noun string, project func(any) any, check func(*cmdctx
 	}
 }
 
-// getAICRRuleWorkflow fills in inherited for a repo, since get by id omits it while list includes it.
-func getAICRRuleWorkflow(ctx *cmdctx.Ctx) error {
-	project := projectRule
-	if cmdctx.GetString(ctx.FlagValues, "repo") != "" {
-		project = projectRuleForRepo
-	}
-	return projectedGetWorkflow("aicr_rule", project, nil)(ctx)
+func isAncestorSpace(spacePath, candidate string) bool {
+	return candidate != "" && (spacePath == candidate || strings.HasPrefix(spacePath, candidate+"/"))
 }
 
-// get by id does not set inherited, so a space row read through a repo is marked here.
-func projectRuleForRepo(v any) any {
-	r := projectRule(v)
-	if m := mapOf(r); m != nil {
-		if _, ok := m["inherited"]; !ok {
-			m["inherited"] = mapOf(v)["space_config_id"] != nil
+// checkPolicyAppliesToRepo rejects rows belonging to another repo or unrelated space,
+// because GET /v1/{rules,conventions}/{id} ignores repo_path and space_path query params.
+func checkPolicyAppliesToRepo(kind policyKind, id string, row map[string]any, rp repoPath, repoConfigID int64) error {
+	rowRepoID, _ := row["repo_config_id"].(float64)
+	if rowRepoID > 0 {
+		if int64(rowRepoID) != repoConfigID {
+			return fmt.Errorf("%s %s does not apply to repository %s; it belongs to another repository", kind.label, id, rp.Full)
 		}
+		return nil
 	}
-	return r
+	if sp, _ := row["space_path"].(string); !isAncestorSpace(rp.SpacePath, sp) {
+		return fmt.Errorf("%s %s does not apply to repository %s; it belongs to space %s", kind.label, id, rp.Full, sp)
+	}
+	return nil
+}
+
+// projectPolicyForRepo fills in inherited when reading a single row through --repo,
+// since GET by id omits it while list includes it.
+func projectPolicyForRepo(project func(any) any) func(any) any {
+	return func(v any) any {
+		r := project(v)
+		if m := mapOf(r); m != nil {
+			if _, ok := m["inherited"]; !ok {
+				m["inherited"] = mapOf(v)["space_config_id"] != nil
+			}
+		}
+		return r
+	}
+}
+
+func getPolicyWorkflow(kind policyKind) registry.WorkflowFn {
+	return func(ctx *cmdctx.Ctx) error {
+		cs := ctx.Resolver.GetSpec("get", kind.noun)
+		if cs == nil || cs.Endpoint == nil {
+			return fmt.Errorf("get %s command spec not found", kind.noun)
+		}
+		if cmdctx.GetBool(ctx.FlagValues, "list-fields") {
+			_, err := registry.RunEndpoint(ctx, cs.Endpoint)
+			return err
+		}
+		if err := validatePolicyID(kind, ctx.Id); err != nil {
+			return err
+		}
+		project := kind.project
+		var check func(*cmdctx.Ctx, any) error
+		if repo := cmdctx.GetString(ctx.FlagValues, "repo"); repo != "" {
+			rp, err := splitRepoPath(repo)
+			if err != nil {
+				return err
+			}
+			repoConfigID, err := repoConfigIDFor(ctx, repo)
+			if err != nil {
+				return err
+			}
+			project = projectPolicyForRepo(kind.project)
+			check = func(_ *cmdctx.Ctx, raw any) error {
+				return checkPolicyAppliesToRepo(kind, ctx.Id, mapOf(raw), rp, repoConfigID)
+			}
+		}
+		raw, err := registry.CallEndpoint(ctx, cs.Endpoint)
+		if err != nil {
+			return userError(err)
+		}
+		if check != nil {
+			if err := check(ctx, raw); err != nil {
+				return err
+			}
+		}
+		return registry.RenderSingleItem(ctx, cs.Endpoint, integralNumbers(project(raw)))
+	}
 }
 
 // shortcut: copy of registry.integralFloatsToInts (unexported); drop when YAML number rendering is fixed in core.
@@ -371,7 +431,7 @@ func setPrincipalName(out, m map[string]any, key string) {
 	}
 }
 
-func pickServers(v any, keys ...string) map[string]any {
+func pickMap(v any, keys ...string) map[string]any {
 	out := map[string]any{}
 	for name, s := range mapOf(v) {
 		if sm, ok := s.(map[string]any); ok {
@@ -421,25 +481,10 @@ func projectRun(v any) any {
 	if !ok {
 		return nil
 	}
-	out := pick(m, "id", "repo_path", "status", "head_sha", "base_sha", "merge_base_sha", "diff_type", "from_ref", "from_run_id",
+	out := pick(m, "id", "status", "head_sha", "base_sha", "merge_base_sha", "diff_type",
 		"lines_changed", "languages", "error_message", "started", "finished", "created", "updated")
 	if stats, ok := m["stats"].(map[string]any); ok {
-		pub := make(map[string]any, len(stats))
-		for lang, s := range stats {
-			sm, ok := s.(map[string]any)
-			if !ok {
-				pub[lang] = deepCopy(s)
-				continue
-			}
-			c := make(map[string]any, len(sm))
-			for k, e := range sm {
-				if k != "usage" {
-					c[k] = deepCopy(e)
-				}
-			}
-			pub[lang] = c
-		}
-		out["stats"] = pub
+		out["stats"] = pickMap(stats, "status", "total")
 	}
 	return out
 }
@@ -449,8 +494,13 @@ func projectFinding(v any) any {
 	if !ok {
 		return nil
 	}
-	out := pick(m, "key", "status", "severity", "category", "source", "issue_code", "language", "path", "line_start", "line_end",
-		"column_start", "column_end", "title", "summary", "text", "fix")
+	out := pick(m, "key", "run_id", "status", "severity", "category", "source", "issue_code", "language", "path", "line_start", "line_end",
+		"column_start", "column_end", "title", "message", "summary", "text", "code_snippet", "fix", "is_duplicate", "created")
+	if md, ok := m["metadata"].(map[string]any); ok {
+		if loi, ok := md["locations_of_interest"]; ok && loi != nil {
+			out["locations_of_interest"] = deepCopy(loi)
+		}
+	}
 	if d, ok := m["dismissal"].(map[string]any); ok {
 		dm := pick(d, "reason", "note", "dismissed")
 		setPrincipalName(dm, d, "dismissed_by")
@@ -479,7 +529,7 @@ func projectSetting(v any) any {
 		return pick(p, "pattern", "type", "source", "scope")
 	})
 	if servers, ok := m["mcp_servers"]; ok {
-		out["mcp_servers"] = pickServers(servers, "connector_path", "tools", "scope")
+		out["mcp_servers"] = pickMap(servers, "connector_path", "tools", "scope")
 	}
 	return out
 }

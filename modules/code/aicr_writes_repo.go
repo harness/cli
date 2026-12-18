@@ -6,6 +6,7 @@ package code
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
+	"github.com/harness/cli/v3/pkg/format"
 	"github.com/harness/cli/v3/pkg/registry"
 )
 
@@ -23,6 +25,11 @@ const (
 	disableAICRRepositoryWorkflowID  = "disable_aicr_repository"
 	dismissAICRFindingWorkflowID     = "dismiss_aicr_finding"
 	undoDismissAICRFindingWorkflowID = "undo_dismiss_aicr_finding"
+
+	aicrRepoEnableTextFormatterID  = "aicr_repo_enable_text"
+	aicrRepoDisableTextFormatterID = "aicr_repo_disable_text"
+	aicrDismissTextFormatterID     = "aicr_dismiss_text"
+	aicrUndoDismissTextFormatterID = "aicr_undo_dismiss_text"
 
 	maxDismissNoteBytes = 1000
 )
@@ -35,6 +42,58 @@ func registerAICRRepoWrites(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow(disableAICRRepositoryWorkflowID, disableAICRRepositoryWorkflow)
 	reg.RegisterWorkflow(dismissAICRFindingWorkflowID, dismissAICRFindingWorkflow)
 	reg.RegisterWorkflow(undoDismissAICRFindingWorkflowID, undoDismissAICRFindingWorkflow)
+
+	reg.RegisterTextFormatter(aicrRepoEnableTextFormatterID, aicrRepoEnableTextFormatter)
+	reg.RegisterTextFormatter(aicrRepoDisableTextFormatterID, aicrRepoDisableTextFormatter)
+	reg.RegisterTextFormatter(aicrDismissTextFormatterID, aicrDismissTextFormatter)
+	reg.RegisterTextFormatter(aicrUndoDismissTextFormatterID, aicrUndoDismissTextFormatter)
+}
+
+func aicrRepoEnableTextFormatter(w io.Writer, d cmdctx.DataAccessor) error {
+	m := mapOf(d.GetData())
+	fmt.Fprintln(w, "\nEnabled AI code review")
+	format.WriteLabeledValues(w, []format.LabeledValue{
+		{Label: "Repo", Value: str(m["repo_path"])},
+		{Label: "Trigger Created", Value: str(m["trigger_created"])},
+		{Label: "Setting Enabled", Value: str(m["setting_enabled"])},
+		{Label: "Linked Repo", Value: str(m["linked_repo"])},
+	})
+	return nil
+}
+
+func aicrRepoDisableTextFormatter(w io.Writer, d cmdctx.DataAccessor) error {
+	m := mapOf(d.GetData())
+	fmt.Fprintln(w, "\nDisabled AI code review")
+	items := []format.LabeledValue{{Label: "Repo", Value: str(m["repo_path"])}}
+	if v, ok := m["ai_pullreq_review_enabled"]; ok {
+		items = append(items, format.LabeledValue{Label: "AI Review Enabled", Value: str(v)})
+	}
+	format.WriteLabeledValues(w, items)
+	return nil
+}
+
+func aicrDismissTextFormatter(w io.Writer, d cmdctx.DataAccessor) error {
+	m := mapOf(d.GetData())
+	fmt.Fprintln(w, "\nDismissed finding")
+	items := []format.LabeledValue{
+		{Label: "Finding Key", Value: str(m["finding_key"])},
+		{Label: "Reason", Value: str(m["reason"])},
+	}
+	if note := str(m["note"]); note != "" {
+		items = append(items, format.LabeledValue{Label: "Note", Value: note})
+	}
+	format.WriteLabeledValues(w, items)
+	return nil
+}
+
+func aicrUndoDismissTextFormatter(w io.Writer, d cmdctx.DataAccessor) error {
+	m := mapOf(d.GetData())
+	fmt.Fprintln(w, "\nRestored finding")
+	format.WriteLabeledValues(w, []format.LabeledValue{
+		{Label: "Finding Key", Value: str(m["finding_key"])},
+		{Label: "Dismissed", Value: str(m["dismissed"])},
+	})
+	return nil
 }
 
 func codeSettingsGeneralPath(repo string) string {
@@ -186,7 +245,7 @@ func dismissAICRFindingWorkflow(ctx *cmdctx.Ctx) error {
 		body["note"] = note
 	}
 	raw, _, err := client.New(ctx).Post(aicrFindingPath(pr, key, "dismiss"), map[string]string{"repo_path": repo}, body)
-	if e := apiError(err); e != nil && e.Status == http.StatusConflict && strings.Contains(e.Msg, "already dismissed") {
+	if e := apiError(err); e != nil && e.Status == http.StatusConflict && strings.Contains(strings.ToLower(e.Msg), "already dismissed") {
 		err = fmt.Errorf("finding %s is already dismissed", key)
 	}
 	return finishWrite(ctx, "update", "aicr_finding:dismiss", raw, func(v any) any {
@@ -204,7 +263,7 @@ func undoDismissAICRFindingWorkflow(ctx *cmdctx.Ctx) error {
 		return errors.New("--key must not be empty")
 	}
 	_, _, err = client.New(ctx).Post(aicrFindingPath(pr, key, "undo"), map[string]string{"repo_path": repo}, nil)
-	if e := apiError(err); e != nil && e.Status == http.StatusNotFound && strings.Contains(e.Msg, "is not dismissed") {
+	if e := apiError(err); e != nil && e.Status == http.StatusNotFound && strings.Contains(strings.ToLower(e.Msg), "is not dismissed") {
 		err = fmt.Errorf("finding %s is not dismissed", key)
 	}
 	if err == nil {

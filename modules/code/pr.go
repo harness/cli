@@ -68,14 +68,11 @@ func fetchPRAICRReview(ctx *cmdctx.Ctx) map[string]any {
 	if len(parts) != 2 {
 		return nil
 	}
-	a := ctx.ScopedAuth()
-	scope := make([]string, 0, 4)
-	for _, p := range []string{a.AccountID, a.OrgID, a.ProjectID, parts[0]} {
-		if p != "" {
-			scope = append(scope, p)
-		}
+	repo := parts[0]
+	if scope := aicrScope(ctx); scope != "" {
+		repo = scope + "/" + repo
 	}
-	review, err := fetchAICRReview(ctx, strings.Join(scope, "/"), parts[1])
+	review, err := fetchAICRReview(ctx, repo, parts[1])
 	if err != nil {
 		if errors.Is(err, errNoPR) {
 			return nil
@@ -113,7 +110,7 @@ func renderPR(ctx *cmdctx.Ctx, baseSpec *spec.CommandSpec, pr any, activityData 
 	if aicr != nil {
 		fmt.Fprintln(w)
 		printDivider(w, "AI Review")
-		writeAICRReview(w, aicr)
+		writeAICRReview(w, aicr, false)
 		fmt.Fprintln(w)
 	}
 

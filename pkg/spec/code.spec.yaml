@@ -761,7 +761,11 @@ nouns:
         expr: it.path
         width_max: 50
       - id: line
-        expr: it.line_start
+        expr: 'it.line_end != nil && it.line_end > it.line_start ? string(it.line_start) + "-" + string(it.line_end) : string(it.line_start)'
+        align: right
+      - id: line_end
+        label: Line End
+        expr: it.line_end
         align: right
       - id: language
         expr: it.language
@@ -771,12 +775,34 @@ nouns:
       - id: title
         expr: it.title
         width_max: 60
+      - id: message
+        expr: it.message
+        width_max: 80
       - id: summary
         expr: it.summary
         field_type: multiline_text
+      - id: text
+        expr: it.text
+        field_type: multiline_text
+      - id: code_snippet
+        label: Code Snippet
+        expr: it.code_snippet
+        field_type: multiline_text
+      - id: locations_of_interest
+        label: Locations of Interest
+        expr: 'len(it.locations_of_interest ?? []) == 0 ? nil : jsonArrayPretty(it.locations_of_interest)'
+        field_type: multiline_text
+      - id: run_id
+        label: Run
+        expr: it.run_id
+      - id: is_duplicate
+        label: Duplicate
+        expr: it.is_duplicate
       - id: dismissed_reason
         label: Dismissed Reason
         expr: it.dismissal?.reason
+      - id: created
+        expr: epochMs(it.created)
 
   - noun: aicr_run
     short_desc: One AI code review run on a pull request.
@@ -799,12 +825,6 @@ nouns:
       - id: merge_base_sha
         label: Merge Base SHA
         expr: it.merge_base_sha
-      - id: from_ref
-        label: From Ref
-        expr: it.from_ref
-      - id: from_run_id
-        label: From Run
-        expr: it.from_run_id
       - id: lines_changed
         label: Lines Changed
         expr: it.lines_changed
@@ -815,8 +835,7 @@ nouns:
         label: Error
         expr: it.error_message
       - id: stats
-        expr: 'it.stats == nil ? nil : jsonArrayPretty(it.stats)'
-        field_type: multiline_text
+        expr: 'len(keys(it.stats ?? {})) == 0 ? nil : join(map(sort(keys(it.stats)), {# + ": " + string(it.stats[#]?.status ?? "") + " (" + string(it.stats[#]?.total ?? 0) + ")"}), ", ")'
       - id: started
         expr: epochMs(it.started)
       - id: finished
@@ -873,7 +892,7 @@ nouns:
         expr: it.dismissable
       - id: review_triggers_scope
         label: Triggers Scope
-        expr: 'it.review_triggers_scope == nil ? nil : jsonArray(it.review_triggers_scope)'
+        expr: 'join(map(filter(sort(keys(it.review_triggers_scope ?? {})), {(it.review_triggers_scope[#] ?? "") != ""}), {# + "=" + it.review_triggers_scope[#]}), ", ")'
       - id: dismissable_scope
         label: Dismissable Scope
         expr: it.dismissable_scope
@@ -881,11 +900,11 @@ nouns:
         label: Connector Scope
         expr: it.llm_connector_ref_scope
       - id: paths
-        expr: 'len(it.paths ?? []) == 0 ? nil : jsonArrayPretty(it.paths)'
+        expr: 'len(it.paths ?? []) == 0 ? nil : "Paths:\n" + join(map(it.paths, {"  " + #.type + ":" + #.pattern + ((#.scope ?? "") != "" ? "  (" + #.scope + ")" : "")}), "\n")'
         field_type: multiline_text
       - id: mcp_servers
         label: MCP Servers
-        expr: 'it.mcp_servers == nil ? nil : jsonArrayPretty(it.mcp_servers)'
+        expr: 'len(keys(it.mcp_servers ?? {})) == 0 ? nil : "MCP Servers:\n" + join(map(sort(keys(it.mcp_servers)), {"  " + # + " -> " + (it.mcp_servers[#]?.connector_path ?? "") + (len(it.mcp_servers[#]?.tools ?? []) > 0 ? " [" + join(it.mcp_servers[#].tools, ", ") + "]" : "") + ((it.mcp_servers[#]?.scope ?? "") != "" ? "  (" + it.mcp_servers[#].scope + ")" : "")}), "\n")'
         field_type: multiline_text
       - id: updated_by
         label: Updated By
@@ -899,7 +918,7 @@ nouns:
     multi_level: true
     fields:
       - id: categories
-        expr: 'len(it.categories ?? []) == 0 ? nil : join(map(it.categories, {#.category + "  reported " + string(#.reported) + "  fail at " + #.fail_at + "  set by " + #.set_by}), "\n")'
+        expr: 'len(it.categories ?? []) == 0 ? nil : join(map(it.categories, {(#.category + "            ")[:13] + "reported " + ((string(#.reported) + "      ")[:7]) + "fail at " + ((#.fail_at + "                ")[:17]) + "set by " + #.set_by}), "\n")'
         field_type: multiline_text
 
   - noun: aicr_rule
@@ -2529,7 +2548,7 @@ commands:
         status: multiparam(flags.status)
         sort: flags.sort
         order: flags.order
-      paging:
+      paging: &aicr_header_paging
         paging_strategy: page_header
         countable: true
         page_index_param: page
@@ -2552,6 +2571,12 @@ commands:
     handler_type: workflow
     workflow_id: get_aicr_review
     id_formats: ["<repo_path...>/<pr_number>"]
+    flags: &aicr_get_field_flags
+      - name: fields
+        description: 'Fields to extract, tab-separated on one line, e.g. "status" or "status,grade"'
+      - name: list-fields
+        is_bool: true
+        description: "Print available field IDs and exit (use with --fields to customize output)"
     endpoint:
       path: /gateway/aicr/api/v1/pullreqs/{{ctx.ids.pr_number}}/review
       item_expr: it
@@ -2572,6 +2597,7 @@ commands:
     handler_type: workflow
     workflow_id: get_aicr_review_status
     id_formats: ["<repo_path...>/<pr_number>"]
+    flags: *aicr_get_field_flags
     endpoint:
       path: /gateway/aicr/api/v1/pullreqs/{{ctx.ids.pr_number}}/review/status
       item_expr: it
@@ -2675,15 +2701,7 @@ commands:
       validators_endpoint: [aicr_ids_validator]
       query_params:
         repo_path: ctx.ids.repo_path
-      paging:
-        paging_strategy: page_header
-        countable: true
-        page_index_param: page
-        page_size_param: limit
-        page_size_default: 30
-        page_size_max: 100
-        page_base: 1
-        total_header: X-Total
+      paging: *aicr_header_paging
       columns: [id, status, diff_type, head_sha, languages, started, finished]
 
   - command: get aicr_run
@@ -2693,6 +2711,7 @@ commands:
     handler_type: workflow
     workflow_id: get_aicr_run
     id_formats: ["<repo_path...>/<run_id>"]
+    flags: *aicr_get_field_flags
     endpoint:
       path: /gateway/aicr/api/v1/runs/{{ctx.ids.run_id}}
       item_expr: it
@@ -2720,15 +2739,7 @@ commands:
       query_params:
         space_path: auth.scope
         query: flags.query
-      paging:
-        paging_strategy: page_header
-        countable: true
-        page_index_param: page
-        page_size_param: limit
-        page_size_default: 30
-        page_size_max: 100
-        page_base: 1
-        total_header: X-Total
+      paging: *aicr_header_paging
       columns: [repo_path, provider, connector_ref, updated]
 
   - command: get aicr_setting
@@ -2744,6 +2755,11 @@ commands:
     flags:
       - name: repo
         description: "Show this repository's settings: <account>/<org>/<project>/<repo>"
+      - name: fields
+        description: 'Fields to extract, tab-separated on one line, e.g. "space_path,llm_connector_ref"'
+      - name: list-fields
+        is_bool: true
+        description: "Print available field IDs and exit (use with --fields to customize output)"
     endpoint:
       path: '/gateway/aicr/api/v1/config/{{flags.repo == "" ? "space" : "repo"}}'
       item_expr: it
@@ -2766,6 +2782,11 @@ commands:
     flags:
       - name: repo
         description: "Show this repository's gates: <account>/<org>/<project>/<repo>"
+      - name: fields
+        description: 'Fields to extract, tab-separated on one line, e.g. "categories"'
+      - name: list-fields
+        is_bool: true
+        description: "Print available field IDs and exit (use with --fields to customize output)"
     endpoint:
       path: /gateway/aicr/api/v1/gates
       item_expr: it
@@ -2800,15 +2821,7 @@ commands:
         repo_path: flags.repo
         status: flags.status
         query: flags.query
-      paging:
-        paging_strategy: page_header
-        countable: true
-        page_index_param: page
-        page_size_param: limit
-        page_size_default: 30
-        page_size_max: 100
-        page_base: 1
-        total_header: X-Total
+      paging: *aicr_header_paging
       columns: [id, title, enabled, status, overridable, inherited, updated]
 
   - command: get aicr_rule
@@ -2820,6 +2833,11 @@ commands:
     flags:
       - name: repo
         description: "Repository the rule applies to: <account>/<org>/<project>/<repo>"
+      - name: fields
+        description: 'Fields to extract, tab-separated on one line, e.g. "id,title,enabled"'
+      - name: list-fields
+        is_bool: true
+        description: "Print available field IDs and exit (use with --fields to customize output)"
     endpoint:
       path: /gateway/aicr/api/v1/rules/{{ctx.id}}
       item_expr: it
@@ -2853,15 +2871,7 @@ commands:
         repo_path: flags.repo
         status: flags.status
         query: flags.query
-      paging:
-        paging_strategy: page_header
-        countable: true
-        page_index_param: page
-        page_size_param: limit
-        page_size_default: 30
-        page_size_max: 100
-        page_base: 1
-        total_header: X-Total
+      paging: *aicr_header_paging
       columns: [id, title, enabled, status, inherited, updated]
 
   - command: get aicr_convention
@@ -2873,6 +2883,11 @@ commands:
     flags:
       - name: repo
         description: "Repository the convention applies to: <account>/<org>/<project>/<repo>"
+      - name: fields
+        description: 'Fields to extract, tab-separated on one line, e.g. "id,title,enabled"'
+      - name: list-fields
+        is_bool: true
+        description: "Print available field IDs and exit (use with --fields to customize output)"
     endpoint:
       path: /gateway/aicr/api/v1/conventions/{{ctx.id}}
       item_expr: it
@@ -2901,6 +2916,12 @@ commands:
         description: "Print the write request without sending it"
         is_bool: true
         hidden: true
+    endpoint:
+      method: POST
+      path: /gateway/aicr/api/v1/pullreqs/{{ctx.ids.pr_number}}/review/start
+      item_expr: it
+      fields_subset: [pr_number, status, run_id, run_status]
+      text_header: "\nStarted AI code review\n"
 
   - command: update aicr_repository:enable
     verb: update
@@ -2918,6 +2939,11 @@ commands:
         description: "Print the write request without sending it"
         is_bool: true
         hidden: true
+    endpoint:
+      method: POST
+      path: /gateway/aicr/api/v2/onboard
+      item_expr: it
+      text_formatter: aicr_repo_enable_text
 
   - command: update aicr_repository:disable
     verb: update
@@ -2937,6 +2963,11 @@ commands:
         description: "Print the write request without sending it"
         is_bool: true
         hidden: true
+    endpoint:
+      method: PATCH
+      path: /gateway/code/api/v1/repos/{{ctx.ids.repo_path}}/+/settings/general
+      item_expr: it
+      text_formatter: aicr_repo_disable_text
 
   - command: update aicr_finding:dismiss
     verb: update
@@ -2963,6 +2994,11 @@ commands:
         description: "Print the write request without sending it"
         is_bool: true
         hidden: true
+    endpoint:
+      method: POST
+      path: /gateway/aicr/api/v1/pullreqs/{{ctx.ids.pr_number}}/findings/{{flags.key}}/dismiss
+      item_expr: it
+      text_formatter: aicr_dismiss_text
 
   - command: update aicr_finding:undo_dismiss
     verb: update
@@ -2983,6 +3019,11 @@ commands:
         description: "Print the write request without sending it"
         is_bool: true
         hidden: true
+    endpoint:
+      method: POST
+      path: /gateway/aicr/api/v1/pullreqs/{{ctx.ids.pr_number}}/findings/{{flags.key}}/undo
+      item_expr: it
+      text_formatter: aicr_undo_dismiss_text
 
   # ── AICR writes: settings, gates, rules, conventions ──
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/exprenv"
 )
 
@@ -33,10 +34,15 @@ func TestSplitRepoPath(t *testing.T) {
 	}
 }
 
-func TestProjectRun_DropsUsageAndDoesNotMutateInput(t *testing.T) {
+func TestProjectRun_AllowlistsPublicStatsAndDoesNotMutateInput(t *testing.T) {
 	in := map[string]any{
 		"id": "r1", "status": "success", "config": map[string]any{"secret": "x"}, "pipeline_ref": "p", "pullreq_id": 5.0,
-		"stats": map[string]any{"go": map[string]any{"files": 3.0, "usage": map[string]any{"tokens": 9.0}}},
+		"from_ref": "main", "from_run_id": "r0", "repo_path": "a/b/c/d",
+		"stats": map[string]any{"go": map[string]any{
+			"status": "success", "total": 3.0, "rejected": 1.0, "duplicates": 1.0,
+			"metrics": []any{}, "errors": []any{map[string]any{"hmessage": "stack"}}, "error": "boom",
+			"usage": map[string]any{"tokens": 9.0},
+		}},
 	}
 	snapshot := deepCopy(in)
 
@@ -45,14 +51,39 @@ func TestProjectRun_DropsUsageAndDoesNotMutateInput(t *testing.T) {
 	if !reflect.DeepEqual(in, snapshot) {
 		t.Fatalf("input was mutated:\n got %v\nwant %v", in, snapshot)
 	}
-	for _, k := range []string{"config", "pipeline_ref", "pullreq_id"} {
+	for _, k := range []string{"config", "pipeline_ref", "pullreq_id", "from_ref", "from_run_id", "repo_path"} {
 		if _, ok := out[k]; ok {
 			t.Errorf("%q leaked into public run", k)
 		}
 	}
 	goStats := out["stats"].(map[string]any)["go"].(map[string]any)
-	if _, ok := goStats["usage"]; ok || goStats["files"] != 3.0 {
-		t.Errorf("stats = %v, want files kept and usage dropped", goStats)
+	wantStats := map[string]any{"status": "success", "total": 3.0}
+	if !reflect.DeepEqual(goStats, wantStats) {
+		t.Errorf("stats = %v, want %v", goStats, wantStats)
+	}
+}
+
+func TestProjectFinding_KeepsActionableFieldsDropsInternals(t *testing.T) {
+	in := map[string]any{
+		"id": 2020.0, "pullreq_id": 3701.0, "ordinal": 0.0,
+		"metadata": map[string]any{
+			"locations_of_interest": []any{map[string]any{"path": "a.go", "line": 10.0}},
+			"meta":                  map[string]any{"secret": "x"},
+			"extra":                 map[string]any{"raw": 1},
+		},
+		"key": "k1", "run_id": "r1", "status": "open", "severity": "critical", "category": "security",
+		"title": "Eval", "message": "eval RCE", "code_snippet": "eval(x)", "is_duplicate": false, "created": 123.0,
+	}
+	out := projectFinding(in).(map[string]any)
+	for _, k := range []string{"id", "pullreq_id", "ordinal", "metadata"} {
+		if _, ok := out[k]; ok {
+			t.Errorf("%q leaked into public finding", k)
+		}
+	}
+	for _, k := range []string{"key", "run_id", "message", "code_snippet", "is_duplicate", "created", "locations_of_interest"} {
+		if _, ok := out[k]; !ok {
+			t.Errorf("%q missing from public finding", k)
+		}
 	}
 }
 
@@ -117,9 +148,15 @@ func TestAICRFieldExprs(t *testing.T) {
 		noun, field, raw, want string
 	}{
 		{"aicr_gate", "categories", `{"categories":[{"category":"security","reported":true,"fail_at":"critical","set_by":"organization"}]}`,
-			"security  reported true  fail at critical  set by organization"},
+			"security     reported true   fail at critical         set by organization"},
 		{"aicr_rule", "enabled", `{"enabled":true,"overridden_by":{"enabled":false}}`, "false"},
 		{"aicr_rule", "enabled", `{"enabled":true}`, "true"},
+		{"aicr_finding", "line", `{"line_start":76,"line_end":83}`, "76-83"},
+		{"aicr_finding", "line", `{"line_start":49,"line_end":49}`, "49"},
+		{"aicr_run", "stats", `{"stats":{"javascript":{"status":"success","total":9}}}`, "javascript: success (9)"},
+		{"aicr_setting", "review_triggers_scope", `{"review_triggers_scope":{"drafts":"","on_push":"acct/org/proj"}}`, "on_push=acct/org/proj"},
+		{"aicr_setting", "paths", `{"paths":[{"type":"excluded","pattern":"vendor/**","scope":"acct/org/proj"}]}`, "Paths:\n  excluded:vendor/**  (acct/org/proj)"},
+		{"aicr_setting", "mcp_servers", `{"mcp_servers":{"docs":{"connector_path":"account.llm","tools":["read","search"],"scope":"acct/org/proj"}}}`, "MCP Servers:\n  docs -> account.llm [read, search]  (acct/org/proj)"},
 	}
 	for _, c := range cases {
 		var raw any
@@ -216,7 +253,7 @@ func TestIntegralNumbers(t *testing.T) {
 	}
 }
 
-func TestProjectRuleForRepo_InheritedFromSpaceRow(t *testing.T) {
+func TestProjectPolicyForRepo_InheritedFromSpaceRow(t *testing.T) {
 	cases := map[string]struct {
 		raw  string
 		want bool
@@ -228,10 +265,48 @@ func TestProjectRuleForRepo_InheritedFromSpaceRow(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var raw any
 			json.Unmarshal([]byte(c.raw), &raw)
-			if got := mapOf(projectRuleForRepo(raw))["inherited"]; got != c.want {
-				t.Fatalf("inherited = %v, want %v", got, c.want)
+			if got := mapOf(projectPolicyForRepo(projectRule)(raw))["inherited"]; got != c.want {
+				t.Fatalf("rule inherited = %v, want %v", got, c.want)
+			}
+			if got := mapOf(projectPolicyForRepo(projectConvention)(raw))["inherited"]; got != c.want {
+				t.Fatalf("convention inherited = %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+func TestCheckPolicyAppliesToRepo(t *testing.T) {
+	rp, _ := splitRepoPath("acc/org/proj/repo")
+	cases := []struct {
+		name    string
+		row     map[string]any
+		wantErr string
+	}{
+		{"own repo row", map[string]any{"repo_config_id": 9.0}, ""},
+		{"other repo row", map[string]any{"repo_config_id": 7.0}, "belongs to another repository"},
+		{"parent project space", map[string]any{"space_path": "acc/org/proj"}, ""},
+		{"ancestor org space", map[string]any{"space_path": "acc/org"}, ""},
+		{"ancestor account space", map[string]any{"space_path": "acc"}, ""},
+		{"unrelated space", map[string]any{"space_path": "acc/other"}, "belongs to space acc/other"},
+		{"prefix trap space", map[string]any{"space_path": "acc/org/pro"}, "belongs to space acc/org/pro"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := checkPolicyAppliesToRepo(aicrRules, "1", c.row, rp, 9)
+			if c.wantErr == "" && err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, c.wantErr)
+			}
+		})
+	}
+}
+
+func TestAICRIDsValidator_RejectsZeroPR(t *testing.T) {
+	ctx := &cmdctx.Ctx{Ids: map[string]string{"repo_path": "acc/org/proj/repo", "pr_number": "0"}}
+	if err := aicrIDsValidator(ctx, cmdctx.EndpointRequest{}); err == nil {
+		t.Fatal("pr_number 0 accepted, want error")
 	}
 }
 

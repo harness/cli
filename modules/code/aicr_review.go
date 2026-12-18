@@ -34,7 +34,7 @@ func fetchAICRReview(ctx *cmdctx.Ctx, repo, pr string) (map[string]any, error) {
 		return nil, err
 	}
 	prNum, err := strconv.ParseUint(pr, 10, 64)
-	if err != nil {
+	if err != nil || prNum == 0 {
 		return nil, fmt.Errorf("invalid PR number %q", pr)
 	}
 	c := client.New(ctx)
@@ -159,6 +159,10 @@ func getAICRReviewWorkflow(ctx *cmdctx.Ctx) error {
 	if cs == nil || cs.Endpoint == nil {
 		return fmt.Errorf("get aicr_review command spec not found")
 	}
+	if cmdctx.GetBool(ctx.FlagValues, "list-fields") {
+		_, err := registry.RunEndpoint(ctx, cs.Endpoint)
+		return err
+	}
 	if err := aicrIDsValidator(ctx, cmdctx.EndpointRequest{}); err != nil {
 		return err
 	}
@@ -172,7 +176,7 @@ func getAICRReviewWorkflow(ctx *cmdctx.Ctx) error {
 func aicrReviewTextFormatter(w io.Writer, d cmdctx.DataAccessor) error {
 	m, _ := d.GetData().(map[string]any)
 	fmt.Fprintf(w, "\n%s  PR #%v\n", console.WithBold(str(m["repo_path"])), m["pr_number"])
-	writeAICRReview(w, m)
+	writeAICRReview(w, m, true)
 	return nil
 }
 
@@ -206,7 +210,29 @@ func severityRank(s string) int {
 	return 3
 }
 
-func writeAICRReview(w io.Writer, m map[string]any) {
+func findingLocation(f map[string]any) string {
+	loc := str(f["path"])
+	start := str(f["line_start"])
+	if start == "" {
+		return loc
+	}
+	loc += ":" + start
+	if end := str(f["line_end"]); end != "" && end != start {
+		loc += "-" + end
+	}
+	return loc
+}
+
+func findingDetailText(f map[string]any) string {
+	for _, k := range []string{"text", "summary", "message"} {
+		if s := strings.TrimSpace(str(f[k])); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func writeAICRReview(w io.Writer, m map[string]any, detailed bool) {
 	if sha := str(m["source_sha"]); sha != "" {
 		fmt.Fprintf(w, "Criteria SHA (current head): %s\n", sha)
 	}
@@ -247,25 +273,61 @@ func writeAICRReview(w io.Writer, m map[string]any) {
 			fmt.Fprintf(w, " · %s dismissed (run-level)", str(d))
 		}
 		fmt.Fprintln(w)
-		var open []map[string]any
+		var shown []map[string]any
 		for _, f := range findings {
-			if fm := mapOf(f); fm != nil && str(fm["status"]) != "dismissed" {
-				open = append(open, fm)
+			fm := mapOf(f)
+			if fm == nil {
+				continue
 			}
+			if !detailed && str(fm["status"]) == "dismissed" {
+				continue
+			}
+			shown = append(shown, fm)
 		}
-		sort.SliceStable(open, func(i, j int) bool {
-			return severityRank(str(open[i]["severity"])) < severityRank(str(open[j]["severity"]))
+		sort.SliceStable(shown, func(i, j int) bool {
+			di := str(shown[i]["status"]) == "dismissed"
+			dj := str(shown[j]["status"]) == "dismissed"
+			if di != dj {
+				return !di
+			}
+			return severityRank(str(shown[i]["severity"])) < severityRank(str(shown[j]["severity"]))
 		})
-		for i, f := range open {
+		for i, f := range shown {
 			if i == aicrTopFindingsShown {
-				fmt.Fprintf(w, "  … %d more open findings on this page\n", len(open)-i)
+				if detailed {
+					fmt.Fprintf(w, "  … %d more findings on this page\n", len(shown)-i)
+				} else {
+					fmt.Fprintf(w, "  … %d more open findings on this page\n", len(shown)-i)
+				}
 				break
 			}
-			loc := str(f["path"])
-			if l := str(f["line_start"]); l != "" {
-				loc += ":" + l
+			loc := findingLocation(f)
+			if !detailed {
+				fmt.Fprintf(w, "  %-8s %s  %s\n", str(f["severity"]), loc, str(f["title"]))
+				continue
 			}
-			fmt.Fprintf(w, "  %-8s %s  %s\n", str(f["severity"]), loc, str(f["title"]))
+			status := str(f["status"])
+			if status == "" {
+				status = "open"
+			}
+			header := fmt.Sprintf("  %-8s %-9s %s  %s", str(f["severity"]), status, loc, str(f["title"]))
+			if status == "dismissed" {
+				if reason := str(mapOf(f["dismissal"])["reason"]); reason != "" {
+					header += fmt.Sprintf("  (%s)", reason)
+				}
+			}
+			fmt.Fprintln(w, header)
+			if body := findingDetailText(f); body != "" {
+				for _, line := range strings.Split(body, "\n") {
+					if strings.TrimSpace(line) == "" {
+						continue
+					}
+					fmt.Fprintf(w, "    %s\n", line)
+				}
+			}
+			if key := str(f["key"]); key != "" {
+				fmt.Fprintf(w, "    key: %s\n", key)
+			}
 		}
 		if t, _ := m["truncated"].(bool); t {
 			fmt.Fprintf(w, "  Showing the first %d of %s findings; list the rest with `harness list aicr_finding %s/%s`\n",

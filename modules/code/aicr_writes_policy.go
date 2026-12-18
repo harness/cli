@@ -248,7 +248,7 @@ func settingsBodyFromRow(row map[string]any, repo bool) map[string]any {
 	if !repo {
 		connector, _ := row["llm_connector_ref"].(string)
 		body["llm_connector_ref"] = connector
-		body["mcp_servers"] = pickServers(row["mcp_servers"], "connector_path", "tools")
+		body["mcp_servers"] = pickMap(row["mcp_servers"], "connector_path", "tools")
 	}
 	return body
 }
@@ -603,6 +603,7 @@ func updatePolicyWorkflow(kind policyKind) registry.WorkflowFn {
 		if err := checkPolicyOwnership(kind, ctx.Id, mapOf(raw), repo, repoConfigID, scope); err != nil {
 			return err
 		}
+		// shortcut: get-then-patch does a second GET to reuse core's --set/--add/--del set mutator; merge if latency matters.
 		result, err := registry.CallEndpoint(ctx, ep)
 		return finishWrite(ctx, "update", kind.noun, result, kind.project, err)
 	}

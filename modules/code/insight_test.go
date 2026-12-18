@@ -348,10 +348,6 @@ func TestReviewGroupCommand_StandaloneRendersLink(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// insightTextFormatter
-// ---------------------------------------------------------------------------
-
 type fakeDataAccessor struct {
 	values map[string]string
 	slices map[string][]any
