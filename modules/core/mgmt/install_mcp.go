@@ -56,7 +56,7 @@ func InstallMCPHandler(ctx *cmdctx.Ctx) error {
 	installed := installedMCPVersion(dir)
 
 	if check {
-		fmt.Println(describeMCPCheck(installed, resolved))
+		fmt.Println(describeMCPCheck(installed, resolved, version == "" || version == "latest"))
 		return nil
 	}
 	if installed == resolved && !force {
@@ -146,7 +146,7 @@ func installedMCPVersion(dir string) string {
 	return pkg.Version
 }
 
-func describeMCPCheck(installed, resolved string) string {
+func describeMCPCheck(installed, resolved string, isLatest bool) string {
 	if installed == "" {
 		return fmt.Sprintf("MCP server %s is available to install", resolved)
 	}
@@ -156,6 +156,8 @@ func describeMCPCheck(installed, resolved string) string {
 		return fmt.Sprintf("MCP server is installed (current: %s, latest: %s)", installed, resolved)
 	case cmp > 0:
 		return fmt.Sprintf("Upgrade available for the MCP server: %s (current: %s)", resolved, installed)
+	case cmp < 0 && !isLatest:
+		return fmt.Sprintf("Current version %s of the MCP server is newer than the requested %s", installed, resolved)
 	case cmp < 0:
 		return fmt.Sprintf("Current version %s of the MCP server is ahead of latest %s", installed, resolved)
 	default:

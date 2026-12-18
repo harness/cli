@@ -68,15 +68,20 @@ func TestInstalledMCPVersion(t *testing.T) {
 }
 
 func TestDescribeMCPCheck(t *testing.T) {
-	cases := []struct{ installed, resolved, want string }{
-		{"", "3.2.45", "available to install"},
-		{"3.2.36", "3.2.45", "Upgrade available"},
-		{"3.2.45", "3.2.45", "up to date"},
-		{"3.3.0", "3.2.45", "ahead of latest"},
+	cases := []struct {
+		installed, resolved string
+		isLatest            bool
+		want                string
+	}{
+		{"", "3.2.45", true, "available to install"},
+		{"3.2.36", "3.2.45", true, "Upgrade available"},
+		{"3.2.45", "3.2.45", true, "up to date"},
+		{"3.3.0", "3.2.45", true, "ahead of latest"},
+		{"3.3.0", "3.2.45", false, "newer than the requested 3.2.45"},
 	}
 	for _, c := range cases {
-		if got := describeMCPCheck(c.installed, c.resolved); !strings.Contains(got, c.want) {
-			t.Errorf("describeMCPCheck(%q, %q) = %q, want it to contain %q", c.installed, c.resolved, got, c.want)
+		if got := describeMCPCheck(c.installed, c.resolved, c.isLatest); !strings.Contains(got, c.want) {
+			t.Errorf("describeMCPCheck(%q, %q, %v) = %q, want it to contain %q", c.installed, c.resolved, c.isLatest, got, c.want)
 		}
 	}
 }
