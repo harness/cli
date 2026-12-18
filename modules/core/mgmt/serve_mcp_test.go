@@ -52,6 +52,19 @@ func TestMCPServerEnv(t *testing.T) {
 	}
 }
 
+func TestMCPStaleEnvKeys(t *testing.T) {
+	pat := &auth.ResolvedAuth{AuthType: auth.AuthTypePAT, PATToken: "pat.tok", AccountID: "acct", OrgID: "org1"}
+	env, err := mcpServerEnv(pat, false, "/home/.harness")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(mcpStaleEnvKeys(env), ",")
+	want := "HARNESS_BASE_URL,HARNESS_PROJECT,HARNESS_DEFAULT_ORG_ID,HARNESS_DEFAULT_PROJECT_ID"
+	if got != want {
+		t.Errorf("stale keys = %s, want %s", got, want)
+	}
+}
+
 func TestMCPEntryPoint(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := mcpEntryPoint(dir); err == nil || !strings.Contains(err.Error(), "harness install mcp") {

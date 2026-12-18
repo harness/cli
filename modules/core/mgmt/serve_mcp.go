@@ -48,12 +48,38 @@ func ServeMCPHandler(ctx *cmdctx.Ctx) error {
 		return err
 	}
 
+	for _, k := range mcpStaleEnvKeys(env) {
+		if err := os.Unsetenv(k); err != nil {
+			return fmt.Errorf("unset %s: %w", k, err)
+		}
+	}
 	for k, v := range env {
 		if err := os.Setenv(k, v); err != nil {
 			return fmt.Errorf("set %s: %w", k, err)
 		}
 	}
 	return plugin.Exec(node, []string{entry})
+}
+
+var mcpScopeEnvKeys = []string{
+	"HARNESS_ACCOUNT_ID",
+	"HARNESS_BASE_URL",
+	"HARNESS_ORG",
+	"HARNESS_PROJECT",
+	"HARNESS_DEFAULT_ORG_ID",
+	"HARNESS_DEFAULT_PROJECT_ID",
+}
+
+// mcpStaleEnvKeys lists the scope variables the profile does not set, so values
+// inherited from the shell can't point the server at another account or project.
+func mcpStaleEnvKeys(env map[string]string) []string {
+	var stale []string
+	for _, k := range mcpScopeEnvKeys {
+		if _, ok := env[k]; !ok {
+			stale = append(stale, k)
+		}
+	}
+	return stale
 }
 
 // mcpServerEnv translates a resolved profile into the variables the MCP server
