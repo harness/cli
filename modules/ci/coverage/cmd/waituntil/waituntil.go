@@ -257,7 +257,7 @@ func fetchTree(ctx *cmdctx.Ctx, accountID, executionID string) (*reportSummary, 
 // raw status code (via DoRaw) to distinguish a 404 from other errors, which
 // client.Client's DoRequest does not expose.
 func doWaitRequest(ctx *cmdctx.Ctx, accountID, path string) ([]byte, error) {
-	resp, err := client.New(ctx).DoRaw(client.Request{
+	resp, err := client.New(ctx).DoRaw(covclient.WithRequestID(client.Request{
 		Method: "GET",
 		Path:   path,
 		QueryParams: map[string]string{
@@ -265,7 +265,7 @@ func doWaitRequest(ctx *cmdctx.Ctx, accountID, path string) ([]byte, error) {
 			"accountId": accountID,
 		},
 		NoAccountID: true,
-	})
+	}))
 	if err != nil {
 		return nil, err
 	}
