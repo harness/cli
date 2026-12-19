@@ -21,7 +21,7 @@ type ExcludePattern struct {
 
 // Exclusions drops resolved repository paths that match exclude patterns.
 // It runs after path resolution, so a pattern never changes which file a
-// coverage path maps to. A nil *Exclusions excludes nothing.
+// coverage path maps to. A nil or zero Exclusions excludes nothing.
 type Exclusions struct {
 	patterns []ExcludePattern
 	logged   map[string]struct{}
@@ -30,7 +30,7 @@ type Exclusions struct {
 // NewExclusions logs the patterns once and returns their filter.
 func NewExclusions(patterns []ExcludePattern) *Exclusions {
 	logExcludePatterns(patterns)
-	return &Exclusions{patterns: patterns, logged: make(map[string]struct{})}
+	return &Exclusions{patterns: patterns}
 }
 
 // IsPathExcluded reports whether path matches a pattern, logging each
@@ -39,7 +39,13 @@ func (e *Exclusions) IsPathExcluded(path string) bool {
 	if e == nil || !matchesAnyExcludePattern(path, e.patterns) {
 		return false
 	}
-	logExcludedFileOnce(e.logged, path)
+	if _, ok := e.logged[path]; !ok {
+		if e.logged == nil {
+			e.logged = make(map[string]struct{})
+		}
+		e.logged[path] = struct{}{}
+		hlog.Debug("excluding file", "path", path)
+	}
 	return true
 }
 
@@ -50,6 +56,10 @@ func compileExcludePatterns(patterns []string) ([]ExcludePattern, error) {
 	compiled := make([]ExcludePattern, 0, len(patterns))
 	for _, p := range patterns {
 		if rest, ok := strings.CutPrefix(p, "regex:"); ok {
+			// Matches the coverage server, which rejects an empty regex.
+			if strings.TrimSpace(rest) == "" {
+				return nil, fmt.Errorf("empty regex exclude pattern %q", p)
+			}
 			re, err := regexp.Compile(rest)
 			if err != nil {
 				return nil, fmt.Errorf("invalid regex exclude pattern %q: %w", p, err)
@@ -85,18 +95,6 @@ func logExcludePatterns(patterns []ExcludePattern) {
 	for _, p := range patterns {
 		hlog.Debug("excluding files matching pattern", "pattern", p.raw)
 	}
-}
-
-// logExcludedFileOnce prints a debug line for each unique source file
-// that was actually dropped by exclude matching.
-func logExcludedFileOnce(seen map[string]struct{}, path string) {
-	if seen != nil {
-		if _, ok := seen[path]; ok {
-			return
-		}
-		seen[path] = struct{}{}
-	}
-	hlog.Debug("excluding file", "path", path)
 }
 
 // CompileCLIExcludePatterns compiles --exclude patterns.

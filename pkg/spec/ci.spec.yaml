@@ -316,6 +316,7 @@ commands:
       - name: exclude
         description: "Deprecated and ignored: the coverage service applies the coverage repository exclude settings. Move these patterns into the coverage repository settings."
         is_multi: true
+        hidden: true
 
   - command: execute coverage:wait_until
     verb: execute

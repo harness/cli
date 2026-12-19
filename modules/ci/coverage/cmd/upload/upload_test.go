@@ -329,8 +329,8 @@ func TestCoverageUpload_EnsureRepoFailureStopsBeforePresign(t *testing.T) {
 	f.files = []string{coverFile}
 
 	err := upload(ctx, f)
-	if err == nil || !strings.Contains(err.Error(), "ensure coverage repository") {
-		t.Fatalf("upload() error = %v, want it to contain \"ensure coverage repository\"", err)
+	if err == nil || strings.Count(err.Error(), "ensure coverage repository") != 1 {
+		t.Fatalf("upload() error = %v, want \"ensure coverage repository\" exactly once", err)
 	}
 	if presignCalled {
 		t.Error("presign was called despite ensure repository failing")

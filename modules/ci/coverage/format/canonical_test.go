@@ -129,29 +129,24 @@ func TestCoverageRepositoryPathResolver_ExcludesDoNotChangeChoice(t *testing.T) 
 				t.Fatalf("compileExcludePatterns() error = %v", err)
 			}
 			exclusions := NewExclusions(patterns)
-			for _, withExcludes := range []bool{false, true} {
-				resolver := NewRepositoryPathResolver(RepositoryPathOptions{
-					Tree:   env.NewTree(tt.tracked),
-					Format: tt.format,
-					Patch:  tt.patch,
-				})
-				choice, err := resolver.Select(tt.raw, tt.extra...)
-				if (err != nil) != tt.wantErr {
-					t.Fatalf("Select() error = %v, wantErr %v", err, tt.wantErr)
-				}
-				if err != nil {
-					continue
-				}
-				if choice.Path != tt.wantPath || choice.Skip != (tt.wantPath == "") {
-					t.Fatalf("Select() = %+v, want path %q", choice, tt.wantPath)
-				}
-				if !withExcludes {
-					continue
-				}
-				kept := !choice.Skip && !exclusions.IsPathExcluded(choice.Path)
-				if kept != tt.wantKept {
-					t.Fatalf("kept after excludes = %v, want %v", kept, tt.wantKept)
-				}
+			resolver := NewRepositoryPathResolver(RepositoryPathOptions{
+				Tree:   env.NewTree(tt.tracked),
+				Format: tt.format,
+				Patch:  tt.patch,
+			})
+			choice, err := resolver.Select(tt.raw, tt.extra...)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Select() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if choice.Path != tt.wantPath || choice.Skip != (tt.wantPath == "") {
+				t.Fatalf("Select() = %+v, want path %q", choice, tt.wantPath)
+			}
+			kept := !choice.Skip && !exclusions.IsPathExcluded(choice.Path)
+			if kept != tt.wantKept {
+				t.Fatalf("kept after excludes = %v, want %v", kept, tt.wantKept)
 			}
 		})
 	}

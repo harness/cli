@@ -62,10 +62,11 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 	}
 
 	f.warnIfExcludeSet()
-	// The upload endpoint still creates the repository on first use.
+	// Ensure the repository before any git or encode work, so a bad scope or
+	// token fails fast and the repository exists before the parallel steps.
 	if _, err := covclient.EnsureRepo(ctx, params.accountID, params.resolvedScope,
 		params.provider, params.owner, params.identifier); err != nil {
-		return fmt.Errorf("ensure coverage repository: %w", err)
+		return err
 	}
 
 	gitState, err := resolveUploadGitState(params)

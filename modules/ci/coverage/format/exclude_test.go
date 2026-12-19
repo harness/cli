@@ -4,6 +4,7 @@
 package format
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -32,15 +33,24 @@ func TestCoverageCompileExcludePatterns(t *testing.T) {
 	}
 }
 
-func TestCoverageCompileExcludePatterns_InvalidRegexErrors(t *testing.T) {
-	if _, err := compileExcludePatterns([]string{"regex:("}); err == nil {
-		t.Fatal("error = nil, want error for invalid regex")
+func TestCoverageCompileExcludePatterns_InvalidPatternErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern string
+		wantErr string
+	}{
+		{"invalid regex", "regex:(", "invalid regex exclude pattern"},
+		{"invalid glob", "[", "invalid glob exclude pattern"},
+		{"empty regex", "regex:", "empty regex exclude pattern"},
+		{"blank regex", "regex:   ", "empty regex exclude pattern"},
 	}
-}
-
-func TestCoverageCompileExcludePatterns_InvalidGlobErrors(t *testing.T) {
-	if _, err := compileExcludePatterns([]string{"["}); err == nil {
-		t.Fatal("error = nil, want error for invalid glob")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := compileExcludePatterns([]string{"**/vendor/**", tt.pattern})
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tt.wantErr)
+			}
+		})
 	}
 }
 
@@ -52,16 +62,6 @@ func TestCoverageCompileExcludePatterns_NilAndEmptyList(t *testing.T) {
 	compiled, err = compileExcludePatterns([]string{})
 	if err != nil || len(compiled) != 0 {
 		t.Fatalf("compileExcludePatterns([]) = (%v, %v), want (empty, nil)", compiled, err)
-	}
-}
-
-func TestCoverageCompileExcludePatterns_EmptyRegexExpressionMatchesEverything(t *testing.T) {
-	compiled, err := compileExcludePatterns([]string{"regex:"})
-	if err != nil {
-		t.Fatalf("compileExcludePatterns() error = %v", err)
-	}
-	if !matchesAnyExcludePattern("anything.go", compiled) {
-		t.Fatal("empty regex expression should match any path")
 	}
 }
 
@@ -108,21 +108,43 @@ func TestCoverageMatchesAnyExcludePattern_ShortCircuitsOnFirstMatch(t *testing.T
 	}
 }
 
-func TestCoverageLogExcludedFileOnce_DedupesByPath(t *testing.T) {
-	seen := map[string]struct{}{}
-	logExcludedFileOnce(seen, "pkg/foo.go")
-	logExcludedFileOnce(seen, "pkg/foo.go")
-	if len(seen) != 1 {
-		t.Fatalf("seen = %v, want exactly one entry after logging the same path twice", seen)
+func TestCoverageExclusions_IsPathExcluded(t *testing.T) {
+	compiled, err := compileExcludePatterns([]string{"**/vendor/**"})
+	if err != nil {
+		t.Fatalf("compileExcludePatterns() error = %v", err)
 	}
-	logExcludedFileOnce(seen, "pkg/bar.go")
-	if len(seen) != 2 {
-		t.Fatalf("seen = %v, want two entries after logging a second distinct path", seen)
+	tests := []struct {
+		name       string
+		exclusions *Exclusions
+		path       string
+		want       bool
+	}{
+		{"nil exclusions keep every path", nil, "pkg/vendor/foo.go", false},
+		{"zero value keeps every path", &Exclusions{}, "pkg/vendor/foo.go", false},
+		{"matching path is excluded", NewExclusions(compiled), "pkg/vendor/foo.go", true},
+		{"other path is kept", NewExclusions(compiled), "pkg/foo.go", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.exclusions.IsPathExcluded(tt.path); got != tt.want {
+				t.Errorf("IsPathExcluded(%q) = %v, want %v", tt.path, got, tt.want)
+			}
+		})
 	}
 }
 
-func TestCoverageLogExcludedFileOnce_NilSeenMapDoesNotPanic(t *testing.T) {
-	logExcludedFileOnce(nil, "pkg/foo.go")
+func TestCoverageExclusions_LogsEachExcludedPathOnce(t *testing.T) {
+	compiled, err := compileExcludePatterns([]string{"**/vendor/**"})
+	if err != nil {
+		t.Fatalf("compileExcludePatterns() error = %v", err)
+	}
+	exclusions := &Exclusions{patterns: compiled}
+	for _, path := range []string{"a/vendor/x.go", "a/vendor/x.go", "b/vendor/y.go", "pkg/kept.go"} {
+		exclusions.IsPathExcluded(path)
+	}
+	if len(exclusions.logged) != 2 {
+		t.Fatalf("logged = %v, want the two distinct excluded paths", exclusions.logged)
+	}
 }
 
 func TestCoverageCompileCLIExcludePatterns_Empty(t *testing.T) {
