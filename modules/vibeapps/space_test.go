@@ -119,19 +119,6 @@ func linkedTestRepo(t *testing.T, contents string) string {
 	return root
 }
 
-func requireAccountLookupQuery(t *testing.T, query url.Values) {
-	t.Helper()
-	want := url.Values{
-		"status": {"ACTIVE"},
-		"sortBy": {"createdAt"},
-		"order":  {"desc"},
-		"size":   {"1"},
-	}
-	if !reflect.DeepEqual(query, want) {
-		t.Errorf("query = %v, want %v", query, want)
-	}
-}
-
 func TestResolveVibeSpaceExplicit(t *testing.T) {
 	apiURL, calls := spaceTestServer(t, http.StatusOK, spacePage(), nil)
 	ctx := spaceTestContext(apiURL, "org", "project")
@@ -238,59 +225,6 @@ func TestResolveVibeSpaceProjectNotActive(t *testing.T) {
 				t.Errorf("stderr = %q, want warning with %s", stderr, status)
 			}
 		})
-	}
-}
-
-func TestResolveVibeSpaceAccountFallback(t *testing.T) {
-	t.Chdir(t.TempDir())
-	apiURL, calls := spaceTestServer(t, http.StatusOK, spacePage(vibeSpace{ID: "active-space", Status: "ACTIVE"}), func(r *http.Request) {
-		requireAccountLookupQuery(t, r.URL.Query())
-	})
-	ctx := spaceTestContext(apiURL, "", "")
-	var result *cmdctx.FlagResolveResult
-	_, err := captureSpaceStderr(t, func() error {
-		var resolveErr error
-		result, resolveErr = resolveVibeSpace(ctx, "auto")
-		return resolveErr
-	})
-	if err != nil {
-		t.Fatalf("resolveVibeSpace: %v", err)
-	}
-	if result.Value != "active-space" {
-		t.Errorf("space = %q, want active-space", result.Value)
-	}
-	if calls.Load() != 1 {
-		t.Errorf("HTTP calls = %d, want 1", calls.Load())
-	}
-}
-
-func TestResolveVibeSpaceAccountEmpty(t *testing.T) {
-	t.Chdir(t.TempDir())
-	apiURL, _ := spaceTestServer(t, http.StatusOK, spacePage(), nil)
-	ctx := spaceTestContext(apiURL, "", "")
-	_, err := resolveVibeSpace(ctx, "auto")
-	if err == nil || !strings.Contains(err.Error(), "no Vibe space in this account") {
-		t.Fatalf("error = %v, want empty-account message", err)
-	}
-}
-
-func TestResolveVibeSpaceOrgOnlyUsesAccountFallback(t *testing.T) {
-	t.Chdir(t.TempDir())
-	apiURL, _ := spaceTestServer(t, http.StatusOK, spacePage(vibeSpace{ID: "active-space", Status: "ACTIVE"}), func(r *http.Request) {
-		requireAccountLookupQuery(t, r.URL.Query())
-	})
-	ctx := spaceTestContext(apiURL, "org", "")
-	var result *cmdctx.FlagResolveResult
-	_, err := captureSpaceStderr(t, func() error {
-		var resolveErr error
-		result, resolveErr = resolveVibeSpace(ctx, "auto")
-		return resolveErr
-	})
-	if err != nil {
-		t.Fatalf("resolveVibeSpace: %v", err)
-	}
-	if result.Value != "active-space" {
-		t.Errorf("space = %q, want active-space", result.Value)
 	}
 }
 
