@@ -716,7 +716,7 @@ commands:
         page_size_default: 20
         page_size_max: 100
         total_expr: it.totalElements
-      columns: [version_tag, version_number, status, live, preview, commit, created_by, run_id, created]
+      columns: [id, version_tag, version_number, status, live, preview, commit, created_by, run_id, created]
 
   - command: execute vibeapp_version:deploy
     verb: execute

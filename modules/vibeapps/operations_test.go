@@ -421,71 +421,225 @@ func TestVibeRedeployRun(t *testing.T) {
 	}
 }
 
-func TestPullVibeapp(t *testing.T) {
-	newContext := func(dest string) *cmdctx.Ctx {
-		return &cmdctx.Ctx{
-			Id: "app", Args: []string{dest},
-			FlagValues: map[string]any{"space": "space"},
-		}
+func decodePullTestApp(t *testing.T, response string) *vibeappDetail {
+	t.Helper()
+	var app vibeappDetail
+	if err := json.Unmarshal([]byte(response), &app); err != nil {
+		t.Fatalf("decode AppDetailResponse: %v", err)
 	}
-	app := &vibeappDetail{
-		ID: "app", RepositoryURL: "https://example.invalid/repo.git",
-		Source: &vibeSource{ID: "source"},
-	}
-	fetch := func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil }
+	return &app
+}
 
-	t.Run("empty repository URL", func(t *testing.T) {
-		_, err := validateVibeappForPull(&vibeappDetail{ID: "app"}, "app")
-		if err == nil || !strings.Contains(err.Error(), "this app has no Harness Code repository") {
+func pullTestContext(dest, apiURL string) *cmdctx.Ctx {
+	ctx := spaceTestContext(apiURL, "org", "project")
+	ctx.Id = "app"
+	ctx.Args = []string{dest}
+	ctx.FlagValues = map[string]any{"space": "space"}
+	return ctx
+}
+
+func TestPullVibeapp(t *testing.T) {
+	t.Run("empty repository URLs", func(t *testing.T) {
+		app := decodePullTestApp(t, `{"id":"app","source":{"id":"source","origin":"zip"}}`)
+		_, err := validateVibeappForPull(app, "app")
+		if err == nil || !strings.Contains(err.Error(), "repositoryUrl or source.repositoryUrl") {
 			t.Fatalf("error = %v", err)
 		}
 	})
 
 	t.Run("Harness Code page resolves repository scope", func(t *testing.T) {
-		repo, org, project, ok, err := parseHarnessCodePage("https://example.invalid/ng/account/account/all/code/orgs/org/projects/project/repos/repo")
+		repo, org, project, ok, err := parseHarnessCodePage("https://api.example.test/ng/account/account/all/code/orgs/org/projects/project/repos/repo")
 		if err != nil || !ok || repo != "repo" || org != "org" || project != "project" {
 			t.Fatalf("repo=%q org=%q project=%q ok=%v err=%v", repo, org, project, ok, err)
 		}
-		if _, _, _, ok, err := parseHarnessCodePage(app.RepositoryURL); err != nil || ok {
+		if _, _, _, ok, err := parseHarnessCodePage("https://git.example.test/repo.git"); err != nil || ok {
 			t.Fatalf("direct git URL ok=%v err=%v", ok, err)
 		}
 	})
 
-	t.Run("nonempty destination does not clone", func(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		appResponse  string
+		offOriginGit bool
+		wantRepo     string
+	}{
+		{
+			name: "Harness Code mirror is preferred over a public source",
+			appResponse: `{"id":"app","repositoryUrl":"%s/ng/account/account/all/code/orgs/org/projects/project/repos/mirror",` +
+				`"source":{"id":"source","repositoryUrl":"https://git.example.test/original.git","origin":"git"}}`,
+			wantRepo: "mirror",
+		},
+		{
+			name: "imported Harness Code source resolves its UI URL",
+			appResponse: `{"id":"app","repositoryUrl":null,"source":{"id":"source",` +
+				`"repositoryUrl":"%s/ng/account/account/all/code/orgs/org/projects/project/repos/imported","origin":"harness_code"}}`,
+			wantRepo: "imported",
+		},
+		{
+			name: "resolved off-origin Harness Code URL gets no credentials",
+			appResponse: `{"id":"app","repositoryUrl":null,"source":{"id":"source",` +
+				`"repositoryUrl":"%s/ng/account/account/all/code/orgs/org/projects/project/repos/imported","origin":"harness_code"}}`,
+			wantRepo: "imported", offOriginGit: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			gitURL := ""
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/code/api/v1/repos/"+tt.wantRepo || r.URL.Query().Get("orgIdentifier") != "org" || r.URL.Query().Get("projectIdentifier") != "project" {
+					t.Errorf("unexpected repository request: %s?%s", r.URL.Path, r.URL.RawQuery)
+				}
+				writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"git_url": gitURL})
+			}))
+			defer server.Close()
+			gitURL = server.URL + "/git/repository.git"
+			if tt.offOriginGit {
+				gitURL = "https://git.example.test/repository.git"
+			}
+			app := decodePullTestApp(t, fmt.Sprintf(tt.appResponse, server.URL))
+			ctx := pullTestContext(filepath.Join(t.TempDir(), "clone"), server.URL)
+			if tt.offOriginGit {
+				ctx.Auth.PATToken = ""
+			}
+			clonedURL, credentialURL := "", "unset"
+			err := pullVibeapp(ctx, pullVibeappOptions{
+				fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
+				clone: func(_ *cmdctx.Ctx, cloneURL, credURL string, args []string) error {
+					clonedURL, credentialURL = cloneURL, credURL
+					return os.MkdirAll(args[2], 0o755)
+				},
+			})
+			if err != nil || clonedURL != gitURL {
+				t.Fatalf("clone URL=%q err=%v", clonedURL, err)
+			}
+			wantCredentialURL := gitURL
+			if tt.offOriginGit {
+				wantCredentialURL = ""
+			}
+			if credentialURL != wantCredentialURL {
+				t.Fatalf("credential URL=%q, want %q", credentialURL, wantCredentialURL)
+			}
+		})
+	}
+
+	for _, tt := range []struct {
+		name, origin string
+	}{
+		{name: "public Git source", origin: "git"},
+		{name: "SCM Git source", origin: "github"},
+	} {
+		t.Run(tt.name+" clones without Harness credentials", func(t *testing.T) {
+			const repositoryURL = "https://git.example.test/repository.git"
+			app := decodePullTestApp(t, fmt.Sprintf(`{"id":"app","repositoryUrl":null,"source":{"id":"source","repositoryUrl":%q,"origin":%q}}`, repositoryURL, tt.origin))
+			dest := filepath.Join(t.TempDir(), "clone")
+			ctx := pullTestContext(dest, "https://api.example.test")
+			ctx.Auth.PATToken = ""
+			err := pullVibeapp(ctx, pullVibeappOptions{
+				fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
+				clone: func(_ *cmdctx.Ctx, cloneURL, credURL string, args []string) error {
+					if cloneURL != repositoryURL || credURL != "" || len(args) != 3 || args[0] != "clone" || args[2] != dest {
+						t.Fatalf("clone URL=%q credential URL=%q args=%v", cloneURL, credURL, args)
+					}
+					return os.MkdirAll(dest, 0o755)
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			link, err := loadVibeappLink(dest)
+			if err != nil || link == nil || link.SpaceID != "space" || link.AppID != "app" || link.SourceID != "source" {
+				t.Fatalf("link=%+v err=%v", link, err)
+			}
+		})
+	}
+
+	t.Run("nonempty destination is preserved", func(t *testing.T) {
+		app := decodePullTestApp(t, `{"id":"app","repositoryUrl":null,"source":{"id":"source","repositoryUrl":"https://git.example.test/repository.git","origin":"git"}}`)
 		dest := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dest, "keep"), []byte("data"), 0o600); err != nil {
+		keep := filepath.Join(dest, "keep")
+		if err := os.WriteFile(keep, []byte("data"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		cloned := false
-		err := pullVibeapp(newContext(dest), pullVibeappOptions{
-			fetchApp: fetch,
-			clone: func(*cmdctx.Ctx, string, []string) error {
+		err := pullVibeapp(pullTestContext(dest, "https://api.example.test"), pullVibeappOptions{
+			fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
+			clone: func(*cmdctx.Ctx, string, string, []string) error {
 				cloned = true
 				return nil
 			},
 		})
-		if err == nil || !strings.Contains(err.Error(), "already exists and is not empty") || cloned {
-			t.Fatalf("cloned=%v err=%v", cloned, err)
+		data, readErr := os.ReadFile(keep)
+		if err == nil || !strings.Contains(err.Error(), "already exists and is not empty") || cloned || readErr != nil || string(data) != "data" {
+			t.Fatalf("cloned=%v err=%v kept=%q readErr=%v", cloned, err, data, readErr)
 		}
 	})
+}
 
-	t.Run("successful clone writes three field link", func(t *testing.T) {
-		dest := filepath.Join(t.TempDir(), "clone")
-		err := pullVibeapp(newContext(dest), pullVibeappOptions{
-			fetchApp: fetch,
-			clone: func(_ *cmdctx.Ctx, repoURL string, args []string) error {
-				if repoURL != app.RepositoryURL || len(args) != 3 || args[0] != "clone" || args[2] != dest {
-					t.Fatalf("repo=%q args=%v", repoURL, args)
+func TestPullVibeappGitCredentials(t *testing.T) {
+	ctx := spaceTestContext("https://api.example.test", "org", "project")
+	ctx.Auth.PATToken = ""
+	env, err := gitEnvironment(ctx, "")
+	if err != nil {
+		t.Fatalf("anonymous git environment: %v", err)
+	}
+	for _, value := range env {
+		if strings.HasPrefix(value, "GIT_CONFIG_VALUE_0=Authorization:") {
+			t.Fatalf("anonymous git environment contains Harness authorization")
+		}
+	}
+
+	if _, err := gitEnvironment(ctx, "https://api.example.test/git/repository.git"); err == nil || !strings.Contains(err.Error(), "requires PAT-based auth") {
+		t.Fatalf("Harness Code clone without PAT error = %v", err)
+	}
+	ctx.Auth.Email = "test-user"
+	ctx.Auth.PATToken = "placeholder"
+	env, err = gitEnvironment(ctx, "https://api.example.test/git/repository.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := strings.Join(env, "\n")
+	if !strings.Contains(values, "GIT_CONFIG_KEY_0=http.https://api.example.test/.extraheader") || !strings.Contains(values, "GIT_CONFIG_VALUE_0=Authorization: Basic ") {
+		t.Fatalf("Harness Code git environment lacks scoped basic auth")
+	}
+}
+
+func TestPullVibeappFailureCleanup(t *testing.T) {
+	for _, preexisting := range []bool{false, true} {
+		for _, failure := range []string{"clone", "link"} {
+			t.Run(fmt.Sprintf("%s failure preexisting=%t", failure, preexisting), func(t *testing.T) {
+				app := decodePullTestApp(t, `{"id":"app","repositoryUrl":null,"source":{"id":"source","repositoryUrl":"https://git.example.test/repository.git","origin":"git"}}`)
+				dest := filepath.Join(t.TempDir(), "clone")
+				if preexisting {
+					if err := os.Mkdir(dest, 0o755); err != nil {
+						t.Fatal(err)
+					}
 				}
-				return os.MkdirAll(dest, 0o755)
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
+				err := pullVibeapp(pullTestContext(dest, "https://api.example.test"), pullVibeappOptions{
+					fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
+					clone: func(_ *cmdctx.Ctx, _, _ string, _ []string) error {
+						if err := os.MkdirAll(dest, 0o755); err != nil {
+							return err
+						}
+						if err := os.WriteFile(filepath.Join(dest, "cloned-file"), []byte("clone"), 0o600); err != nil {
+							return err
+						}
+						if failure == "clone" {
+							return fmt.Errorf("clone failed")
+						}
+						return os.WriteFile(filepath.Join(dest, ".harness"), []byte("blocks link directory"), 0o600)
+					},
+				})
+				if err == nil {
+					t.Fatal("pull succeeded, want failure")
+				}
+				entries, readErr := os.ReadDir(dest)
+				if preexisting {
+					if readErr != nil || len(entries) != 0 {
+						t.Fatalf("pre-existing destination entries=%v readErr=%v", entries, readErr)
+					}
+				} else if !os.IsNotExist(readErr) {
+					t.Fatalf("new destination still exists: entries=%v readErr=%v", entries, readErr)
+				}
+			})
 		}
-		link, err := loadVibeappLink(dest)
-		if err != nil || link == nil || link.SpaceID != "space" || link.AppID != "app" || link.SourceID != "source" {
-			t.Fatalf("link=%+v err=%v", link, err)
-		}
-	})
+	}
 }

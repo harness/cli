@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/harness/cli/v3/pkg/client"
@@ -46,18 +47,28 @@ func gitHost(rawURL string) (string, error) {
 	return u.Host, nil
 }
 
-// runGitCommand execs git with args, streaming stdio through, injecting PAT
-// credentials scoped to credURL's host.
-func runGitCommand(cc *cmdctx.Ctx, credURL string, args ...string) error {
+func gitEnvironment(cc *cmdctx.Ctx, credURL string) ([]string, error) {
 	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if credURL == "" {
+		return env, nil
+	}
 	if cc.Auth.PATToken == "" {
-		return fmt.Errorf("this operation requires PAT-based auth (email + PAT); the current auth session has no PAT")
+		return nil, fmt.Errorf("cloning this Harness Code repository requires PAT-based auth (email + PAT); the current auth session has no PAT")
 	}
 	host, err := gitHost(credURL)
 	if err != nil {
+		return nil, err
+	}
+	return append(env, gitCredentialEnv(host, cc.Auth.Email, cc.Auth.PATToken)...), nil
+}
+
+// runGitCommand keeps credentials in the subprocess environment; an empty
+// credURL leaves authentication to the remote and the user's git configuration.
+func runGitCommand(cc *cmdctx.Ctx, credURL string, args ...string) error {
+	env, err := gitEnvironment(cc, credURL)
+	if err != nil {
 		return err
 	}
-	env = append(env, gitCredentialEnv(host, cc.Auth.Email, cc.Auth.PATToken)...)
 
 	hlog.Debug("git " + strings.Join(args, " "))
 
@@ -84,21 +95,26 @@ func vibeappForPull(ctx *cmdctx.Ctx, appID string) (*vibeappDetail, error) {
 }
 
 func validateVibeappForPull(app *vibeappDetail, appID string) (*vibeappDetail, error) {
-	if app.RepositoryURL == "" {
-		return nil, fmt.Errorf("this app has no Harness Code repository (app %s)", appID)
-	}
 	if app.Source == nil || app.Source.ID == "" {
 		return nil, fmt.Errorf("app %q has no source id in response", appID)
+	}
+	if app.RepositoryURL == "" && app.Source.RepositoryURL == "" {
+		return nil, fmt.Errorf("app %q has no repository URL in either repositoryUrl or source.repositoryUrl", appID)
 	}
 	return app, nil
 }
 
-// pullVibeappWorkflow implements "pull vibeapp <id> [<dest-dir>]" (git clone). A
-// manually cloned-then-edited checkout is unambiguously that app's directory, so it
-// writes the .harness/vibeapp.yaml link file on success — same as "execute
-// vibeapp:deploy" does on first deploy — so a later deploy from here updates this app
-// instead of creating a duplicate.
-func vibeappRepositoryGitURL(ctx *cmdctx.Ctx, repositoryURL string) (string, error) {
+func vibeappRepositoryForPull(app *vibeappDetail) (repositoryURL string, harnessCode bool) {
+	if app.RepositoryURL != "" {
+		return app.RepositoryURL, true
+	}
+	return app.Source.RepositoryURL, app.Source.Origin == "harness_code" || app.Source.Type == "HARNESS_CODE"
+}
+
+func vibeappRepositoryGitURL(ctx *cmdctx.Ctx, repositoryURL string, harnessCode bool) (string, error) {
+	if !harnessCode {
+		return repositoryURL, nil
+	}
 	repoID, orgID, projectID, harnessCodePage, err := parseHarnessCodePage(repositoryURL)
 	if err != nil || !harnessCodePage {
 		return repositoryURL, err
@@ -152,9 +168,14 @@ func parseHarnessCodePage(rawURL string) (repoID, orgID, projectID string, ok bo
 
 type pullVibeappOptions struct {
 	fetchApp func(*cmdctx.Ctx, string) (*vibeappDetail, error)
-	clone    func(*cmdctx.Ctx, string, []string) error
+	clone    func(*cmdctx.Ctx, string, string, []string) error
 }
 
+// pullVibeappWorkflow implements "pull vibeapp <id> [<dest-dir>]" (git clone). A
+// manually cloned-then-edited checkout is unambiguously that app's directory, so it
+// writes the .harness/vibeapp.yaml link file on success — same as "execute
+// vibeapp:deploy" does on first deploy — so a later deploy from here updates this app
+// instead of creating a duplicate.
 func pullVibeappWorkflow(ctx *cmdctx.Ctx) error {
 	return pullVibeapp(ctx, pullVibeappOptions{})
 }
@@ -167,8 +188,8 @@ func pullVibeapp(ctx *cmdctx.Ctx, opts pullVibeappOptions) error {
 		if err := requireGit(); err != nil {
 			return err
 		}
-		opts.clone = func(ctx *cmdctx.Ctx, repoURL string, args []string) error {
-			return runGitCommand(ctx, repoURL, args...)
+		opts.clone = func(ctx *cmdctx.Ctx, repoURL, credURL string, args []string) error {
+			return runGitCommand(ctx, credURL, args...)
 		}
 	}
 
@@ -176,16 +197,17 @@ func pullVibeapp(ctx *cmdctx.Ctx, opts pullVibeappOptions) error {
 	if err != nil {
 		return err
 	}
-	repoURL := app.RepositoryURL
+	repoURL, harnessCode := vibeappRepositoryForPull(app)
 	destDir := repoDirFromURL(repoURL)
 	explicitDest := len(ctx.Args) > 0
 	if explicitDest {
 		destDir = ctx.Args[0]
 	}
-	if err := checkVibeappPullDestination(destDir); err != nil {
+	destinationExisted, err := checkVibeappPullDestination(destDir)
+	if err != nil {
 		return err
 	}
-	gitURL, err := vibeappRepositoryGitURL(ctx, repoURL)
+	gitURL, err := vibeappRepositoryGitURL(ctx, repoURL, harnessCode)
 	if err != nil {
 		return err
 	}
@@ -193,31 +215,57 @@ func pullVibeapp(ctx *cmdctx.Ctx, opts pullVibeappOptions) error {
 	if explicitDest {
 		args = append(args, destDir)
 	}
-	if err := opts.clone(ctx, gitURL, args); err != nil {
-		return err
+	credURL := ""
+	if harnessCode && sameOrigin(gitURL, ctx.Auth.APIUrl) {
+		credURL = gitURL
 	}
-	return writeVibeappLink(destDir, cmdctx.GetString(ctx.FlagValues, "space"), app.ID, app.Source.ID)
+	if err := opts.clone(ctx, gitURL, credURL, args); err != nil {
+		return cleanupVibeappPullFailure(destDir, destinationExisted, err)
+	}
+	if err := writeVibeappLink(destDir, cmdctx.GetString(ctx.FlagValues, "space"), app.ID, app.Source.ID); err != nil {
+		return cleanupVibeappPullFailure(destDir, destinationExisted, err)
+	}
+	return nil
 }
 
-func checkVibeappPullDestination(destDir string) error {
+func checkVibeappPullDestination(destDir string) (bool, error) {
 	info, err := os.Stat(destDir)
 	if os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("checking destination %s: %w", destDir, err)
+		return false, fmt.Errorf("checking destination %s: %w", destDir, err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("destination %s already exists and is not a directory", destDir)
+		return false, fmt.Errorf("destination %s already exists and is not a directory", destDir)
 	}
 	entries, err := os.ReadDir(destDir)
 	if err != nil {
-		return fmt.Errorf("reading destination %s: %w", destDir, err)
+		return false, fmt.Errorf("reading destination %s: %w", destDir, err)
 	}
 	if len(entries) > 0 {
-		return fmt.Errorf("destination %s already exists and is not empty", destDir)
+		return false, fmt.Errorf("destination %s already exists and is not empty", destDir)
 	}
-	return nil
+	return true, nil
+}
+
+func cleanupVibeappPullFailure(destDir string, preserveDir bool, cause error) error {
+	if !preserveDir {
+		if err := os.RemoveAll(destDir); err != nil {
+			return fmt.Errorf("%w; removing the new destination after the failure: %v", cause, err)
+		}
+		return cause
+	}
+	entries, err := os.ReadDir(destDir)
+	if err != nil {
+		return fmt.Errorf("%w; reading the existing destination for cleanup: %v", cause, err)
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(destDir, entry.Name())); err != nil {
+			return fmt.Errorf("%w; removing cloned content from the existing destination: %v", cause, err)
+		}
+	}
+	return cause
 }
 
 // repoDirFromURL mirrors git clone's own default destination-directory rule:
