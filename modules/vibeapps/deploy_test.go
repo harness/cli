@@ -400,6 +400,69 @@ func TestPutUploadFileRedirectStripsCredentials(t *testing.T) {
 	}
 }
 
+func TestPutUploadFileReplaysBodyOn307And308(t *testing.T) {
+	localFile := filepath.Join(t.TempDir(), "source.zip")
+	if err := os.WriteFile(localFile, []byte("zip-bytes"), 0o644); err != nil {
+		t.Fatalf("write zip: %v", err)
+	}
+	for _, code := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			var gotMethod, gotBody string
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				gotMethod, gotBody = r.Method, string(body)
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(target.Close)
+			redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.URL, code)
+			}))
+			t.Cleanup(redirector.Close)
+			if err := putUploadFile(spaceTestContext("https://api.example.test", "", ""), vibeUpload{Method: http.MethodPut, URL: redirector.URL}, localFile); err != nil {
+				t.Fatalf("putUploadFile: %v", err)
+			}
+			if gotMethod != http.MethodPut || gotBody != "zip-bytes" {
+				t.Fatalf("redirected request = %s %q, want PUT %q", gotMethod, gotBody, "zip-bytes")
+			}
+		})
+	}
+}
+
+func TestPutUploadFileStopsRedirectLoop(t *testing.T) {
+	localFile := filepath.Join(t.TempDir(), "source.zip")
+	if err := os.WriteFile(localFile, []byte("zip"), 0o644); err != nil {
+		t.Fatalf("write zip: %v", err)
+	}
+	var hits int
+	loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		http.Redirect(w, r, r.URL.String(), http.StatusFound)
+	}))
+	t.Cleanup(loop.Close)
+	err := putUploadFile(spaceTestContext("https://api.example.test", "", ""), vibeUpload{Method: http.MethodPut, URL: loop.URL}, localFile)
+	if err == nil || !strings.Contains(err.Error(), "redirects") || hits > maxUploadRedirects {
+		t.Fatalf("err = %v after %d requests, want redirect-limit error within %d", err, hits, maxUploadRedirects)
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	api := "https://app.example.test"
+	tests := map[string]bool{
+		"https://app.example.test/upload":     true,
+		"https://APP.example.test:443/upload": true,
+		"http://app.example.test/upload":      false,
+		"https://app.example.test:8443/x":     false,
+		"https://storage.example.test/x":      false,
+		"https://sub.app.example.test/x":      false,
+		"://bad":                              false,
+	}
+	for raw, want := range tests {
+		if got := sameOrigin(raw, api); got != want {
+			t.Errorf("sameOrigin(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}
+
 func TestStartOnboardingUploadRetry(t *testing.T) {
 	for _, succeed := range []bool{true, false} {
 		t.Run(fmt.Sprintf("succeed_%t", succeed), func(t *testing.T) {

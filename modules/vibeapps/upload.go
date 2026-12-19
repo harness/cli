@@ -134,6 +134,9 @@ func putUploadFile(ctx *cmdctx.Ctx, target vibeUpload, localFile string) error {
 		return fmt.Errorf("building upload request: %w", err)
 	}
 	req.ContentLength = fi.Size()
+	// Without GetBody, net/http does not follow a 307/308 for a file body and the
+	// upload would end on the redirect response.
+	req.GetBody = func() (io.ReadCloser, error) { return os.Open(localFile) }
 	for k, v := range target.Headers {
 		req.Header.Set(k, v)
 	}
@@ -145,14 +148,17 @@ func putUploadFile(ctx *cmdctx.Ctx, target vibeUpload, localFile string) error {
 	// The upload target's own headers (or a GCS pre-signed query string) already carry
 	// whatever auth that URL needs; only add ours when the URL points back at our own API
 	// host, since GCS would reject an unsigned extra header on a signed URL.
-	if sameHost(target.URL, ctx.Auth.APIUrl) {
+	if sameOrigin(target.URL, ctx.Auth.APIUrl) {
 		ctx.Auth.SetAuthHeader(req)
 	}
 
 	httpClient := &http.Client{
 		Timeout: 10 * time.Minute,
-		CheckRedirect: func(redirect *http.Request, _ []*http.Request) error {
-			if !sameHost(redirect.URL.String(), ctx.Auth.APIUrl) {
+		CheckRedirect: func(redirect *http.Request, via []*http.Request) error {
+			if len(via) >= maxUploadRedirects {
+				return fmt.Errorf("upload stopped after %d redirects", maxUploadRedirects)
+			}
+			if !sameOrigin(redirect.URL.String(), ctx.Auth.APIUrl) {
 				redirect.Header.Del("x-api-key")
 				redirect.Header.Del("Authorization")
 				redirect.Header.Del("Harness-Account")
@@ -173,7 +179,11 @@ func putUploadFile(ctx *cmdctx.Ctx, target vibeUpload, localFile string) error {
 	return nil
 }
 
-func sameHost(rawURL, apiURL string) bool {
+const maxUploadRedirects = 10
+
+// sameOrigin compares scheme, host and effective port, so an https API URL never
+// trusts an http URL on the same host.
+func sameOrigin(rawURL, apiURL string) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return false
@@ -182,7 +192,20 @@ func sameHost(rawURL, apiURL string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(u.Host, a.Host)
+	return strings.EqualFold(u.Scheme, a.Scheme) && strings.EqualFold(u.Hostname(), a.Hostname()) && effectivePort(u) == effectivePort(a)
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
 
 func formatBytes(n int64) string {
