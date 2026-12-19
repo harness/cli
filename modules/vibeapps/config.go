@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -156,61 +155,104 @@ func readVibeConfigFile(path string) (map[string]vibeConfigBlocks, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading config file %s: %w", path, err)
 	}
-	var configs map[string]vibeConfigBlocks
-	if err := yaml.Unmarshal(data, &configs); err != nil {
+	// Decoding into yaml.Node keeps every number as its source literal; unmarshalling
+	// into any would round fractions and integers beyond uint64 through float64.
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("parsing config file %s: %w", path, err)
 	}
-	for env, block := range configs {
+	configs := map[string]vibeConfigBlocks{}
+	if len(doc.Content) == 0 {
+		return configs, nil
+	}
+	root, err := vibeConfigValue(doc.Content[0])
+	if err != nil {
+		return nil, fmt.Errorf("parsing config file %s: %w", path, err)
+	}
+	envs, ok := root.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("config file %s must map default, preview or production to their config blocks", path)
+	}
+	for env, raw := range envs {
 		if env != "default" && env != "preview" && env != "production" {
 			return nil, fmt.Errorf("config file %s has unknown environment %q: use default, preview, or production", path, env)
 		}
-		block.AppConfigs = normalizeVibeConfigMapNumbers(block.AppConfigs)
-		block.RuntimeConfigs = normalizeVibeConfigMapNumbers(block.RuntimeConfigs)
-		block.RuntimeSecrets = normalizeVibeConfigMapNumbers(block.RuntimeSecrets)
+		blocks, ok := raw.(map[string]any)
+		if raw != nil && !ok {
+			return nil, fmt.Errorf("config file %s: %s must be a mapping of appConfigs, runtimeConfigs and runtimeSecrets", path, env)
+		}
+		var block vibeConfigBlocks
+		for name, target := range map[string]*map[string]any{"appConfigs": &block.AppConfigs, "runtimeConfigs": &block.RuntimeConfigs, "runtimeSecrets": &block.RuntimeSecrets} {
+			value, present := blocks[name]
+			if !present || value == nil {
+				continue
+			}
+			m, ok := value.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("config file %s: %s.%s must be a mapping", path, env, name)
+			}
+			*target = m
+		}
 		configs[env] = block
 	}
 	return configs, nil
 }
 
-func normalizeVibeConfigMapNumbers(input map[string]any) map[string]any {
-	if input == nil {
-		return nil
-	}
-	return normalizeVibeConfigNumbers(input).(map[string]any)
-}
+var vibeJSONNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 
-func normalizeVibeConfigNumbers(value any) any {
-	switch value := value.(type) {
-	case int:
-		return json.Number(strconv.FormatInt(int64(value), 10))
-	case int8:
-		return json.Number(strconv.FormatInt(int64(value), 10))
-	case int16:
-		return json.Number(strconv.FormatInt(int64(value), 10))
-	case int32:
-		return json.Number(strconv.FormatInt(int64(value), 10))
-	case int64:
-		return json.Number(strconv.FormatInt(value, 10))
-	case uint:
-		return json.Number(strconv.FormatUint(uint64(value), 10))
-	case uint8:
-		return json.Number(strconv.FormatUint(uint64(value), 10))
-	case uint16:
-		return json.Number(strconv.FormatUint(uint64(value), 10))
-	case uint32:
-		return json.Number(strconv.FormatUint(uint64(value), 10))
-	case uint64:
-		return json.Number(strconv.FormatUint(value, 10))
-	case map[string]any:
-		for key, nested := range value {
-			value[key] = normalizeVibeConfigNumbers(nested)
+func vibeConfigValue(node *yaml.Node) (any, error) {
+	switch node.Kind {
+	case yaml.AliasNode:
+		return vibeConfigValue(node.Alias)
+	case yaml.DocumentNode:
+		if len(node.Content) == 0 {
+			return nil, nil
 		}
-	case []any:
-		for i, nested := range value {
-			value[i] = normalizeVibeConfigNumbers(nested)
+		return vibeConfigValue(node.Content[0])
+	case yaml.MappingNode:
+		out := make(map[string]any, len(node.Content)/2)
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := node.Content[i]
+			if key.Kind != yaml.ScalarNode {
+				return nil, fmt.Errorf("line %d: mapping keys must be plain strings", key.Line)
+			}
+			value, err := vibeConfigValue(node.Content[i+1])
+			if err != nil {
+				return nil, err
+			}
+			out[key.Value] = value
+		}
+		return out, nil
+	case yaml.SequenceNode:
+		out := make([]any, 0, len(node.Content))
+		for _, item := range node.Content {
+			value, err := vibeConfigValue(item)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, value)
+		}
+		return out, nil
+	case yaml.ScalarNode:
+		switch node.ShortTag() {
+		case "!!null":
+			return nil, nil
+		case "!!bool":
+			var b bool
+			if err := node.Decode(&b); err != nil {
+				return nil, fmt.Errorf("line %d: %w", node.Line, err)
+			}
+			return b, nil
+		case "!!int", "!!float":
+			if !vibeJSONNumber.MatchString(node.Value) {
+				return nil, fmt.Errorf("line %d: number %q must be a plain decimal (no hex, octal, underscores, +, .inf or .nan)", node.Line, node.Value)
+			}
+			return json.Number(node.Value), nil
+		default:
+			return node.Value, nil
 		}
 	}
-	return value
+	return nil, fmt.Errorf("line %d: unsupported YAML value", node.Line)
 }
 
 func readVibeUpdateChanges(ctx *cmdctx.Ctx) (vibeConfigChanges, error) {

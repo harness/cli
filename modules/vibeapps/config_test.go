@@ -107,8 +107,10 @@ func TestMergeVibeConfigDeepMergesAppConfigs(t *testing.T) {
 				"enabled": true, "minReplicas": json.Number("1"), "maxReplicas": json.Number("3"), "removeMe": "stored",
 			},
 			"resources": map[string]any{
-				"limits":   map[string]any{"cpu": "1", "memory": "1Gi"},
-				"requests": []any{"old", "values"},
+				"limits":      map[string]any{"cpu": "1", "memory": "1Gi"},
+				"requests":    []any{"old", "values"},
+				"mapToScalar": map[string]any{"nested": "stored"},
+				"scalarToMap": "stored",
 			},
 		},
 		RuntimeConfigs: map[string]any{},
@@ -117,8 +119,10 @@ func TestMergeVibeConfigDeepMergesAppConfigs(t *testing.T) {
 	file := &vibeConfigBlocks{AppConfigs: map[string]any{
 		"hpa": map[string]any{"maxReplicas": json.Number("5"), "removeMe": nil},
 		"resources": map[string]any{
-			"limits":   map[string]any{"cpu": "2"},
-			"requests": []any{"new"},
+			"limits":      map[string]any{"cpu": "2"},
+			"requests":    []any{"new"},
+			"mapToScalar": "file",
+			"scalarToMap": map[string]any{"nested": "file", "dropped": nil},
 		},
 		"workloads": map[string]any{"dropFromNewObject": nil, "added": true},
 	}}
@@ -126,8 +130,10 @@ func TestMergeVibeConfigDeepMergesAppConfigs(t *testing.T) {
 	want := map[string]any{
 		"hpa": map[string]any{"enabled": true, "minReplicas": json.Number("1"), "maxReplicas": json.Number("5")},
 		"resources": map[string]any{
-			"limits":   map[string]any{"cpu": "2", "memory": "1Gi"},
-			"requests": []any{"new"},
+			"limits":      map[string]any{"cpu": "2", "memory": "1Gi"},
+			"requests":    []any{"new"},
+			"mapToScalar": "file",
+			"scalarToMap": map[string]any{"nested": "file"},
 		},
 		"workloads": map[string]any{"added": true},
 	}
@@ -376,6 +382,43 @@ func TestReadVibeConfigFile(t *testing.T) {
 	ctx.FlagValues["env"] = "production"
 	if _, err := readVibeUpdateChanges(ctx); err == nil || !strings.Contains(err.Error(), `no "production" block`) {
 		t.Fatalf("missing selected block error = %v", err)
+	}
+}
+
+func TestReadVibeConfigFileKeepsNumberLiterals(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"yaml": "default:\n  appConfigs:\n    hpa:\n      fraction: 0.30000000000000004441\n      huge: 18446744073709551617\n      negative: -12.5e3\n      quoted: \"0012\"\n    replicas: 3\n",
+		"json": `{"default":{"appConfigs":{"hpa":{"fraction":0.30000000000000004441,"huge":18446744073709551617,"negative":-12.5e3,"quoted":"0012"},"replicas":3}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(dir, "config."+name)
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			configs, err := readVibeConfigFile(path)
+			if err != nil {
+				t.Fatalf("readVibeConfigFile: %v", err)
+			}
+			body, err := json.Marshal(configs["default"].AppConfigs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, literal := range []string{`"fraction":0.30000000000000004441`, `"huge":18446744073709551617`, `"negative":-12.5e3`, `"quoted":"0012"`, `"replicas":3`} {
+				if !strings.Contains(string(body), literal) {
+					t.Errorf("serialized appConfigs %s missing %s", body, literal)
+				}
+			}
+		})
+	}
+	for _, bad := range []string{"0x1F", "1_000", ".inf", "+5"} {
+		path := filepath.Join(dir, "bad.yaml")
+		if err := os.WriteFile(path, []byte("default:\n  appConfigs:\n    replicas: "+bad+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readVibeConfigFile(path); err == nil || !strings.Contains(err.Error(), "plain decimal") {
+			t.Errorf("number %s: err = %v, want plain-decimal error", bad, err)
+		}
 	}
 }
 
