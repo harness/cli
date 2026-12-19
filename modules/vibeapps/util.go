@@ -13,14 +13,6 @@ import (
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
-// sentinelSpaceID is the single hardcoded default space UUID the vibe-orchestrator
-// API uses server-side today (no multi-space concept exists yet).
-const sentinelSpaceID = "00000000-0000-0000-0000-000000000001"
-
-// apiPrefix is the vibe-orchestrator service's mount point ahead of its own
-// /api/v1 routes, matching the paths used in pkg/spec/vibeapps.spec.yaml.
-const apiPrefix = "/vibe-orchestrator"
-
 const vibeModePrefix = "/vibe-mode/v2"
 
 func spacePath(spaceID string) string {
@@ -89,6 +81,11 @@ func postVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
 		return nil, decodeVibeError(err)
 	}
 	return raw, nil
+}
+
+func isVibeErrorCode(err error, code string) bool {
+	var apiErr *ApiError
+	return errors.As(err, &apiErr) && apiErr.Code == code
 }
 
 func decodeVibeError(err error) error {

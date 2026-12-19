@@ -6,8 +6,10 @@ package vibeapps
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,19 +56,19 @@ func loadVibeappLink(root string) (*vibeappLink, error) {
 // writeVibeappLink writes root's link file and best-effort ensures .harness/ is
 // gitignored. Gitignore bookkeeping failures are only warned about, not fatal —
 // the link file itself is what matters for future deploys.
-func writeVibeappLink(root, appID string) error {
+func writeVibeappLink(root, spaceID, appID, sourceID string) error {
 	dir := filepath.Join(root, ".harness")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("creating .harness directory: %w", err)
 	}
-	data, err := yaml.Marshal(&vibeappLink{AppID: appID})
+	data, err := yaml.Marshal(&vibeappLink{SpaceID: spaceID, AppID: appID, SourceID: sourceID})
 	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "vibeapp.yaml"), data, 0o644); err != nil {
 		return fmt.Errorf("writing %s: %w", vibeappLinkFile, err)
 	}
-	hlog.Debug("wrote vibeapp link file", "path", filepath.Join(root, vibeappLinkFile), "app_id", appID)
+	hlog.Debug("wrote vibeapp link file", "path", filepath.Join(root, vibeappLinkFile), "space_id", spaceID, "app_id", appID, "source_id", sourceID)
 	if err := ensureHarnessGitignored(root); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 	}
@@ -217,65 +219,64 @@ func addFileToZip(zw *zip.Writer, root, rel string) error {
 	return nil
 }
 
-type vibeappSummary struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Status string `json:"status"`
+type vibeappDetail struct {
+	ID            string      `json:"id"`
+	Identifier    string      `json:"identifier"`
+	Name          string      `json:"name"`
+	Status        string      `json:"status"`
+	PreviewURL    string      `json:"previewUrl"`
+	ProductionURL string      `json:"productionUrl"`
+	RepositoryURL string      `json:"repositoryUrl"`
+	Source        *vibeSource `json:"source"`
 }
 
-// getVibeappByID fetches an app by id. A nil, nil return means the app doesn't exist.
-func getVibeappByID(ctx *cmdctx.Ctx, id string) (*vibeappSummary, error) {
-	raw, _, err := client.New(ctx).Get(apiPrefix+"/api/v1/apps/"+id, nil)
+// getVibeappByID fetches an app by id in spaceID. A nil, nil return means the app doesn't exist.
+func getVibeappByID(ctx *cmdctx.Ctx, spaceID, id string) (*vibeappDetail, error) {
+	raw, err := getVibeJSON(ctx, spacePath(spaceID)+"/apps/"+id)
 	if err != nil {
-		if strings.Contains(err.Error(), "404") {
+		var apiErr *ApiError
+		var clientErr *client.APIError
+		if (errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound) ||
+			(errors.As(err, &clientErr) && clientErr.Status == http.StatusNotFound) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("fetching app %s: %w", id, err)
 	}
-	var app vibeappSummary
+	var app vibeappDetail
 	if err := decodeInto(raw, &app); err != nil {
 		return nil, fmt.Errorf("parsing app response: %w", err)
 	}
-	return &app, nil
-}
-
-func createVibeapp(ctx *cmdctx.Ctx, name, sourceID string) (*vibeappSummary, error) {
-	path := fmt.Sprintf(apiPrefix+"/api/v1/spaces/%s/apps", sentinelSpaceID)
-	raw, _, err := client.New(ctx).Post(path, nil, map[string]any{
-		"name":     name,
-		"sourceId": sourceID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("creating app: %w", err)
-	}
-	var app vibeappSummary
-	if err := decodeInto(raw, &app); err != nil {
-		return nil, fmt.Errorf("parsing create-app response: %w", err)
-	}
 	if app.ID == "" {
-		return nil, fmt.Errorf("create-app response had no app id")
+		return nil, fmt.Errorf("app response had no app id")
 	}
 	return &app, nil
 }
 
-func triggerVibeappDeployment(ctx *cmdctx.Ctx, appID, workflowName string) (string, error) {
-	body := map[string]any{}
-	if workflowName != "" {
-		body["workflowName"] = workflowName
+func createVibeappForDeploy(ctx *cmdctx.Ctx, spaceID, name, description string) (*vibeappDetail, *vibeSourceVersion, error) {
+	body := map[string]any{"name": name, "includeUpload": true, "source": "zip"}
+	if description != "" {
+		body["description"] = description
 	}
-	raw, _, err := client.New(ctx).Post(apiPrefix+"/api/v1/apps/"+appID+"/deployments", nil, body)
+	raw, err := postVibeJSON(ctx, spacePath(spaceID)+"/apps", body)
 	if err != nil {
-		return "", fmt.Errorf("triggering deployment: %w", err)
+		return nil, nil, fmt.Errorf("creating app: %w", err)
 	}
-	deploymentID, _ := asMap(raw)["id"].(string)
-	if deploymentID == "" {
-		return "", fmt.Errorf("trigger-deployment response had no deployment id")
+	var app vibeappDetail
+	if err := decodeInto(raw, &app); err != nil {
+		return nil, nil, fmt.Errorf("parsing create-app response: %w", err)
 	}
-	return deploymentID, nil
+	if app.ID == "" || app.Source == nil || app.Source.ID == "" || len(app.Source.Versions) == 0 {
+		return nil, nil, fmt.Errorf("create-app response did not include an app, source, and initial source version")
+	}
+	version := &app.Source.Versions[0]
+	if version.ID == "" || version.Upload.URL == "" {
+		return nil, nil, fmt.Errorf("create-app response did not include the initial version upload")
+	}
+	return &app, version, nil
 }
 
 // deployPlanKind is the action "execute vibeapp:deploy" will take against the
-// vibe-orchestrator, per the id-vs-link-file overwrite-semantics table.
+// Vibe Mode app, per the id-vs-link-file overwrite-semantics table.
 type deployPlanKind string
 
 const (
@@ -292,6 +293,7 @@ type deployPlan struct {
 	Kind    deployPlanKind
 	AppID   string // set for Reuse/Adopt; empty for Create/RecreateLink
 	AppName string // best-effort, from the GET; empty if not fetched (Create) or unknown
+	App     *vibeappDetail
 }
 
 // resolveDeployPlan implements the id-vs-link-file overwrite-semantics table for
@@ -299,40 +301,34 @@ type deployPlan struct {
 // back both --check and the real deploy path. It errors exactly when a real deploy
 // would hard-error: an explicitly-passed id that doesn't exist, or one that conflicts
 // with an existing link file.
-func resolveDeployPlan(ctx *cmdctx.Ctx, explicitID string, link *vibeappLink) (*deployPlan, error) {
-	switch {
-	case explicitID != "" && link == nil:
-		app, err := getVibeappByID(ctx, explicitID)
-		if err != nil {
-			return nil, err
-		}
-		if app == nil {
-			return nil, fmt.Errorf("vibe app %s not found", explicitID)
-		}
-		return &deployPlan{Kind: deployPlanAdopt, AppID: app.ID, AppName: app.Name}, nil
+func resolveDeployPlan(ctx *cmdctx.Ctx, spaceID, explicitID string, link *vibeappLink) (*deployPlan, error) {
+	if explicitID != "" && link != nil && explicitID != link.AppID {
+		return nil, fmt.Errorf("this directory is linked to Vibe App %s (%s), which differs from the id passed (%s); remove %s if you meant to switch apps", link.AppID, vibeappLinkFile, explicitID, vibeappLinkFile)
+	}
 
-	case explicitID != "" && link != nil:
-		if explicitID != link.AppID {
-			return nil, fmt.Errorf("this directory is linked to Vibe App %s (%s), which differs from the id passed (%s); remove %s if you meant to switch apps", link.AppID, vibeappLinkFile, explicitID, vibeappLinkFile)
-		}
-		return &deployPlan{Kind: deployPlanReuse, AppID: explicitID}, nil
-
-	case explicitID == "" && link != nil:
-		app, err := getVibeappByID(ctx, link.AppID)
-		if err != nil {
-			return nil, err
-		}
-		if app == nil {
-			// The linked app is gone server-side, but the link file is still the
-			// strongest signal this directory owns that app slot: create a new app
-			// rather than erroring, and the caller overwrites the link with its id.
-			return &deployPlan{Kind: deployPlanRecreateLink}, nil
-		}
-		return &deployPlan{Kind: deployPlanReuse, AppID: app.ID, AppName: app.Name}, nil
-
-	default: // explicitID == "" && link == nil
+	appID := explicitID
+	if appID == "" && link != nil {
+		appID = link.AppID
+	}
+	if appID == "" {
 		return &deployPlan{Kind: deployPlanCreate}, nil
 	}
+
+	app, err := getVibeappByID(ctx, spaceID, appID)
+	if err != nil {
+		return nil, err
+	}
+	if app == nil {
+		if explicitID != "" {
+			return nil, fmt.Errorf("vibe app %s not found in space %s", explicitID, spaceID)
+		}
+		return &deployPlan{Kind: deployPlanRecreateLink}, nil
+	}
+	kind := deployPlanReuse
+	if link == nil {
+		kind = deployPlanAdopt
+	}
+	return &deployPlan{Kind: kind, AppID: app.ID, AppName: app.Name, App: app}, nil
 }
 
 // describeDeployPlan renders plan as the human-readable line printed for both --check
@@ -352,10 +348,35 @@ func describeDeployPlan(plan *deployPlan, link *vibeappLink) string {
 	}
 }
 
-// vibeappDeployWorkflow implements "execute vibeapp:deploy [<id>] [--force] [--no-follow]
-// [--check] [--workflow <name>]": zips the current git working tree, pushes it as a new
-// source, creates or updates the linked Vibe App, and triggers a run.
+type vibeappDeployOptions struct {
+	out    io.Writer
+	errOut io.Writer
+	follow func(vibeRunOwner, string, string, followVibeRunOptions) error
+}
+
 func vibeappDeployWorkflow(ctx *cmdctx.Ctx) error {
+	err := vibeappDeploy(ctx, vibeappDeployOptions{})
+	if errors.Is(err, client.ErrRequestPreviewed) {
+		return nil
+	}
+	return err
+}
+
+func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
+	if opts.out == nil {
+		opts.out = os.Stdout
+	}
+	if opts.errOut == nil {
+		opts.errOut = os.Stderr
+	}
+	if opts.follow == nil {
+		opts.follow = func(owner vibeRunOwner, appID, runID string, followOpts followVibeRunOptions) error {
+			followOpts.Out = opts.out
+			followOpts.ErrOut = opts.errOut
+			return followVibeRun(ctx, owner, appID, runID, followOpts)
+		}
+	}
+
 	if err := requireGit(); err != nil {
 		return err
 	}
@@ -363,38 +384,40 @@ func vibeappDeployWorkflow(ctx *cmdctx.Ctx) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "Project root: %s\n", root)
+	fmt.Fprintf(opts.errOut, "Project root: %s\n", root)
 	if _, err := os.Stat(filepath.Join(root, ".gitignore")); os.IsNotExist(err) {
-		fmt.Fprintf(os.Stderr, "warning: no .gitignore found at %s — everything under the project root not already tracked by git will be zipped and uploaded\n", root)
+		fmt.Fprintf(opts.errOut, "warning: no .gitignore found at %s — everything under the project root not already tracked by git will be zipped and uploaded\n", root)
 	}
 
-	check := cmdctx.GetBool(ctx.FlagValues, "check")
-	force := cmdctx.GetBool(ctx.FlagValues, "force")
-	noFollow := cmdctx.GetBool(ctx.FlagValues, "no-follow")
-	workflowName := cmdctx.GetString(ctx.FlagValues, "workflow")
-
+	spaceID := cmdctx.GetString(ctx.FlagValues, "space")
+	if spaceID == "" || spaceID == "auto" {
+		return fmt.Errorf("vibe space was not resolved")
+	}
 	link, err := loadVibeappLink(root)
 	if err != nil {
 		return err
+	}
+	if ctx.ProvidedFlags["space"] && link != nil && link.SpaceID != "" && link.SpaceID != spaceID {
+		return fmt.Errorf("--space %s conflicts with %s, which links this directory to space %s", spaceID, vibeappLinkFile, link.SpaceID)
 	}
 
 	stats, err := computeDeployFileStats(root)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "Files to deploy: %d (%s)\n", len(stats.Files), formatBytes(stats.TotalBytes))
+	fmt.Fprintf(opts.errOut, "Files to deploy: %d (%s)\n", len(stats.Files), formatBytes(stats.TotalBytes))
 
-	plan, err := resolveDeployPlan(ctx, ctx.Id, link)
+	plan, err := resolveDeployPlan(ctx, spaceID, ctx.Id, link)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, describeDeployPlan(plan, link))
-
-	if check {
+	fmt.Fprintf(opts.errOut, "Space: %s\n", spaceID)
+	fmt.Fprintln(opts.errOut, describeDeployPlan(plan, link))
+	if cmdctx.GetBool(ctx.FlagValues, "check") {
 		return nil
 	}
 
-	if plan.Kind == deployPlanAdopt && !force {
+	if plan.Kind == deployPlanAdopt && !cmdctx.GetBool(ctx.FlagValues, "force") {
 		question := fmt.Sprintf("Vibe App %s (%s) already exists — deploying will push a new version and trigger a run. Continue?", plan.AppID, plan.AppName)
 		if !console.PromptYesNo(question) {
 			return fmt.Errorf("canceled")
@@ -411,60 +434,168 @@ func vibeappDeployWorkflow(ctx *cmdctx.Ctx) error {
 	}
 	defer os.Remove(tmpPath)
 
-	name := filepath.Base(root)
-	appID := plan.AppID
+	name := cmdctx.GetString(ctx.FlagValues, "name")
+	if name == "" {
+		name = filepath.Base(root)
+	}
+	framework := cmdctx.GetString(ctx.FlagValues, "framework")
+	database := cmdctx.GetString(ctx.FlagValues, "database")
+	noFollow := cmdctx.GetBool(ctx.FlagValues, "no-follow")
 
+	var app *vibeappDetail
+	var version *vibeSourceVersion
 	if plan.Kind == deployPlanCreate || plan.Kind == deployPlanRecreateLink {
-		fmt.Fprintln(os.Stderr, "Creating a new Vibe App...")
-		status, err := createAndUploadSource(ctx, tmpPath, name, "", "")
+		fmt.Fprintln(opts.errOut, "Creating a new Vibe App...")
+		app, version, err = createVibeappForDeploy(ctx, spaceID, name, cmdctx.GetString(ctx.FlagValues, "description"))
 		if err != nil {
 			return err
 		}
-		app, err := createVibeapp(ctx, name, status.ID)
-		if err != nil {
+		if err := writeVibeappLink(root, spaceID, app.ID, app.Source.ID); err != nil {
 			return err
 		}
-		appID = app.ID
-		fmt.Fprintf(os.Stderr, "Created Vibe App %s (%s)\n", app.Name, app.ID)
-		if err := writeVibeappLink(root, appID); err != nil {
-			return err
+		fmt.Fprintf(opts.errOut, "Created Vibe App %s (%s)\n", app.Name, app.ID)
+		printVibeappDeployDetails(ctx, opts.out, app)
+		if err := putUploadFile(ctx, version.Upload, tmpPath); err != nil {
+			return fmt.Errorf("uploading initial source version: %w", err)
 		}
 	} else {
-		if plan.Kind == deployPlanAdopt {
-			if err := writeVibeappLink(root, appID); err != nil {
+		app = plan.App
+		if app.Source == nil || app.Source.ID == "" {
+			return fmt.Errorf("app %s has no source id; cannot upload a source version", app.ID)
+		}
+		if link == nil || link.SpaceID != spaceID || link.AppID != app.ID || link.SourceID != app.Source.ID {
+			if err := writeVibeappLink(root, spaceID, app.ID, app.Source.ID); err != nil {
 				return err
 			}
 		}
-		fmt.Fprintf(os.Stderr, "Deploying to Vibe App %s\n", appID)
-		if _, err := createAndUploadSource(ctx, tmpPath, name, appID, ""); err != nil {
+		fmt.Fprintf(opts.errOut, "Deploying to Vibe App %s\n", app.ID)
+		printVibeappDeployDetails(ctx, opts.out, app)
+		version, err = newVibeSourceVersion(ctx, spaceID, app.ID, app.Source.ID)
+		if err != nil {
 			return err
+		}
+		if err := putUploadFile(ctx, version.Upload, tmpPath); err != nil {
+			return fmt.Errorf("uploading source version %s: %w", version.ID, err)
 		}
 	}
 
-	if uiURL := vibeappUIURL(ctx, appID); uiURL != "" {
-		fmt.Fprintf(os.Stderr, "View in Vibe UI: %s\n", uiURL)
+	owner := vibeRunOnboarding
+	onboardingRequired := plan.Kind == deployPlanCreate || plan.Kind == deployPlanRecreateLink || app.Status == "PENDING_ONBOARDING"
+	if !onboardingRequired && app.Status == "FAILED" {
+		onboardingRequired, err = failedFirstVibeOnboarding(ctx, spaceID, app.ID)
+		if err != nil {
+			return err
+		}
 	}
-
-	deploymentID, err := triggerVibeappDeployment(ctx, appID, workflowName)
+	var runID string
+	if onboardingRequired {
+		runID, err = startVibeappOnboarding(ctx, spaceID, app.ID, version.ID, framework, database)
+	} else {
+		owner = vibeRunDeployment
+		version, err = completeVibeSourceVersion(ctx, spaceID, app.ID, app.Source.ID, version.ID)
+		if err == nil {
+			runID, err = startVibeappDeployment(ctx, opts.out, spaceID, app.ID, version.ID)
+		}
+	}
 	if err != nil {
 		return err
 	}
-	fmt.Printf("\nDeployment triggered for Vibe App %s (%s)\n", appID, deploymentID)
-
-	if noFollow {
-		fmt.Printf("\nTo follow:\nharness get vibeapp_deployment %s/%s\nharness get vibeapp_deployment:log %s/%s --follow\n", appID, deploymentID, appID, deploymentID)
+	if runID == "" {
 		return nil
 	}
+	fmt.Fprintf(opts.out, "%s started: %s\n", owner.noun(), runID)
+	if noFollow {
+		fmt.Fprintf(opts.out, "To follow:\nharness get %s:log %s/%s --follow\n", owner.noun(), app.ID, runID)
+		return nil
+	}
+	return opts.follow(owner, app.ID, runID, followVibeRunOptions{Wait: cmdctx.GetBool(ctx.FlagValues, "wait")})
+}
 
-	fmt.Fprintln(os.Stderr, "\nFollowing deployment log ...")
-	view, err := streamDeploymentLog(ctx, deploymentID, true)
+func printVibeappDeployDetails(ctx *cmdctx.Ctx, out io.Writer, app *vibeappDetail) {
+	if app.Identifier != "" {
+		fmt.Fprintf(out, "Identifier: %s\n", app.Identifier)
+	}
+	if app.PreviewURL != "" {
+		fmt.Fprintf(out, "Preview URL: %s\n", app.PreviewURL)
+	}
+	if app.ProductionURL != "" {
+		fmt.Fprintf(out, "Production URL: %s\n", app.ProductionURL)
+	}
+	if uiURL := vibeappUIURL(ctx, app.ID); uiURL != "" {
+		fmt.Fprintf(out, "View in Vibe UI: %s\n", uiURL)
+	}
+}
+
+func failedFirstVibeOnboarding(ctx *cmdctx.Ctx, spaceID, appID string) (bool, error) {
+	raw, err := getVibeJSON(ctx, spacePath(spaceID)+"/apps/"+appID+"/onboardings")
 	if err != nil {
-		return err
+		return false, fmt.Errorf("checking the app's previous onboarding: %w", err)
 	}
-	if view.Status == "failed" {
-		return fmt.Errorf("deployment %s failed", deploymentID)
+	var page struct {
+		Content []struct {
+			Status string `json:"status"`
+		} `json:"content"`
 	}
-	return nil
+	if err := decodeInto(raw, &page); err != nil {
+		return false, fmt.Errorf("parsing onboarding list: %w", err)
+	}
+	return len(page.Content) > 0 && page.Content[0].Status == "FAILED", nil
+}
+
+func startVibeappOnboarding(ctx *cmdctx.Ctx, spaceID, appID, sourceVersionID, framework, database string) (string, error) {
+	body := map[string]any{"sourceVersionId": sourceVersionID}
+	if framework != "" {
+		body["framework"] = framework
+	}
+	if database != "" {
+		body["database"] = database
+	}
+	path := spacePath(spaceID) + "/apps/" + appID + "/onboardings"
+	for attempt := 0; attempt < 2; attempt++ {
+		raw, err := postVibeJSON(ctx, path, body)
+		if isVibeErrorCode(err, "upload_not_received") && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("starting onboarding: %w", err)
+		}
+		var onboarding struct {
+			ID string `json:"id"`
+		}
+		if err := decodeInto(raw, &onboarding); err != nil {
+			return "", fmt.Errorf("parsing onboarding response: %w", err)
+		}
+		if onboarding.ID == "" {
+			return "", fmt.Errorf("onboarding response had no onboarding id")
+		}
+		return onboarding.ID, nil
+	}
+	return "", fmt.Errorf("starting onboarding failed after retry")
+}
+
+func startVibeappDeployment(ctx *cmdctx.Ctx, out io.Writer, spaceID, appID, sourceVersionID string) (string, error) {
+	raw, err := postVibeJSON(ctx, spacePath(spaceID)+"/apps/"+appID+"/versions", map[string]any{"sourceVersionId": sourceVersionID})
+	if err != nil {
+		return "", fmt.Errorf("starting deployment: %w", err)
+	}
+	var response struct {
+		Started      bool   `json:"started"`
+		DeploymentID string `json:"deploymentId"`
+	}
+	if err := decodeInto(raw, &response); err != nil {
+		return "", fmt.Errorf("parsing deployment response: %w", err)
+	}
+	if !response.Started {
+		fmt.Fprintln(out, "this version is already built or building")
+		if response.DeploymentID == "" {
+			fmt.Fprintln(out, "No deployment is available to follow.")
+			return "", nil
+		}
+	}
+	if response.DeploymentID == "" {
+		return "", fmt.Errorf("deployment response had no deployment id")
+	}
+	return response.DeploymentID, nil
 }
 
 func writeTempZip(zipData []byte) (string, error) {

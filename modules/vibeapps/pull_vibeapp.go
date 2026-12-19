@@ -12,7 +12,6 @@ import (
 	"path"
 	"strings"
 
-	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/hlog"
 )
@@ -71,18 +70,22 @@ func runGitCommand(cc *cmdctx.Ctx, credURL string, args ...string) error {
 	return nil
 }
 
-// appRepoURL fetches the backing repo's clone URL for a Vibe App.
-func appRepoURL(ctx *cmdctx.Ctx, appID string) (string, error) {
-	raw, _, err := client.New(ctx).Get(apiPrefix+"/api/v1/apps/"+appID, nil)
+func vibeappForPull(ctx *cmdctx.Ctx, appID string) (*vibeappDetail, error) {
+	spaceID := cmdctx.GetString(ctx.FlagValues, "space")
+	app, err := getVibeappByID(ctx, spaceID, appID)
 	if err != nil {
-		return "", fmt.Errorf("fetching app %q: %w", appID, err)
+		return nil, err
 	}
-	m := asMap(raw)
-	repoURL, _ := m["repoUrl"].(string)
-	if repoURL == "" {
-		return "", fmt.Errorf("app %q has no repoUrl in response", appID)
+	if app == nil {
+		return nil, fmt.Errorf("vibe app %s not found in space %s", appID, spaceID)
 	}
-	return repoURL, nil
+	if app.RepositoryURL == "" {
+		return nil, fmt.Errorf("app %q has no repositoryUrl in response", appID)
+	}
+	if app.Source == nil || app.Source.ID == "" {
+		return nil, fmt.Errorf("app %q has no source id in response", appID)
+	}
+	return app, nil
 }
 
 // pullVibeappWorkflow implements "pull vibeapp <id> [<dest-dir>]" (git clone). A
@@ -95,10 +98,11 @@ func pullVibeappWorkflow(ctx *cmdctx.Ctx) error {
 		return err
 	}
 
-	repoURL, err := appRepoURL(ctx, ctx.Id)
+	app, err := vibeappForPull(ctx, ctx.Id)
 	if err != nil {
 		return err
 	}
+	repoURL := app.RepositoryURL
 
 	destDir := repoDirFromURL(repoURL)
 	args := []string{"clone", repoURL}
@@ -109,7 +113,7 @@ func pullVibeappWorkflow(ctx *cmdctx.Ctx) error {
 	if err := runGitCommand(ctx, repoURL, args...); err != nil {
 		return err
 	}
-	return writeVibeappLink(destDir, ctx.Id)
+	return writeVibeappLink(destDir, cmdctx.GetString(ctx.FlagValues, "space"), app.ID, app.Source.ID)
 }
 
 // repoDirFromURL mirrors git clone's own default destination-directory rule:

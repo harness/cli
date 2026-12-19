@@ -42,10 +42,10 @@ help_text: |
 
   ### Deploying
 
-      harness execute vibeapp:deploy [<id>] [--check] [--force] [--no-follow] [--workflow <name>]
+      harness execute vibeapp:deploy [<app-id>] [--space <space-id>] [--check] [--force] [--no-follow] [--wait]
 
   `deploy` packages the current git working tree, creates or updates the
-  linked app, and follows its deployment. Use `--check` to inspect a local
+  linked app, and follows its onboarding or deployment. Use `--check` to inspect a local
   deploy plan without making changes, and keep dependencies, build output,
   and secrets excluded through `.gitignore`.
 
@@ -493,33 +493,49 @@ commands:
     noun_variant: deploy
     no_id: true
     allows_id: true
-    short: "Zip the current project dir, push it as a new source, and run it: harness execute vibeapp:deploy [<id>] [--check] [--force] [--no-follow] [--workflow <name>]"
+    short: "Deploy the current git project: harness execute vibeapp:deploy [<app-id>] [--check] [--force] [--no-follow] [--wait]"
     long: |
-      Netlify/Vercel-style deploy: zips the current git working tree (via 'git ls-files',
-      honoring .gitignore), pushes it as a new source, creates or updates the linked Vibe
-      App, and triggers a run — streaming its log by default.
+      Zips the current git working tree (via 'git ls-files', honoring .gitignore), uploads
+      it as a zip source version, and starts an onboarding or new-version deployment.
+      Progress is streamed by default and stops at an approval gate; --wait continues
+      through gates until the run succeeds or fails.
 
-      Must be run inside a git repository. On first deploy from a directory, writes
-      .harness/vibeapp.yaml linking it to the app for subsequent deploys. See
-      Always prints the resolved git project root and the file count/size that would be
-      zipped, before doing anything else. --check stops right after printing those plus
-      what it would do (create a new app, push a new version to the linked/adopted app,
-      etc.) and any error that would occur — without zipping, uploading, creating,
-      pushing a source, or triggering a run.
+      Must be run inside a git repository. The .harness/vibeapp.yaml link stores the
+      resolved space, app, and source ids for subsequent deploys. --check prints the
+      resolved space, local file summary, and create/reuse/adopt plan using only GETs;
+      it writes no files and starts no uploads or runs.
     handler_type: workflow
     workflow_id: vibeapp_deploy
     flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: name
+        description: "App name for a new app (default: project directory name)"
+      - name: description
+        description: Description for a new app
+      - name: framework
+        description: Framework preset for onboarding
+        completion_values: [vite, nextjs, cra, sveltekit, static]
+      - name: database
+        description: Database to provision during onboarding (for example, supabase)
       - name: check
         is_bool: true
-        description: Resolve and print what this deploy would do (project root, file count/size, create-vs-update plan) without making any API calls that mutate state
+        description: Print the resolved space, local file summary, and deploy plan using only GETs; write nothing
       - name: force
         is_bool: true
         description: Skip the confirmation prompt when adopting an explicitly-passed existing app id
       - name: no-follow
         is_bool: true
-        description: Trigger the run and exit immediately instead of streaming its log
-      - name: workflow
-        description: 'Workflow name to run (default: "platform-default")'
+        description: Start the run, print its follow command, and return immediately
+      - name: wait
+        is_bool: true
+        description: Continue following through approval gates until the run succeeds or fails
+      - name: preview-request
+        is_bool: true
+        hidden: true
+        description: Print the first write request without sending it
 
   # ── vibeapp_version ─────────────────────────────────────────────────────────────
 
@@ -839,3 +855,8 @@ commands:
     has_args: true
     args_label: "[<dest-dir>]"
     completion_noun: vibeapp
+    flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
