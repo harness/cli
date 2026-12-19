@@ -5,12 +5,16 @@ package vibeapps
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
@@ -212,4 +216,276 @@ func TestDecideVibeRunJSON(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRetryVibeTransientConflict(t *testing.T) {
+	original := vibeConflictRetry
+	defer func() { vibeConflictRetry = original }()
+	vibeConflictRetry.interval = time.Millisecond
+	vibeConflictRetry.attempts = 4
+	vibeConflictRetry.sleep = func(context.Context, time.Duration) bool { return true }
+
+	t.Run("generic conflict succeeds within the bound", func(t *testing.T) {
+		calls := 0
+		raw, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
+			calls++
+			if calls < 3 {
+				return nil, &ApiError{Status: http.StatusConflict, Code: "conflict", Message: "settling"}
+			}
+			return map[string]any{"id": "deployment"}, nil
+		})
+		if err != nil || calls != 3 || raw == nil {
+			t.Fatalf("raw=%v calls=%d err=%v", raw, calls, err)
+		}
+	})
+
+	t.Run("generic conflict stops at the bound", func(t *testing.T) {
+		calls := 0
+		_, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
+			calls++
+			return nil, &ApiError{Status: http.StatusConflict, Code: "conflict", Message: "settling"}
+		})
+		if !isVibeErrorCode(err, "conflict") || calls != vibeConflictRetry.attempts {
+			t.Fatalf("calls=%d err=%v", calls, err)
+		}
+	})
+
+	t.Run("specific conflict is not retried", func(t *testing.T) {
+		calls := 0
+		_, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
+			calls++
+			return nil, &ApiError{Status: http.StatusConflict, Code: "deploy_in_progress", Message: "busy"}
+		})
+		if !isVibeErrorCode(err, "deploy_in_progress") || calls != 1 {
+			t.Fatalf("calls=%d err=%v", calls, err)
+		}
+	})
+
+	t.Run("non-409 conflict code is not retried", func(t *testing.T) {
+		calls := 0
+		_, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
+			calls++
+			return nil, &ApiError{Status: http.StatusInternalServerError, Code: "conflict", Message: "unexpected"}
+		})
+		if !isVibeErrorCode(err, "conflict") || calls != 1 {
+			t.Fatalf("calls=%d err=%v", calls, err)
+		}
+	})
+}
+
+func TestFollowVibeWorkflow(t *testing.T) {
+	tests := []struct {
+		name       string
+		statuses   []vibeWorkflowStatus
+		wantErr    string
+		wantOutput string
+	}{
+		{
+			name: "running then success", statuses: []vibeWorkflowStatus{{Status: "RUNNING"}, {Status: "SUCCESS"}},
+			wantOutput: "Workflow run succeeded.",
+		},
+		{
+			name: "failed stage explains failure", statuses: []vibeWorkflowStatus{{
+				Status: "FAILED", Stages: []vibeWorkflowStage{{Key: "change_domain", State: "FAILED"}},
+			}},
+			wantErr: "change_domain", wantOutput: "change_domain: FAILED",
+		},
+		{name: "unknown status", statuses: []vibeWorkflowStatus{{Status: "CANCELED"}}, wantErr: `unknown workflow run status "CANCELED"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := &cmdctx.Ctx{Context: context.Background(), FlagValues: map[string]any{"space": "space"}}
+			calls := 0
+			var out bytes.Buffer
+			err := followVibeWorkflow(ctx, "app", "run", followVibeWorkflowOptions{
+				Out: &out, ErrOut: &out,
+				statusFn: func(context.Context) (*vibeWorkflowStatus, error) {
+					status := tt.statuses[min(calls, len(tt.statuses)-1)]
+					calls++
+					return &status, nil
+				},
+				sleepFn: func(context.Context, time.Duration) bool { return true },
+			})
+			if tt.wantErr == "" && err != nil {
+				t.Fatalf("error = %v", err)
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("error = %v, want %q", err, tt.wantErr)
+			}
+			if !strings.Contains(out.String(), tt.wantOutput) {
+				t.Fatalf("output = %q, want %q", out.String(), tt.wantOutput)
+			}
+		})
+	}
+
+	t.Run("cancel prints how to check", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		commandCtx := &cmdctx.Ctx{Context: ctx, FlagValues: map[string]any{"space": "space"}}
+		var out bytes.Buffer
+		err := followVibeWorkflow(commandCtx, "app", "run", followVibeWorkflowOptions{
+			Out: &out, ErrOut: &out,
+			statusFn: func(context.Context) (*vibeWorkflowStatus, error) {
+				cancel()
+				return &vibeWorkflowStatus{Status: "RUNNING"}, nil
+			},
+		})
+		if err != nil || !strings.Contains(out.String(), "GET /vibe-mode/v2/vibe-spaces/space/workflow/run/status") {
+			t.Fatalf("output=%q err=%v", out.String(), err)
+		}
+	})
+
+	t.Run("running status is bounded", func(t *testing.T) {
+		ctx := &cmdctx.Ctx{Context: context.Background(), FlagValues: map[string]any{"space": "space"}}
+		err := followVibeWorkflow(ctx, "app", "run", followVibeWorkflowOptions{
+			Out: &bytes.Buffer{}, ErrOut: &bytes.Buffer{}, MaxPolls: 2,
+			statusFn: func(context.Context) (*vibeWorkflowStatus, error) { return &vibeWorkflowStatus{Status: "RUNNING"}, nil },
+			sleepFn:  func(context.Context, time.Duration) bool { return true },
+		})
+		if err == nil || !strings.Contains(err.Error(), "after 2 status checks") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+}
+
+func TestPrintUpdatedVibeappSubdomainURLs(t *testing.T) {
+	ctx := &cmdctx.Ctx{Context: context.Background(), FlagValues: map[string]any{"space": "space"}}
+	calls := 0
+	var out bytes.Buffer
+	err := printUpdatedVibeappSubdomainURLs(ctx, "app", "new-label", &out, 3,
+		func(context.Context, time.Duration) bool { return true }, func() (*vibeappDetail, error) {
+			calls++
+			if calls == 1 {
+				return &vibeappDetail{ProductionURL: "https://old-label.example.invalid"}, nil
+			}
+			return &vibeappDetail{
+				PreviewURL: "https://new-label-preview-slug.example.invalid", ProductionURL: "https://new-label-slug.example.invalid",
+			}, nil
+		})
+	if err != nil || calls != 2 || !strings.Contains(out.String(), "https://new-label-slug.example.invalid") {
+		t.Fatalf("calls=%d output=%q err=%v", calls, out.String(), err)
+	}
+
+	err = printUpdatedVibeappSubdomainURLs(ctx, "app", "new-label", &bytes.Buffer{}, 1, nil,
+		func() (*vibeappDetail, error) {
+			return &vibeappDetail{ProductionURL: "https://old-label.example.invalid"}, nil
+		})
+	if err == nil || !strings.Contains(err.Error(), "have not updated yet") {
+		t.Fatalf("stale URL error = %v", err)
+	}
+}
+
+func TestNormalizeVibeAppSize(t *testing.T) {
+	for _, size := range []string{"SMALL", "MEDIUM", "LARGE", "XLARGE"} {
+		if got, err := normalizeVibeAppSize(strings.ToLower(size)); err != nil || got != size {
+			t.Errorf("normalize(%q) = %q, %v", size, got, err)
+		}
+	}
+	for _, size := range []string{"", "HUGE", "smallish"} {
+		if _, err := normalizeVibeAppSize(size); err == nil || !strings.Contains(err.Error(), "use SMALL, MEDIUM, LARGE, or XLARGE") {
+			t.Errorf("normalize(%q) error = %v", size, err)
+		}
+	}
+}
+
+func TestVibeVersionDeployIDsAndError(t *testing.T) {
+	ctx := &cmdctx.Ctx{Ids: map[string]string{"app": "app", "version": "workload-version"}}
+	appID, versionID, err := vibeVersionDeployIDs(ctx)
+	if err != nil || appID != "app" || versionID != "workload-version" {
+		t.Fatalf("app=%q version=%q err=%v", appID, versionID, err)
+	}
+	ctx = &cmdctx.Ctx{Id: "other-app/other-version"}
+	appID, versionID, err = vibeVersionDeployIDs(ctx)
+	if err != nil || appID != "other-app" || versionID != "other-version" {
+		t.Fatalf("fallback app=%q version=%q err=%v", appID, versionID, err)
+	}
+
+	err = decodeVibeError(vibeDeploymentAPIError(http.StatusConflict, "version_not_deployable"))
+	if !isVibeErrorCode(err, "version_not_deployable") || !strings.Contains(err.Error(), "finished building") || !strings.Contains(err.Error(), "list vibeapp_version") {
+		t.Fatalf("unbuilt version error = %v", err)
+	}
+}
+
+func TestVibeRedeployRun(t *testing.T) {
+	owner, runID, started, err := vibeRedeployRun(map[string]any{"started": true, "deploymentId": "new-deployment"})
+	if err != nil || owner != vibeRunDeployment || runID != "new-deployment" || !started {
+		t.Fatalf("started owner=%q run=%q started=%v err=%v", owner, runID, started, err)
+	}
+	owner, runID, started, err = vibeRedeployRun(map[string]any{
+		"started": false, "version": map[string]any{"onboardingId": "existing-onboarding"},
+	})
+	if err != nil || owner != vibeRunOnboarding || runID != "existing-onboarding" || started {
+		t.Fatalf("existing owner=%q run=%q started=%v err=%v", owner, runID, started, err)
+	}
+	if _, _, _, err := vibeRedeployRun(map[string]any{"started": false}); err == nil {
+		t.Fatal("missing existing run id was accepted")
+	}
+}
+
+func TestPullVibeapp(t *testing.T) {
+	newContext := func(dest string) *cmdctx.Ctx {
+		return &cmdctx.Ctx{
+			Id: "app", Args: []string{dest},
+			FlagValues: map[string]any{"space": "space"},
+		}
+	}
+	app := &vibeappDetail{
+		ID: "app", RepositoryURL: "https://example.invalid/repo.git",
+		Source: &vibeSource{ID: "source"},
+	}
+	fetch := func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil }
+
+	t.Run("empty repository URL", func(t *testing.T) {
+		_, err := validateVibeappForPull(&vibeappDetail{ID: "app"}, "app")
+		if err == nil || !strings.Contains(err.Error(), "this app has no Harness Code repository") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("Harness Code page resolves repository scope", func(t *testing.T) {
+		repo, org, project, ok, err := parseHarnessCodePage("https://example.invalid/ng/account/account/all/code/orgs/org/projects/project/repos/repo")
+		if err != nil || !ok || repo != "repo" || org != "org" || project != "project" {
+			t.Fatalf("repo=%q org=%q project=%q ok=%v err=%v", repo, org, project, ok, err)
+		}
+		if _, _, _, ok, err := parseHarnessCodePage(app.RepositoryURL); err != nil || ok {
+			t.Fatalf("direct git URL ok=%v err=%v", ok, err)
+		}
+	})
+
+	t.Run("nonempty destination does not clone", func(t *testing.T) {
+		dest := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dest, "keep"), []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cloned := false
+		err := pullVibeapp(newContext(dest), pullVibeappOptions{
+			fetchApp: fetch,
+			clone: func(*cmdctx.Ctx, string, []string) error {
+				cloned = true
+				return nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "already exists and is not empty") || cloned {
+			t.Fatalf("cloned=%v err=%v", cloned, err)
+		}
+	})
+
+	t.Run("successful clone writes three field link", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "clone")
+		err := pullVibeapp(newContext(dest), pullVibeappOptions{
+			fetchApp: fetch,
+			clone: func(_ *cmdctx.Ctx, repoURL string, args []string) error {
+				if repoURL != app.RepositoryURL || len(args) != 3 || args[0] != "clone" || args[2] != dest {
+					t.Fatalf("repo=%q args=%v", repoURL, args)
+				}
+				return os.MkdirAll(dest, 0o755)
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		link, err := loadVibeappLink(dest)
+		if err != nil || link == nil || link.SpaceID != "space" || link.AppID != "app" || link.SourceID != "source" {
+			t.Fatalf("link=%+v err=%v", link, err)
+		}
+	})
 }

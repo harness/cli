@@ -60,6 +60,8 @@ var apiErrorHints = map[string]string{
 	"no_release_deployed":      "deploy the app before pausing, resuming, or scaling it",
 	"invalid_size":             "use SMALL, MEDIUM, LARGE, or XLARGE",
 	"size_exceeds_max":         "choose a smaller size or raise the space's max_resource_size setting",
+	"version_not_deployable":   "choose a version that finished building and has a release tag; run 'harness list vibeapp_version <app-id>'",
+	"no_rollback_target":       "deploy at least two successful versions before rolling back",
 	"invalid_framework":        "use vite, nextjs, cra, sveltekit, or static",
 	"database_not_supported":   "choose a database listed as supported by the app source summary",
 	"approval_already_decided": "the gate already has the opposite decision; follow the run to see its outcome",
@@ -81,6 +83,16 @@ func postVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
 	apiClient := client.New(ctx)
 	apiClient.NoAccountID = true
 	raw, _, err := apiClient.Post(path, nil, body)
+	if err != nil {
+		return nil, decodeVibeError(err)
+	}
+	return raw, nil
+}
+
+func patchVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
+	apiClient := client.New(ctx)
+	apiClient.NoAccountID = true
+	raw, _, err := apiClient.Patch(path, nil, body)
 	if err != nil {
 		return nil, decodeVibeError(err)
 	}
