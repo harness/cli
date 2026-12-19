@@ -111,13 +111,17 @@ func vibeappRepositoryForPull(app *vibeappDetail) (repositoryURL string, harness
 	return app.Source.RepositoryURL, app.Source.Origin == "harness_code" || app.Source.Type == "HARNESS_CODE"
 }
 
-func vibeappRepositoryGitURL(ctx *cmdctx.Ctx, repositoryURL string, harnessCode bool) (string, error) {
+// vibeappRepositoryGitURL returns the clone URL and whether it came from the
+// authenticated Harness Code API. Only such URLs may receive Harness credentials:
+// the Code git host can differ from the API host, but a URL stored on the app
+// (a public or SCM repository) must never get them.
+func vibeappRepositoryGitURL(ctx *cmdctx.Ctx, repositoryURL string, harnessCode bool) (string, bool, error) {
 	if !harnessCode {
-		return repositoryURL, nil
+		return repositoryURL, false, nil
 	}
 	repoID, orgID, projectID, harnessCodePage, err := parseHarnessCodePage(repositoryURL)
 	if err != nil || !harnessCodePage {
-		return repositoryURL, err
+		return repositoryURL, false, err
 	}
 	query := map[string]string{}
 	if orgID != "" {
@@ -128,13 +132,18 @@ func vibeappRepositoryGitURL(ctx *cmdctx.Ctx, repositoryURL string, harnessCode 
 	}
 	raw, _, err := client.New(ctx).Get("/code/api/v1/repos/"+url.PathEscape(repoID), query)
 	if err != nil {
-		return "", fmt.Errorf("fetching Harness Code repository %s: %w", repoID, err)
+		return "", false, fmt.Errorf("fetching Harness Code repository %s: %w", repoID, err)
 	}
 	gitURL, _ := asMap(raw)["git_url"].(string)
 	if gitURL == "" {
-		return "", fmt.Errorf("the Harness Code repository %s has no git_url", repoID)
+		return "", false, fmt.Errorf("the Harness Code repository %s has no git_url", repoID)
 	}
-	return gitURL, nil
+	return gitURL, true, nil
+}
+
+func isHTTPSURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	return err == nil && strings.EqualFold(u.Scheme, "https") && u.Host != ""
 }
 
 func parseHarnessCodePage(rawURL string) (repoID, orgID, projectID string, ok bool, err error) {
@@ -207,7 +216,7 @@ func pullVibeapp(ctx *cmdctx.Ctx, opts pullVibeappOptions) error {
 	if err != nil {
 		return err
 	}
-	gitURL, err := vibeappRepositoryGitURL(ctx, repoURL, harnessCode)
+	gitURL, fromCodeAPI, err := vibeappRepositoryGitURL(ctx, repoURL, harnessCode)
 	if err != nil {
 		return err
 	}
@@ -216,7 +225,7 @@ func pullVibeapp(ctx *cmdctx.Ctx, opts pullVibeappOptions) error {
 		args = append(args, destDir)
 	}
 	credURL := ""
-	if harnessCode && sameOrigin(gitURL, ctx.Auth.APIUrl) {
+	if fromCodeAPI && (isHTTPSURL(gitURL) || sameOrigin(gitURL, ctx.Auth.APIUrl)) {
 		credURL = gitURL
 	}
 	if err := opts.clone(ctx, gitURL, credURL, args); err != nil {

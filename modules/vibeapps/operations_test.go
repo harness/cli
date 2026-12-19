@@ -458,28 +458,35 @@ func TestPullVibeapp(t *testing.T) {
 	})
 
 	for _, tt := range []struct {
-		name         string
-		appResponse  string
-		offOriginGit bool
-		wantRepo     string
+		name        string
+		appResponse string
+		gitHost     string
+		wantCreds   bool
+		wantRepo    string
 	}{
 		{
 			name: "Harness Code mirror is preferred over a public source",
 			appResponse: `{"id":"app","repositoryUrl":"%s/ng/account/account/all/code/orgs/org/projects/project/repos/mirror",` +
 				`"source":{"id":"source","repositoryUrl":"https://git.example.test/original.git","origin":"git"}}`,
-			wantRepo: "mirror",
+			wantRepo: "mirror", wantCreds: true,
 		},
 		{
 			name: "imported Harness Code source resolves its UI URL",
 			appResponse: `{"id":"app","repositoryUrl":null,"source":{"id":"source",` +
 				`"repositoryUrl":"%s/ng/account/account/all/code/orgs/org/projects/project/repos/imported","origin":"harness_code"}}`,
-			wantRepo: "imported",
+			wantRepo: "imported", wantCreds: true,
 		},
 		{
-			name: "resolved off-origin Harness Code URL gets no credentials",
+			name: "https git host returned by the Code API gets credentials",
 			appResponse: `{"id":"app","repositoryUrl":null,"source":{"id":"source",` +
 				`"repositoryUrl":"%s/ng/account/account/all/code/orgs/org/projects/project/repos/imported","origin":"harness_code"}}`,
-			wantRepo: "imported", offOriginGit: true,
+			wantRepo: "imported", gitHost: "https://git.example.test/repository.git", wantCreds: true,
+		},
+		{
+			name: "plain http git host returned by the Code API gets no credentials",
+			appResponse: `{"id":"app","repositoryUrl":null,"source":{"id":"source",` +
+				`"repositoryUrl":"%s/ng/account/account/all/code/orgs/org/projects/project/repos/imported","origin":"harness_code"}}`,
+			wantRepo: "imported", gitHost: "http://git.example.test/repository.git", wantCreds: false,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -492,14 +499,11 @@ func TestPullVibeapp(t *testing.T) {
 			}))
 			defer server.Close()
 			gitURL = server.URL + "/git/repository.git"
-			if tt.offOriginGit {
-				gitURL = "https://git.example.test/repository.git"
+			if tt.gitHost != "" {
+				gitURL = tt.gitHost
 			}
 			app := decodePullTestApp(t, fmt.Sprintf(tt.appResponse, server.URL))
 			ctx := pullTestContext(filepath.Join(t.TempDir(), "clone"), server.URL)
-			if tt.offOriginGit {
-				ctx.Auth.PATToken = ""
-			}
 			clonedURL, credentialURL := "", "unset"
 			err := pullVibeapp(ctx, pullVibeappOptions{
 				fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
@@ -511,9 +515,9 @@ func TestPullVibeapp(t *testing.T) {
 			if err != nil || clonedURL != gitURL {
 				t.Fatalf("clone URL=%q err=%v", clonedURL, err)
 			}
-			wantCredentialURL := gitURL
-			if tt.offOriginGit {
-				wantCredentialURL = ""
+			wantCredentialURL := ""
+			if tt.wantCreds {
+				wantCredentialURL = gitURL
 			}
 			if credentialURL != wantCredentialURL {
 				t.Fatalf("credential URL=%q, want %q", credentialURL, wantCredentialURL)
