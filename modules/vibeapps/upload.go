@@ -149,7 +149,17 @@ func putUploadFile(ctx *cmdctx.Ctx, target vibeUpload, localFile string) error {
 		ctx.Auth.SetAuthHeader(req)
 	}
 
-	httpClient := &http.Client{Timeout: 10 * time.Minute}
+	httpClient := &http.Client{
+		Timeout: 10 * time.Minute,
+		CheckRedirect: func(redirect *http.Request, _ []*http.Request) error {
+			if !sameHost(redirect.URL.String(), ctx.Auth.APIUrl) {
+				redirect.Header.Del("x-api-key")
+				redirect.Header.Del("Authorization")
+				redirect.Header.Del("Harness-Account")
+			}
+			return nil
+		},
+	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err

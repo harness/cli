@@ -17,7 +17,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
 
@@ -72,7 +74,7 @@ func deployTestRepo(t *testing.T) string {
 
 func deployTestContext(apiURL string) *cmdctx.Ctx {
 	ctx := spaceTestContext(apiURL, "org", "project")
-	ctx.FlagValues = map[string]any{"space": "space", "no-follow": true}
+	ctx.FlagValues = map[string]any{"space": "space", "framework": "static", "no-follow": true}
 	ctx.ProvidedFlags = map[string]bool{}
 	return ctx
 }
@@ -106,6 +108,24 @@ func requireDeployTestLink(t *testing.T, root, spaceID, appID, sourceID string) 
 	if link.SpaceID != spaceID || link.AppID != appID || link.SourceID != sourceID {
 		t.Fatalf("link = %+v, want {%s %s %s}", link, spaceID, appID, sourceID)
 	}
+}
+
+func checkDeployTestLink(t *testing.T, root, spaceID, appID, sourceID string) bool {
+	t.Helper()
+	link, err := loadVibeappLink(root)
+	if err != nil {
+		t.Errorf("load link: %v", err)
+		return false
+	}
+	if link == nil {
+		t.Errorf("link file was not written")
+		return false
+	}
+	if link.SpaceID != spaceID || link.AppID != appID || link.SourceID != sourceID {
+		t.Errorf("link = %+v, want {%s %s %s}", link, spaceID, appID, sourceID)
+		return false
+	}
+	return true
 }
 
 func TestResolveDeployPlan(t *testing.T) {
@@ -154,11 +174,24 @@ func TestResolveDeployPlan(t *testing.T) {
 	}
 }
 
+func TestDescribeDeployPlanAdoptHonorsForce(t *testing.T) {
+	plan := &deployPlan{Kind: deployPlanAdopt, AppID: "app", AppName: "test-app"}
+	if got := describeDeployPlan(plan, nil, false); !strings.Contains(got, "will prompt to adopt it") {
+		t.Fatalf("plan without force = %q", got)
+	}
+	if got := describeDeployPlan(plan, nil, true); !strings.Contains(got, "will adopt it") || strings.Contains(got, "prompt") {
+		t.Fatalf("plan with force = %q", got)
+	}
+}
+
 func TestDeployNewAppOrderAndLink(t *testing.T) {
 	root := deployTestRepo(t)
 	calls := &deployCallLog{}
 	uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requireDeployTestLink(t, root, "space", "new-app", "source")
+		if !checkDeployTestLink(t, root, "space", "new-app", "source") {
+			writeDeployTestError(t, w, http.StatusInternalServerError, "test_link", "link check failed")
+			return
+		}
 		calls.add("PUT")
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -170,8 +203,24 @@ func TestDeployNewAppOrderAndLink(t *testing.T) {
 			app := deployTestApp("new-app", "source", "PENDING_ONBOARDING")
 			app["source"] = map[string]any{"id": "source", "versions": []any{deployTestVersion("v1", vibeUpload{Method: http.MethodPut, URL: uploadServer.URL, ContentType: "application/zip"})}}
 			writeDeployTestJSON(t, w, http.StatusCreated, app)
+		case r.Method == http.MethodPost && r.URL.Path == spacePath("space")+"/apps/new-app/sources/source/summary":
+			calls.add("summary-request")
+			writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"status": "PENDING"})
+		case r.Method == http.MethodGet && r.URL.Path == spacePath("space")+"/apps/new-app/sources/source/summary":
+			calls.add("summary-poll")
+			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"status": "READY", "framework": []any{map[string]any{"id": "static", "name": "Other / Static", "detected": true}}})
 		case r.Method == http.MethodPost && r.URL.Path == spacePath("space")+"/apps/new-app/onboardings":
-			requireDeployTestLink(t, root, "space", "new-app", "source")
+			if !checkDeployTestLink(t, root, "space", "new-app", "source") {
+				writeDeployTestError(t, w, http.StatusInternalServerError, "test_link", "link check failed")
+				return
+			}
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode onboarding body: %v", err)
+			}
+			if body["framework"] != "static" {
+				t.Errorf("onboarding framework = %v, want static", body["framework"])
+			}
 			calls.add("onboarding")
 			writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "onboarding"})
 		default:
@@ -181,11 +230,13 @@ func TestDeployNewAppOrderAndLink(t *testing.T) {
 	}))
 	t.Cleanup(apiServer.Close)
 	ctx := deployTestContext(apiServer.URL)
+	ctx.FlagValues["framework"] = ""
 	ctx.FlagValues["no-follow"] = false
 	var followOwner vibeRunOwner
 	var followApp, followRun string
+	var errOut bytes.Buffer
 	err := vibeappDeploy(ctx, vibeappDeployOptions{
-		out: &bytes.Buffer{}, errOut: &bytes.Buffer{},
+		out: &bytes.Buffer{}, errOut: &errOut, summaryPollInterval: time.Millisecond,
 		follow: func(owner vibeRunOwner, appID, runID string, _ followVibeRunOptions) error {
 			calls.add("follow")
 			followOwner, followApp, followRun = owner, appID, runID
@@ -195,11 +246,14 @@ func TestDeployNewAppOrderAndLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("deploy: %v", err)
 	}
-	if want := []string{"create", "PUT", "onboarding", "follow"}; !reflect.DeepEqual(calls.snapshot(), want) {
+	if want := []string{"create", "PUT", "summary-request", "summary-poll", "onboarding", "follow"}; !reflect.DeepEqual(calls.snapshot(), want) {
 		t.Fatalf("calls = %v, want %v", calls.snapshot(), want)
 	}
 	if followOwner != vibeRunOnboarding || followApp != "new-app" || followRun != "onboarding" {
 		t.Fatalf("follow = %s %s/%s", followOwner, followApp, followRun)
+	}
+	if !strings.Contains(errOut.String(), "detected framework: Other / Static") {
+		t.Fatalf("detection output missing:\n%s", errOut.String())
 	}
 }
 
@@ -275,6 +329,76 @@ func TestPutUploadFileAuthAndHeaders(t *testing.T) {
 	}
 }
 
+func TestWriteVibeappLinkFailureKeepsPreviousLink(t *testing.T) {
+	root := t.TempDir()
+	previous := "space_id: old-space\napp_id: old-app\nsource_id: old-source\n"
+	path := writeTestLink(t, root, previous)
+	err := writeVibeappLinkWithRename(root, "new-space", "new-app", "new-source", func(string, string) error {
+		return fmt.Errorf("injected rename failure")
+	})
+	if err == nil || !strings.Contains(err.Error(), "injected rename failure") {
+		t.Fatalf("error = %v, want rename failure", err)
+	}
+	contents, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatalf("read previous link: %v", readErr)
+	}
+	if string(contents) != previous {
+		t.Fatalf("previous link changed:\n%s", contents)
+	}
+	tempFiles, globErr := filepath.Glob(filepath.Join(root, ".harness", ".vibeapp-*.yaml"))
+	if globErr != nil {
+		t.Fatalf("glob temporary links: %v", globErr)
+	}
+	if len(tempFiles) != 0 {
+		t.Fatalf("temporary link files left behind: %v", tempFiles)
+	}
+}
+
+func TestPutUploadFileRedirectStripsCredentials(t *testing.T) {
+	localFile := filepath.Join(t.TempDir(), "source.zip")
+	if err := os.WriteFile(localFile, []byte("zip"), 0o644); err != nil {
+		t.Fatalf("write zip: %v", err)
+	}
+	for _, bearer := range []bool{false, true} {
+		name := "pat"
+		if bearer {
+			name = "bearer"
+		}
+		t.Run(name, func(t *testing.T) {
+			offHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				for _, header := range []string{"x-api-key", "Authorization", "Harness-Account"} {
+					if value := r.Header.Get(header); value != "" {
+						t.Errorf("%s leaked on redirect", header)
+					}
+				}
+				if got := r.Header.Get("X-Upload-Token"); got != "upload-credential" {
+					t.Errorf("X-Upload-Token was not preserved")
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(offHost.Close)
+			apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, offHost.URL, http.StatusFound)
+			}))
+			t.Cleanup(apiServer.Close)
+			ctx := spaceTestContext(apiServer.URL, "", "")
+			if bearer {
+				ctx.Auth.AuthType = auth.AuthTypeSSO
+				ctx.Auth.SSOToken = "test-token"
+				ctx.Auth.PATToken = ""
+			}
+			err := putUploadFile(ctx, vibeUpload{
+				Method: http.MethodPut, URL: apiServer.URL,
+				Headers: map[string]string{"X-Upload-Token": "upload-credential"},
+			}, localFile)
+			if err != nil {
+				t.Fatalf("putUploadFile: %v", err)
+			}
+		})
+	}
+}
+
 func TestStartOnboardingUploadRetry(t *testing.T) {
 	for _, succeed := range []bool{true, false} {
 		t.Run(fmt.Sprintf("succeed_%t", succeed), func(t *testing.T) {
@@ -297,6 +421,39 @@ func TestStartOnboardingUploadRetry(t *testing.T) {
 			}
 			if calls != 2 {
 				t.Fatalf("calls = %d, want 2", calls)
+			}
+		})
+	}
+}
+
+func TestDetectVibeFrameworkFallback(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		postStatus string
+		getStatus  string
+		warning    string
+	}{
+		{name: "failed", postStatus: "PENDING", getStatus: "FAILED", warning: "framework detection failed"},
+		{name: "timeout", postStatus: "PENDING", getStatus: "PENDING", warning: "framework detection timed out"},
+		{name: "nothing detected", postStatus: "READY", warning: "found no detected framework"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				status := test.postStatus
+				if r.Method == http.MethodGet {
+					status = test.getStatus
+				}
+				body := map[string]any{"status": status}
+				if status == "READY" {
+					body["framework"] = []any{map[string]any{"id": "static", "name": "Other / Static", "detected": false}}
+				}
+				writeDeployTestJSON(t, w, http.StatusOK, body)
+			}))
+			t.Cleanup(server.Close)
+			var errOut bytes.Buffer
+			framework := detectVibeFramework(deployTestContext(server.URL), "space", "app", "source", 20*time.Millisecond, time.Millisecond, &errOut)
+			if framework != "" || !strings.Contains(errOut.String(), test.warning) {
+				t.Fatalf("framework = %q, warning output:\n%s", framework, errOut.String())
 			}
 		})
 	}
@@ -484,34 +641,45 @@ func TestDeployRejectedSourceVersion(t *testing.T) {
 }
 
 func TestDeployAlreadyBuildingFollowsExistingRun(t *testing.T) {
-	root := deployTestRepo(t)
-	existingDeployTestApp(t, root, "ACTIVE")
-	uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-	t.Cleanup(uploadServer.Close)
-	base := spacePath("space") + "/apps/app"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case base:
-			writeDeployTestJSON(t, w, http.StatusOK, deployTestApp("app", "source", "ACTIVE"))
-		case base + "/sources/source/versions":
-			writeDeployTestJSON(t, w, http.StatusCreated, deployTestVersion("v2", vibeUpload{URL: uploadServer.URL}))
-		case base + "/sources/source/versions/v2/upload-complete":
-			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"id": "v2", "status": "READY"})
-		case base + "/versions":
-			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"started": false, "deploymentId": "existing-deployment"})
-		}
-	}))
-	t.Cleanup(server.Close)
-	ctx := deployTestContext(server.URL)
-	ctx.FlagValues["no-follow"] = false
-	var out bytes.Buffer
-	var followed string
-	err := vibeappDeploy(ctx, vibeappDeployOptions{out: &out, errOut: &bytes.Buffer{}, follow: func(_ vibeRunOwner, _, runID string, _ followVibeRunOptions) error {
-		followed = runID
-		return nil
-	}})
-	if err != nil || followed != "existing-deployment" || !strings.Contains(out.String(), "this version is already built or building") {
-		t.Fatalf("err = %v, followed = %q, output:\n%s", err, followed, out.String())
+	for _, noFollow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("no_follow_%t", noFollow), func(t *testing.T) {
+			root := deployTestRepo(t)
+			existingDeployTestApp(t, root, "ACTIVE")
+			uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+			t.Cleanup(uploadServer.Close)
+			base := spacePath("space") + "/apps/app"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case base:
+					writeDeployTestJSON(t, w, http.StatusOK, deployTestApp("app", "source", "ACTIVE"))
+				case base + "/sources/source/versions":
+					writeDeployTestJSON(t, w, http.StatusCreated, deployTestVersion("v2", vibeUpload{URL: uploadServer.URL}))
+				case base + "/sources/source/versions/v2/upload-complete":
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"id": "v2", "status": "READY"})
+				case base + "/versions":
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"started": false, "deploymentId": "existing-deployment"})
+				}
+			}))
+			t.Cleanup(server.Close)
+			ctx := deployTestContext(server.URL)
+			ctx.FlagValues["no-follow"] = noFollow
+			var out bytes.Buffer
+			var followed string
+			err := vibeappDeploy(ctx, vibeappDeployOptions{out: &out, errOut: &bytes.Buffer{}, follow: func(_ vibeRunOwner, _, runID string, _ followVibeRunOptions) error {
+				followed = runID
+				return nil
+			}})
+			if err != nil || !strings.Contains(out.String(), "this version is already built or building") || strings.Contains(out.String(), "vibeapp_deployment started:") {
+				t.Fatalf("err = %v, output:\n%s", err, out.String())
+			}
+			if noFollow {
+				if followed != "" || !strings.Contains(out.String(), "existing deployment: existing-deployment") || !strings.Contains(out.String(), "To follow:") {
+					t.Fatalf("followed = %q, no-follow output:\n%s", followed, out.String())
+				}
+			} else if followed != "existing-deployment" || !strings.Contains(out.String(), "following existing deployment existing-deployment") {
+				t.Fatalf("followed = %q, follow output:\n%s", followed, out.String())
+			}
+		})
 	}
 }
 
@@ -600,7 +768,7 @@ func TestStartDeploymentErrorHints(t *testing.T) {
 				writeDeployTestError(t, w, http.StatusConflict, code, "request rejected")
 			}))
 			t.Cleanup(server.Close)
-			_, err := startVibeappDeployment(deployTestContext(server.URL), &bytes.Buffer{}, "space", "app", "version")
+			_, _, err := startVibeappDeployment(deployTestContext(server.URL), &bytes.Buffer{}, "space", "app", "version")
 			if err == nil || !strings.Contains(err.Error(), hint) || strings.Count(err.Error(), "hint:") != 1 {
 				t.Fatalf("error = %v, want one hint %q", err, hint)
 			}
@@ -709,6 +877,45 @@ func captureDeployStdout(t *testing.T, fn func() error) (string, error) {
 		t.Fatalf("close stdout reader: %v", err)
 	}
 	return string(output), callErr
+}
+
+func TestDeployExplicitFrameworkSkipsSummary(t *testing.T) {
+	deployTestRepo(t)
+	uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(uploadServer.Close)
+	summaryCalls := 0
+	var onboardingFramework any
+	base := spacePath("space") + "/apps/app"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case spacePath("space") + "/apps":
+			app := deployTestApp("app", "source", "PENDING_ONBOARDING")
+			app["source"] = map[string]any{"id": "source", "versions": []any{deployTestVersion("v1", vibeUpload{URL: uploadServer.URL})}}
+			writeDeployTestJSON(t, w, http.StatusCreated, app)
+		case base + "/sources/source/summary":
+			summaryCalls++
+			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"status": "READY"})
+		case base + "/onboardings":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode onboarding body: %v", err)
+			}
+			onboardingFramework = body["framework"]
+			writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "onboarding"})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
+		}
+	}))
+	t.Cleanup(server.Close)
+	ctx := deployTestContext(server.URL)
+	ctx.FlagValues["framework"] = "nextjs"
+	if err := vibeappDeploy(ctx, vibeappDeployOptions{out: &bytes.Buffer{}, errOut: &bytes.Buffer{}}); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	if summaryCalls != 0 || onboardingFramework != "nextjs" {
+		t.Fatalf("summary calls = %d, framework = %v", summaryCalls, onboardingFramework)
+	}
 }
 
 func TestDeployNoFollowPrintsCommand(t *testing.T) {

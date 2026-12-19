@@ -6,6 +6,7 @@ package vibeapps
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -57,6 +59,10 @@ func loadVibeappLink(root string) (*vibeappLink, error) {
 // gitignored. Gitignore bookkeeping failures are only warned about, not fatal —
 // the link file itself is what matters for future deploys.
 func writeVibeappLink(root, spaceID, appID, sourceID string) error {
+	return writeVibeappLinkWithRename(root, spaceID, appID, sourceID, os.Rename)
+}
+
+func writeVibeappLinkWithRename(root, spaceID, appID, sourceID string, rename func(string, string) error) error {
 	dir := filepath.Join(root, ".harness")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("creating .harness directory: %w", err)
@@ -65,8 +71,26 @@ func writeVibeappLink(root, spaceID, appID, sourceID string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "vibeapp.yaml"), data, 0o644); err != nil {
-		return fmt.Errorf("writing %s: %w", vibeappLinkFile, err)
+	tmp, err := os.CreateTemp(dir, ".vibeapp-*.yaml")
+	if err != nil {
+		return fmt.Errorf("creating temporary link file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}()
+	if err := tmp.Chmod(0o644); err != nil {
+		return fmt.Errorf("setting temporary link file permissions: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fmt.Errorf("writing temporary link file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("closing temporary link file: %w", err)
+	}
+	if err := rename(tmpPath, filepath.Join(dir, "vibeapp.yaml")); err != nil {
+		return fmt.Errorf("replacing %s: %w", vibeappLinkFile, err)
 	}
 	hlog.Debug("wrote vibeapp link file", "path", filepath.Join(root, vibeappLinkFile), "space_id", spaceID, "app_id", appID, "source_id", sourceID)
 	if err := ensureHarnessGitignored(root); err != nil {
@@ -333,7 +357,7 @@ func resolveDeployPlan(ctx *cmdctx.Ctx, spaceID, explicitID string, link *vibeap
 
 // describeDeployPlan renders plan as the human-readable line printed for both --check
 // and a real deploy, before anything happens.
-func describeDeployPlan(plan *deployPlan, link *vibeappLink) string {
+func describeDeployPlan(plan *deployPlan, link *vibeappLink, force bool) string {
 	switch plan.Kind {
 	case deployPlanCreate:
 		return "Plan: no linked app found — will create a new Vibe App"
@@ -342,16 +366,22 @@ func describeDeployPlan(plan *deployPlan, link *vibeappLink) string {
 	case deployPlanReuse:
 		return fmt.Sprintf("Plan: will push a new source version to linked Vibe App %s (%s) and trigger a run", plan.AppID, plan.AppName)
 	case deployPlanAdopt:
-		return fmt.Sprintf("Plan: Vibe App %s (%s) already exists — will prompt to adopt it, link this directory to it, push a new source version, and trigger a run", plan.AppID, plan.AppName)
+		adoption := "prompt to adopt it"
+		if force {
+			adoption = "adopt it"
+		}
+		return fmt.Sprintf("Plan: Vibe App %s (%s) already exists — will %s, link this directory to it, push a new source version, and trigger a run", plan.AppID, plan.AppName, adoption)
 	default:
 		return "Plan: unknown"
 	}
 }
 
 type vibeappDeployOptions struct {
-	out    io.Writer
-	errOut io.Writer
-	follow func(vibeRunOwner, string, string, followVibeRunOptions) error
+	out                 io.Writer
+	errOut              io.Writer
+	follow              func(vibeRunOwner, string, string, followVibeRunOptions) error
+	summaryTimeout      time.Duration
+	summaryPollInterval time.Duration
 }
 
 func vibeappDeployWorkflow(ctx *cmdctx.Ctx) error {
@@ -375,6 +405,12 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 			followOpts.ErrOut = opts.errOut
 			return followVibeRun(ctx, owner, appID, runID, followOpts)
 		}
+	}
+	if opts.summaryTimeout == 0 {
+		opts.summaryTimeout = 2 * time.Minute
+	}
+	if opts.summaryPollInterval == 0 {
+		opts.summaryPollInterval = 3 * time.Second
 	}
 
 	if err := requireGit(); err != nil {
@@ -412,7 +448,7 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 		return err
 	}
 	fmt.Fprintf(opts.errOut, "Space: %s\n", spaceID)
-	fmt.Fprintln(opts.errOut, describeDeployPlan(plan, link))
+	fmt.Fprintln(opts.errOut, describeDeployPlan(plan, link, cmdctx.GetBool(ctx.FlagValues, "force")))
 	if cmdctx.GetBool(ctx.FlagValues, "check") {
 		return nil
 	}
@@ -488,13 +524,17 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 		}
 	}
 	var runID string
+	started := true
 	if onboardingRequired {
+		if framework == "" {
+			framework = detectVibeFramework(ctx, spaceID, app.ID, app.Source.ID, opts.summaryTimeout, opts.summaryPollInterval, opts.errOut)
+		}
 		runID, err = startVibeappOnboarding(ctx, spaceID, app.ID, version.ID, framework, database)
 	} else {
 		owner = vibeRunDeployment
 		version, err = completeVibeSourceVersion(ctx, spaceID, app.ID, app.Source.ID, version.ID)
 		if err == nil {
-			runID, err = startVibeappDeployment(ctx, opts.out, spaceID, app.ID, version.ID)
+			runID, started, err = startVibeappDeployment(ctx, opts.out, spaceID, app.ID, version.ID)
 		}
 	}
 	if err != nil {
@@ -503,7 +543,13 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 	if runID == "" {
 		return nil
 	}
-	fmt.Fprintf(opts.out, "%s started: %s\n", owner.noun(), runID)
+	if started {
+		fmt.Fprintf(opts.out, "%s started: %s\n", owner.noun(), runID)
+	} else if noFollow {
+		fmt.Fprintf(opts.out, "existing deployment: %s\n", runID)
+	} else {
+		fmt.Fprintf(opts.out, "following existing deployment %s\n", runID)
+	}
 	if noFollow {
 		fmt.Fprintf(opts.out, "To follow:\nharness get %s:log %s/%s --follow\n", owner.noun(), app.ID, runID)
 		return nil
@@ -542,6 +588,88 @@ func failedFirstVibeOnboarding(ctx *cmdctx.Ctx, spaceID, appID string) (bool, er
 	return len(page.Content) > 0 && page.Content[0].Status == "FAILED", nil
 }
 
+type vibeFrameworkOption struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Detected bool   `json:"detected"`
+}
+
+type vibeSourceSummary struct {
+	Status    string                `json:"status"`
+	Framework []vibeFrameworkOption `json:"framework"`
+}
+
+func detectVibeFramework(ctx *cmdctx.Ctx, spaceID, appID, sourceID string, timeout, interval time.Duration, errOut io.Writer) string {
+	summaryCtx, cancel := context.WithTimeout(ctx.Context, timeout)
+	defer cancel()
+	requestCtx := *ctx
+	requestCtx.Context = summaryCtx
+
+	fallback := func(reason string) string {
+		fmt.Fprintf(errOut, "warning: framework detection %s; continuing without a framework\n", reason)
+		return ""
+	}
+	requestFallback := func() string {
+		switch {
+		case errors.Is(summaryCtx.Err(), context.DeadlineExceeded):
+			return fallback("timed out")
+		case errors.Is(summaryCtx.Err(), context.Canceled):
+			return fallback("was canceled")
+		default:
+			return fallback("could not read the source summary")
+		}
+	}
+
+	path := spacePath(spaceID) + "/apps/" + appID + "/sources/" + sourceID + "/summary"
+	raw, err := postVibeJSON(&requestCtx, path, map[string]any{})
+	for {
+		if err != nil {
+			return requestFallback()
+		}
+		var summary vibeSourceSummary
+		if err := decodeInto(raw, &summary); err != nil {
+			return fallback("returned an invalid response")
+		}
+		switch summary.Status {
+		case "READY":
+			var detected *vibeFrameworkOption
+			for i := range summary.Framework {
+				option := &summary.Framework[i]
+				if !option.Detected {
+					continue
+				}
+				if detected != nil {
+					return fallback("did not return a single detected framework")
+				}
+				detected = option
+			}
+			if detected == nil || detected.ID == "" {
+				return fallback("found no detected framework")
+			}
+			name := detected.Name
+			if name == "" {
+				name = detected.ID
+			}
+			fmt.Fprintf(errOut, "detected framework: %s\n", name)
+			return detected.ID
+		case "FAILED":
+			return fallback("failed")
+		case "PENDING":
+		default:
+			return fallback("returned an unknown summary status")
+		}
+
+		timer := time.NewTimer(interval)
+		select {
+		case <-summaryCtx.Done():
+			_ = timer.Stop()
+			return requestFallback()
+		case <-timer.C:
+		}
+		raw, err = getVibeJSON(&requestCtx, path)
+	}
+}
+
 func startVibeappOnboarding(ctx *cmdctx.Ctx, spaceID, appID, sourceVersionID, framework, database string) (string, error) {
 	body := map[string]any{"sourceVersionId": sourceVersionID}
 	if framework != "" {
@@ -573,29 +701,29 @@ func startVibeappOnboarding(ctx *cmdctx.Ctx, spaceID, appID, sourceVersionID, fr
 	return "", fmt.Errorf("starting onboarding failed after retry")
 }
 
-func startVibeappDeployment(ctx *cmdctx.Ctx, out io.Writer, spaceID, appID, sourceVersionID string) (string, error) {
+func startVibeappDeployment(ctx *cmdctx.Ctx, out io.Writer, spaceID, appID, sourceVersionID string) (string, bool, error) {
 	raw, err := postVibeJSON(ctx, spacePath(spaceID)+"/apps/"+appID+"/versions", map[string]any{"sourceVersionId": sourceVersionID})
 	if err != nil {
-		return "", fmt.Errorf("starting deployment: %w", err)
+		return "", false, fmt.Errorf("starting deployment: %w", err)
 	}
 	var response struct {
 		Started      bool   `json:"started"`
 		DeploymentID string `json:"deploymentId"`
 	}
 	if err := decodeInto(raw, &response); err != nil {
-		return "", fmt.Errorf("parsing deployment response: %w", err)
+		return "", false, fmt.Errorf("parsing deployment response: %w", err)
 	}
 	if !response.Started {
 		fmt.Fprintln(out, "this version is already built or building")
 		if response.DeploymentID == "" {
 			fmt.Fprintln(out, "No deployment is available to follow.")
-			return "", nil
+			return "", false, nil
 		}
 	}
 	if response.DeploymentID == "" {
-		return "", fmt.Errorf("deployment response had no deployment id")
+		return "", false, fmt.Errorf("deployment response had no deployment id")
 	}
-	return response.DeploymentID, nil
+	return response.DeploymentID, response.Started, nil
 }
 
 func writeTempZip(zipData []byte) (string, error) {
@@ -603,9 +731,15 @@ func writeTempZip(zipData []byte) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("creating temp zip: %w", err)
 	}
-	defer tmp.Close()
+	tmpPath := tmp.Name()
 	if _, err := tmp.Write(zipData); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("writing temp zip: %w", err)
 	}
-	return tmp.Name(), nil
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("closing temp zip: %w", err)
+	}
+	return tmpPath, nil
 }

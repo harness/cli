@@ -516,7 +516,7 @@ commands:
       - name: description
         description: Description for a new app
       - name: framework
-        description: Framework preset for onboarding
+        description: "Framework preset for onboarding (default: detect from the source summary)"
         completion_values: [vite, nextjs, cra, sveltekit, static]
       - name: database
         description: Database to provision during onboarding (for example, supabase)
