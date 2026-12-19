@@ -568,10 +568,6 @@ commands:
         is_bool: true
         description: Poll and stream new events until the deployment reaches a terminal state
 
-  # ── vibeapp_approval ────────────────────────────────────────────────────────────
-
-  # ── vibeapp_source ──────────────────────────────────────────────────────────────
-
   # ── vibeapp checkout ────────────────────────────────────────────────────────────
 
   - command: pull vibeapp

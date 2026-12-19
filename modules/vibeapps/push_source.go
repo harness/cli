@@ -50,9 +50,8 @@ type sourceStatusResponse struct {
 
 // createAndUploadSource creates a source from localFile's bytes — bound directly to
 // appID's app if appID is non-empty, or space-scoped and unbound otherwise — uploads
-// the file to the returned target(s), and polls until it becomes ready. Shared by
-// "push vibeapp_source" and "execute vibeapp:deploy" (which zips the cwd into a temp
-// file and passes it here rather than duplicating the create/upload/poll sequence).
+// the file to the returned target(s), and polls until it becomes ready. Used by
+// "execute vibeapp:deploy", which zips the cwd into a temp file and passes it here.
 func createAndUploadSource(ctx *cmdctx.Ctx, localFile, name, appID, description string) (*sourceStatusResponse, error) {
 	f, err := os.Open(localFile)
 	if err != nil {
