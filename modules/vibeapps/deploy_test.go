@@ -476,7 +476,7 @@ func TestStartOnboardingUploadRetry(t *testing.T) {
 				writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "onboarding"})
 			}))
 			t.Cleanup(server.Close)
-			id, err := startVibeappOnboarding(deployTestContext(server.URL), "space", "app", "version", "static", "supabase")
+			id, err := startVibeappOnboarding(deployTestContext(server.URL), "space", "app", "version", "static", "supabase", nil)
 			if succeed && (err != nil || id != "onboarding") {
 				t.Fatalf("id = %q, err = %v", id, err)
 			}

@@ -49,6 +49,17 @@ help_text: |
   deploy plan without making changes, and keep dependencies, build output,
   and secrets excluded through `.gitignore`.
 
+  ### Environment config
+
+      harness get vibeapp_config <app-id> [--env default|preview|production]
+      harness update vibeapp_config <app-id> --env <env> [--config-file <file>] [--env-var K=V] [--secret K=ref] [--unset K]
+      harness list vibeapp_environment <app-id>
+
+  Config updates replace the selected stored environment after merging the file
+  and flags into its current state. Secret flags accept Harness references only:
+  `<id>`, `org.<id>`, or `account.<id>`. Changes apply on the next deploy. On a
+  first deploy, pass the same config flags to `execute vibeapp:deploy`.
+
   ### Running apps
 
       harness execute vibeapp:redeploy <app-id> [--no-follow] [--wait]
@@ -178,6 +189,47 @@ nouns:
         expr: it.updatedBy ?? ""
       - id: updated
         expr: it.updatedAt
+
+  - noun: vibeapp_config
+    short_desc: Stored runtime variables, secret references, and app config for one app environment.
+    noun_aliases: [vibeapp_configs]
+    fields:
+      - id: env
+        label: Environment
+        expr: it.env
+      - id: app_configs
+        label: App Config
+        expr: it.appConfigs ?? {}
+      - id: runtime_configs
+        label: Runtime Config
+        expr: it.runtimeConfigs ?? {}
+      - id: runtime_secrets
+        label: Runtime Secret References
+        expr: it.runtimeSecrets ?? {}
+      - id: revision
+        expr: string(it.revision)
+        align: right
+      - id: updated_by
+        label: Updated By
+        expr: it.updatedBy ?? ""
+      - id: updated_at
+        label: Updated At
+        expr: it.updatedAt ?? ""
+
+  - noun: vibeapp_environment
+    short_desc: A preview or production environment of a Vibe App.
+    noun_aliases: [vibeapp_environments]
+    fields:
+      - id: id
+        label: ID
+        expr: it.id
+      - id: kind
+        expr: it.kind
+      - id: host
+        expr: it.host ?? ""
+      - id: expires_at
+        label: Expires At
+        expr: it.expiresAt ?? ""
 
   - noun: vibeapp_summary
     short_desc: Counts of apps in a Vibe space by lifecycle status.
@@ -475,6 +527,94 @@ commands:
       item_expr: it
       yaml_pick_expr: it
 
+  - command: get vibeapp_config
+    verb: get
+    noun: vibeapp_config
+    short: "Read an app's stored environment config: harness get vibeapp_config <app-id> [--env <env>]"
+    long: |
+      Resolves the app's primary workload and reads its stored config. Without
+      --env, reads default, preview, and production. Runtime secrets are shown
+      as Harness references only; secret values are never returned.
+    handler_type: workflow
+    workflow_id: get_vibeapp_config
+    flags: &vibeapp_config_env_flags
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: env
+        description: "Stored environment to read: default, preview, or production (default: all three)"
+        completion_values: [default, preview, production]
+
+  - command: update vibeapp_config
+    verb: update
+    noun: vibeapp_config
+    short: "Merge and replace an app's environment config: harness update vibeapp_config <app-id> --env <env>"
+    long: |
+      Reads the selected environment, merges the config file block and flags
+      into the stored state, then replaces all three config blocks with the
+      read revision. One concurrent stale_version conflict is re-read and
+      retried. --unset deletes a runtime variable in default, stores null in
+      preview or production, and is a no-op when the key is absent in default.
+      Config takes effect on the next deploy; nothing is deployed immediately.
+    handler_type: workflow
+    workflow_id: update_vibeapp_config
+    flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: env
+        required: true
+        description: "Stored environment to replace: default, preview, or production"
+        completion_values: [default, preview, production]
+      - name: config-file
+        description: "YAML or JSON file with default/preview/production blocks; the --env block is merged"
+      - name: env-var
+        is_multi: true
+        description: "Set a runtime variable as K=V (repeatable; overrides the file; empty values are server-validated)"
+      - name: secret
+        is_multi: true
+        description: "Set a Harness secret reference as K=<id>, K=org.<id>, or K=account.<id> (repeatable)"
+      - name: unset
+        is_multi: true
+        description: "Delete a default runtime variable, or store null in preview/production (repeatable; absent default keys are a no-op)"
+      - name: preview-request
+        is_bool: true
+        hidden: true
+        description: Print the replacement request without sending it
+
+  - command: list vibeapp_environment
+    verb: list
+    noun: vibeapp_environment
+    short: "List an app's preview and production environments: harness list vibeapp_environment <app-id>"
+    requires_parentid: true
+    parentid_label: "<app-id>"
+    completion_noun: vibeapp
+    handler_type: endpoint
+    flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+    endpoint:
+      path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.parentId}}/environments
+      no_account_id: true
+      items_expr: it.content
+      get_id_expr: it.id
+      completion:
+        id_expr: it.id
+        name_expr: it.kind
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_index_param: page
+        page_size_param: size
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.totalElements
+      columns: [id, kind, host, expires_at]
+
   - command: update vibeapp
     verb: update
     noun: vibeapp
@@ -576,6 +716,14 @@ commands:
         completion_values: [vite, nextjs, cra, sveltekit, static]
       - name: database
         description: Database to provision during onboarding (for example, supabase)
+      - name: config-file
+        description: "YAML or JSON initial config with default/preview/production blocks (first onboarding only)"
+      - name: env-var
+        is_multi: true
+        description: "Set a default runtime variable as K=V for the first onboarding (repeatable; overrides the file)"
+      - name: secret
+        is_multi: true
+        description: "Set a default Harness secret reference as K=<id>, K=org.<id>, or K=account.<id> (first onboarding only)"
       - name: check
         is_bool: true
         description: Print the resolved space, local file summary, and deploy plan using only GETs; write nothing

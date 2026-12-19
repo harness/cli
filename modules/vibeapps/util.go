@@ -63,6 +63,12 @@ var apiErrorHints = map[string]string{
 	"approval_already_decided": "the gate already has the opposite decision; follow the run to see its outcome",
 	"approval_not_pending":     "wait until the run is WAITING at the selected gate, then retry",
 	"deployment_not_gated":     "follow the deployment and retry only while its selected gate is waiting",
+	"stale_version":            "re-read the config and retry the update; the CLI retries one concurrent change automatically",
+	"secret_not_found":         "use the identifier of a Harness secret visible to you, prefixed with org. or account. when needed",
+	"invalid_runtime_secret":   "use an environment variable name mapped to <id>, org.<id>, or account.<id>, never a secret value",
+	"invalid_runtime_config":   "use valid environment variable names and non-empty values without control characters or Harness expressions",
+	"invalid_app_config":       "use hpa, resources, replicas, or workloads; change app size with 'harness execute vibeapp:scale <app-id> --size <size>'",
+	"invalid_environment":      "use default, preview, or production",
 }
 
 func getVibeJSON(ctx *cmdctx.Ctx, path string) (any, error) {
@@ -79,6 +85,16 @@ func postVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
 	apiClient := client.New(ctx)
 	apiClient.NoAccountID = true
 	raw, _, err := apiClient.Post(path, nil, body)
+	if err != nil {
+		return nil, decodeVibeError(err)
+	}
+	return raw, nil
+}
+
+func putVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
+	apiClient := client.New(ctx)
+	apiClient.NoAccountID = true
+	raw, _, err := apiClient.Put(path, nil, body)
 	if err != nil {
 		return nil, decodeVibeError(err)
 	}

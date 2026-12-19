@@ -1,0 +1,426 @@
+// Copyright © 2026 Harness Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package vibeapps
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/harness/cli/v3/pkg/client"
+	"github.com/harness/cli/v3/pkg/cmdctx"
+)
+
+func TestMergeVibeConfigPreservesReplacementBlocks(t *testing.T) {
+	stored := &vibeWorkloadConfig{
+		Env:            "default",
+		AppConfigs:     map[string]any{"hpa": map[string]any{"maxReplicas": 3}},
+		RuntimeConfigs: map[string]any{"KEEP": "stored", "CHANGE": "old"},
+		RuntimeSecrets: map[string]any{"VIBE_SAT_SECRET": "vibe_sat", "KEEP_SECRET": "shared_secret"},
+		Revision:       4,
+	}
+	merged := mergeVibeConfig(stored, vibeConfigChanges{envVars: map[string]string{"CHANGE": "new", "ADDED": "yes"}})
+	if !reflect.DeepEqual(merged.AppConfigs, stored.AppConfigs) || !reflect.DeepEqual(merged.RuntimeSecrets, stored.RuntimeSecrets) {
+		t.Fatalf("unmodified blocks were dropped: %+v", merged)
+	}
+	wantRuntime := map[string]any{"KEEP": "stored", "CHANGE": "new", "ADDED": "yes"}
+	if !reflect.DeepEqual(merged.RuntimeConfigs, wantRuntime) {
+		t.Fatalf("runtimeConfigs = %#v, want %#v", merged.RuntimeConfigs, wantRuntime)
+	}
+	body, err := json.Marshal(vibeConfigRequest(stored.Revision, merged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var request map[string]any
+	if err := json.Unmarshal(body, &request); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"revision", "appConfigs", "runtimeConfigs", "runtimeSecrets"} {
+		if _, found := request[key]; !found {
+			t.Errorf("replacement request is missing %q: %s", key, body)
+		}
+	}
+}
+
+func TestMergeVibeConfigUnset(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		env    string
+		stored map[string]any
+		want   map[string]any
+	}{
+		{name: "default deletes", env: "default", stored: map[string]any{"REMOVE": "yes", "KEEP": "yes"}, want: map[string]any{"KEEP": "yes"}},
+		{name: "default absent is no-op", env: "default", stored: map[string]any{"KEEP": "yes"}, want: map[string]any{"KEEP": "yes"}},
+		{name: "preview stores null", env: "preview", stored: map[string]any{}, want: map[string]any{"REMOVE": nil}},
+		{name: "production stores null", env: "production", stored: map[string]any{"REMOVE": "override"}, want: map[string]any{"REMOVE": nil}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stored := &vibeWorkloadConfig{Env: test.env, RuntimeConfigs: test.stored, RuntimeSecrets: map[string]any{"REMOVE": "secret_ref"}}
+			merged := mergeVibeConfig(stored, vibeConfigChanges{unsets: []string{"REMOVE"}})
+			if !reflect.DeepEqual(merged.RuntimeConfigs, test.want) {
+				t.Fatalf("runtimeConfigs = %#v, want %#v", merged.RuntimeConfigs, test.want)
+			}
+			if got := merged.RuntimeSecrets["REMOVE"]; got != "secret_ref" {
+				t.Fatalf("--unset changed runtimeSecrets: %#v", merged.RuntimeSecrets)
+			}
+		})
+	}
+}
+
+func TestMergeVibeConfigPrecedence(t *testing.T) {
+	stored := &vibeWorkloadConfig{
+		Env:            "production",
+		AppConfigs:     map[string]any{"replicas": 1},
+		RuntimeConfigs: map[string]any{"VALUE": "stored", "STORED_ONLY": "kept"},
+		RuntimeSecrets: map[string]any{"TOKEN": "stored_secret"},
+	}
+	file := &vibeConfigBlocks{
+		AppConfigs:     map[string]any{"replicas": 2},
+		RuntimeConfigs: map[string]any{"VALUE": "file", "FILE_ONLY": "kept"},
+		RuntimeSecrets: map[string]any{"TOKEN": "file_secret"},
+	}
+	merged := mergeVibeConfig(stored, vibeConfigChanges{
+		file: file, envVars: map[string]string{"VALUE": "flag"}, secrets: map[string]string{"TOKEN": "flag_secret"},
+	})
+	if merged.AppConfigs["replicas"] != 2 || merged.RuntimeConfigs["VALUE"] != "flag" || merged.RuntimeSecrets["TOKEN"] != "flag_secret" {
+		t.Fatalf("precedence was not stored < file < flags: %+v", merged)
+	}
+	if merged.RuntimeConfigs["STORED_ONLY"] != "kept" || merged.RuntimeConfigs["FILE_ONLY"] != "kept" {
+		t.Fatalf("merge dropped unmodified keys: %#v", merged.RuntimeConfigs)
+	}
+}
+
+func TestReplaceVibeWorkloadConfigRetriesStaleVersion(t *testing.T) {
+	t.Run("retry merges onto new state", func(t *testing.T) {
+		getCalls, putCalls := 0, 0
+		var secondPut map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet:
+				getCalls++
+				runtime := map[string]any{"KEEP": "first-read"}
+				revision := 1
+				if getCalls == 2 {
+					runtime["KEEP"] = "second-read"
+					runtime["CONCURRENT"] = "kept"
+					revision = 2
+				}
+				writeDeployTestJSON(t, w, http.StatusOK, map[string]any{
+					"env": "default", "revision": revision, "appConfigs": map[string]any{"hpa": map[string]any{"enabled": true}},
+					"runtimeConfigs": runtime, "runtimeSecrets": map[string]any{"VIBE_SAT_SECRET": "vibe_sat"},
+				})
+			case http.MethodPut:
+				putCalls++
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode PUT: %v", err)
+				}
+				if putCalls == 1 {
+					writeDeployTestError(t, w, http.StatusConflict, "stale_version", "revision changed")
+					return
+				}
+				secondPut = body
+				writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"env": "default", "revision": 3})
+			default:
+				t.Errorf("method = %s", r.Method)
+			}
+		}))
+		t.Cleanup(server.Close)
+		var out bytes.Buffer
+		err := replaceVibeWorkloadConfig(deployTestContext(server.URL), "/config/default", vibeConfigChanges{envVars: map[string]string{"FLAG": "value"}}, &out)
+		if err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		if getCalls != 2 || putCalls != 2 {
+			t.Fatalf("GET calls = %d, PUT calls = %d; want 2 each", getCalls, putCalls)
+		}
+		if secondPut["revision"] != float64(2) {
+			t.Fatalf("retry revision = %v, want 2", secondPut["revision"])
+		}
+		runtime := secondPut["runtimeConfigs"].(map[string]any)
+		if runtime["KEEP"] != "second-read" || runtime["CONCURRENT"] != "kept" || runtime["FLAG"] != "value" {
+			t.Fatalf("retry did not re-merge on new state: %#v", runtime)
+		}
+		secrets := secondPut["runtimeSecrets"].(map[string]any)
+		if secrets["VIBE_SAT_SECRET"] != "vibe_sat" {
+			t.Fatalf("server-added secret was dropped: %#v", secrets)
+		}
+		if _, found := secondPut["appConfigs"]; !found {
+			t.Fatal("retry dropped appConfigs")
+		}
+		if !strings.Contains(out.String(), "revision 3") || !strings.Contains(out.String(), "next deploy") {
+			t.Fatalf("success output:\n%s", out.String())
+		}
+	})
+
+	t.Run("second stale is an error", func(t *testing.T) {
+		getCalls, putCalls := 0, 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				getCalls++
+				writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"env": "preview", "revision": getCalls})
+				return
+			}
+			putCalls++
+			writeDeployTestError(t, w, http.StatusConflict, "stale_version", "revision changed")
+		}))
+		t.Cleanup(server.Close)
+		err := replaceVibeWorkloadConfig(deployTestContext(server.URL), "/config/preview", vibeConfigChanges{}, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "stale_version") || getCalls != 2 || putCalls != 2 {
+			t.Fatalf("err = %v, GET = %d, PUT = %d; want second stale error after two attempts", err, getCalls, putCalls)
+		}
+	})
+}
+
+func TestParseVibeSecretFlag(t *testing.T) {
+	for _, reference := range []string{"project_secret", "org.shared_secret", "account.shared_secret", "_private1"} {
+		key, got, err := parseVibeSecretFlag("API_KEY=" + reference)
+		if err != nil || key != "API_KEY" || got != reference {
+			t.Errorf("reference %q: key = %q, got = %q, err = %v", reference, key, got, err)
+		}
+	}
+	for _, reference := range []string{"has space", strings.Repeat("x", 129), "value=with-equals", "org..bad", "hyphen-not-allowed", "1starts_with_number"} {
+		t.Run(reference, func(t *testing.T) {
+			_, _, err := parseVibeSecretFlag("API_KEY=" + reference)
+			if err == nil {
+				t.Fatal("expected invalid secret reference")
+			}
+			if strings.Contains(err.Error(), reference) {
+				t.Fatalf("error exposes the provided value: %v", err)
+			}
+		})
+	}
+}
+
+func TestParseVibeRuntimeConfigFlag(t *testing.T) {
+	for _, test := range []struct {
+		raw, key, value string
+	}{
+		{raw: "LOG_LEVEL=info", key: "LOG_LEVEL", value: "info"},
+		{raw: "EMPTY=", key: "EMPTY", value: ""},
+		{raw: "EQUALS=left=middle=right", key: "EQUALS", value: "left=middle=right"},
+	} {
+		key, value, err := parseVibeRuntimeConfigFlag(test.raw)
+		if err != nil || key != test.key || value != test.value {
+			t.Errorf("%q: key = %q, value = %q, err = %v", test.raw, key, value, err)
+		}
+	}
+	for _, raw := range []string{"MISSING_EQUALS", "=value"} {
+		if _, _, err := parseVibeRuntimeConfigFlag(raw); err == nil {
+			t.Errorf("%q was accepted", raw)
+		}
+	}
+}
+
+func TestReadVibeConfigFile(t *testing.T) {
+	dir := t.TempDir()
+	yamlPath := filepath.Join(dir, "config.yaml")
+	yamlConfig := "default:\n  runtimeConfigs:\n    FORMAT: yaml\npreview:\n  appConfigs:\n    replicas: 2\n"
+	if err := os.WriteFile(yamlPath, []byte(yamlConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configs, err := readVibeConfigFile(yamlPath)
+	if err != nil || configs["default"].RuntimeConfigs["FORMAT"] != "yaml" || configs["preview"].AppConfigs["replicas"] != 2 {
+		t.Fatalf("YAML configs = %+v, err = %v", configs, err)
+	}
+
+	jsonPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(jsonPath, []byte(`{"production":{"runtimeSecrets":{"TOKEN":"org.shared"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configs, err = readVibeConfigFile(jsonPath)
+	if err != nil || configs["production"].RuntimeSecrets["TOKEN"] != "org.shared" {
+		t.Fatalf("JSON configs = %+v, err = %v", configs, err)
+	}
+
+	unknownPath := filepath.Join(dir, "unknown.yaml")
+	if err := os.WriteFile(unknownPath, []byte("staging:\n  runtimeConfigs: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readVibeConfigFile(unknownPath); err == nil || !strings.Contains(err.Error(), "unknown environment") {
+		t.Fatalf("unknown environment error = %v", err)
+	}
+	ctx := deployTestContext("http://unused.invalid")
+	ctx.FlagValues["config-file"] = yamlPath
+	ctx.FlagValues["env"] = "production"
+	if _, err := readVibeUpdateChanges(ctx); err == nil || !strings.Contains(err.Error(), `no "production" block`) {
+		t.Fatalf("missing selected block error = %v", err)
+	}
+}
+
+func TestPrimaryVibeWorkload(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		content []any
+		wantID  string
+		wantErr string
+	}{
+		{name: "one workload", content: []any{map[string]any{"id": "workload"}}, wantID: "workload"},
+		{name: "not onboarded", wantErr: "no primary workload"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != spacePath("space")+"/apps/app/workloads" {
+					t.Errorf("path = %s", r.URL.Path)
+				}
+				writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": test.content})
+			}))
+			t.Cleanup(server.Close)
+			id, err := primaryVibeWorkload(deployTestContext(server.URL), "space", "app")
+			if id != test.wantID {
+				t.Fatalf("id = %q, want %q", id, test.wantID)
+			}
+			if test.wantErr == "" && err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, test.wantErr)
+			}
+		})
+	}
+}
+
+func TestDeployConfigFlags(t *testing.T) {
+	t.Run("first onboarding sends configs", func(t *testing.T) {
+		deployTestRepo(t)
+		uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+		t.Cleanup(uploadServer.Close)
+		var onboardingBody map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case spacePath("space") + "/apps":
+				app := deployTestApp("app", "source", "PENDING_ONBOARDING")
+				app["source"] = map[string]any{"id": "source", "versions": []any{deployTestVersion("v1", vibeUpload{URL: uploadServer.URL})}}
+				writeDeployTestJSON(t, w, http.StatusCreated, app)
+			case spacePath("space") + "/apps/app/onboardings":
+				if err := json.NewDecoder(r.Body).Decode(&onboardingBody); err != nil {
+					t.Errorf("decode onboarding: %v", err)
+				}
+				writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "onboarding"})
+			default:
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			}
+		}))
+		t.Cleanup(server.Close)
+		ctx := deployTestContext(server.URL)
+		ctx.FlagValues["env-var"] = []string{"LOG_LEVEL=info"}
+		ctx.FlagValues["secret"] = []string{"DB_URL=project_secret"}
+		if err := vibeappDeploy(ctx, vibeappDeployOptions{out: &bytes.Buffer{}, errOut: &bytes.Buffer{}}); err != nil {
+			t.Fatalf("deploy: %v", err)
+		}
+		configs := onboardingBody["configs"].(map[string]any)
+		base := configs["default"].(map[string]any)
+		runtime := base["runtimeConfigs"].(map[string]any)
+		secrets := base["runtimeSecrets"].(map[string]any)
+		if runtime["LOG_LEVEL"] != "info" || secrets["DB_URL"] != "project_secret" {
+			t.Fatalf("onboarding configs = %#v", configs)
+		}
+	})
+
+	t.Run("existing app rejects before upload", func(t *testing.T) {
+		root := deployTestRepo(t)
+		existingDeployTestApp(t, root)
+		uploadCalls, writeCalls := 0, 0
+		uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			uploadCalls++
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(uploadServer.Close)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				writeCalls++
+			}
+			writeDeployTestJSON(t, w, http.StatusOK, deployTestApp("app", "source", "ACTIVE"))
+		}))
+		t.Cleanup(server.Close)
+		ctx := deployTestContext(server.URL)
+		ctx.FlagValues["env-var"] = []string{"LOG_LEVEL=info"}
+		err := vibeappDeploy(ctx, vibeappDeployOptions{out: &bytes.Buffer{}, errOut: &bytes.Buffer{}})
+		if err == nil || !strings.Contains(err.Error(), "update vibeapp_config") {
+			t.Fatalf("err = %v, want update command pointer", err)
+		}
+		if uploadCalls != 0 || writeCalls != 0 {
+			t.Fatalf("upload calls = %d, API write calls = %d; want zero", uploadCalls, writeCalls)
+		}
+	})
+}
+
+func TestVibeConfigErrorHints(t *testing.T) {
+	for _, code := range []string{"stale_version", "secret_not_found", "invalid_runtime_secret", "invalid_runtime_config", "invalid_app_config", "invalid_environment"} {
+		t.Run(code, func(t *testing.T) {
+			hint := apiErrorHints[code]
+			if hint == "" {
+				t.Fatal("missing hint")
+			}
+			body := `{"status":400,"code":` + strconv.Quote(code) + `,"message":"invalid","type":"ERROR"}`
+			err := decodeVibeError(&client.APIError{Status: http.StatusBadRequest, Body: []byte(body)})
+			if !strings.Contains(err.Error(), "hint: "+hint) {
+				t.Fatalf("error = %v, want hint %q", err, hint)
+			}
+			if code == "invalid_app_config" && !strings.Contains(hint, "vibeapp:scale") {
+				t.Fatalf("app config hint does not mention scale: %q", hint)
+			}
+		})
+	}
+}
+
+func TestGetVibeappConfigAllEnvironments(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := spacePath("space") + "/apps/app"
+		if r.URL.Path == base+"/workloads" {
+			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": []any{map[string]any{"id": "workload"}}})
+			return
+		}
+		for revision, env := range vibeEnvironments {
+			if r.URL.Path == base+"/workloads/workload/config/"+env {
+				writeDeployTestJSON(t, w, http.StatusOK, map[string]any{
+					"env": env, "revision": revision + 1, "updatedBy": "tester", "updatedAt": "2026-01-02T03:04:05Z",
+					"appConfigs": map[string]any{}, "runtimeConfigs": map[string]any{"LOG_LEVEL": "info"},
+					"runtimeSecrets": map[string]any{"API_KEY": "org.shared_secret"}, "secretValue": "must-not-be-printed",
+				})
+				return
+			}
+		}
+		t.Errorf("unexpected path %s", r.URL.Path)
+		writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
+	}))
+	t.Cleanup(server.Close)
+	outputPath := filepath.Join(t.TempDir(), "config.json")
+	ctx := deployTestContext(server.URL)
+	ctx.Id = "app"
+	ctx.FlagValues["env"] = ""
+	ctx.FormatFlags = cmdctx.FormatFlags{Format: "json", OutFile: outputPath}
+	if err := getVibeappConfigWorkflow(ctx); err != nil {
+		t.Fatalf("get config: %v", err)
+	}
+	data, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var configs []vibeWorkloadConfig
+	if err := json.Unmarshal(data, &configs); err != nil {
+		t.Fatalf("output is not JSON: %v\n%s", err, data)
+	}
+	if len(configs) != 3 {
+		t.Fatalf("environments = %d, want 3\n%s", len(configs), data)
+	}
+	for i, env := range vibeEnvironments {
+		if configs[i].Env != env || configs[i].Revision != int64(i+1) || configs[i].UpdatedBy != "tester" || configs[i].UpdatedAt == "" {
+			t.Errorf("config %d = %+v", i, configs[i])
+		}
+		if configs[i].RuntimeSecrets["API_KEY"] != "org.shared_secret" {
+			t.Errorf("secret reference = %#v", configs[i].RuntimeSecrets)
+		}
+	}
+	if strings.Contains(string(data), "secretValue") || strings.Contains(string(data), "must-not-be-printed") {
+		t.Fatalf("output contains a secret value field:\n%s", data)
+	}
+}
