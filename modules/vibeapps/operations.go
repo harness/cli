@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
@@ -51,12 +52,15 @@ func fetchVibeDeployments(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wan
 	fallback.FetchFn = ""
 	fallback.QueryParams = map[string]string{}
 	for key, value := range ep.QueryParams {
-		if key != "kind" {
+		switch key {
+		case "kind", "sortBy", "order":
+		default:
 			fallback.QueryParams[key] = value
 		}
 	}
-	kind := cmdctx.GetString(ctx.FlagValues, "kind")
-	if kind == "" {
+	kinds := vibeDeploymentKindSet(cmdctx.GetStringSlice(ctx.FlagValues, "kind"))
+	ascending := strings.EqualFold(strings.TrimSpace(cmdctx.GetString(ctx.FlagValues, "order")), "asc")
+	if len(kinds) == 0 && !ascending {
 		page, err = fetch(ctx, &fallback, wantStart, wantCount, cursor)
 		if err != nil {
 			return nil, decodeVibeError(err)
@@ -76,7 +80,8 @@ func fetchVibeDeployments(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wan
 		}
 		for _, item := range page.Items {
 			row := vibeVersionDeploymentRow(ctx.ParentId, item)
-			if row["kind"] == kind {
+			_, selected := kinds[row["kind"].(string)]
+			if len(kinds) == 0 || selected {
 				rows = append(rows, row)
 			}
 		}
@@ -89,29 +94,45 @@ func fetchVibeDeployments(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wan
 		}
 		start = next
 	}
-	end := min(wantStart+wantCount, len(rows))
-	if wantStart > len(rows) {
-		wantStart = len(rows)
+	if ascending {
+		for left, right := 0, len(rows)-1; left < right; left, right = left+1, right-1 {
+			rows[left], rows[right] = rows[right], rows[left]
+		}
 	}
+	wantStart = min(wantStart, len(rows))
+	end := min(wantStart+wantCount, len(rows))
 	return &cmdctx.PageResult{
 		Raw: rows, Items: rows[wantStart:end], StartOffset: wantStart, Last: true,
 		HasTotal: true, Total: int64(len(rows)),
 	}, nil
 }
 
+func vibeDeploymentKindSet(values []string) map[string]struct{} {
+	kinds := map[string]struct{}{}
+	for _, value := range values {
+		for kind := range strings.SplitSeq(value, ",") {
+			if kind = strings.ToUpper(strings.TrimSpace(kind)); kind != "" {
+				kinds[kind] = struct{}{}
+			}
+		}
+	}
+	return kinds
+}
+
 func vibeVersionDeploymentRow(appID string, item any) map[string]any {
 	var version struct {
-		ID            string `json:"id"`
-		VersionTag    string `json:"versionTag"`
-		VersionNumber int    `json:"versionNumber"`
-		Status        string `json:"status"`
-		Live          bool   `json:"live"`
-		Preview       bool   `json:"preview"`
-		CommitSHA     string `json:"commitSha"`
-		CreatedBy     string `json:"createdBy"`
-		DeploymentID  string `json:"deploymentId"`
-		OnboardingID  string `json:"onboardingId"`
-		CreatedAt     string `json:"createdAt"`
+		ID               string `json:"id"`
+		VersionTag       string `json:"versionTag"`
+		VersionNumber    int    `json:"versionNumber"`
+		Status           string `json:"status"`
+		Live             bool   `json:"live"`
+		Preview          bool   `json:"preview"`
+		CommitSHA        string `json:"commitSha"`
+		CreatedBy        string `json:"createdBy"`
+		DeploymentID     string `json:"deploymentId"`
+		DeploymentAuthor string `json:"deploymentAuthor"`
+		OnboardingID     string `json:"onboardingId"`
+		CreatedAt        string `json:"createdAt"`
 	}
 	_ = decodeInto(item, &version)
 	id := version.DeploymentID
@@ -123,11 +144,15 @@ func vibeVersionDeploymentRow(appID string, item any) map[string]any {
 		id = version.OnboardingID
 		kind = "ONBOARDING"
 	}
+	author := version.CreatedBy
+	if version.DeploymentID != "" {
+		author = version.DeploymentAuthor
+	}
 	return map[string]any{
-		"id": id, "appId": appID, "kind": kind, "status": version.Status,
+		"id": id, "appId": appID, "kind": kind, "status": "", "versionStatus": version.Status,
 		"workloadVersionId": version.ID, "versionTag": version.VersionTag,
 		"versionNumber": version.VersionNumber, "live": version.Live, "preview": version.Preview,
-		"commitSha": version.CommitSHA, "createdBy": version.CreatedBy,
+		"commitSha": version.CommitSHA, "createdBy": author,
 		"deploymentId": version.DeploymentID, "onboardingId": version.OnboardingID,
 		"createdAt": version.CreatedAt,
 	}

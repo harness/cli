@@ -291,7 +291,10 @@ nouns:
       - id: kind
         expr: it.kind ?? ""
       - id: status
-        expr: it.status
+        expr: it.status ?? ""
+      - id: version_status
+        label: Version Status
+        expr: it.versionStatus ?? ""
       - id: progress_status
         label: Progress Status
         expr: it.progressStatus ?? ""
@@ -662,8 +665,8 @@ commands:
         flag_resolve_fn: resolve_vibe_space
         description: "Vibe space ID (default: auto resolves the link file or configured scope)"
       - name: stage
-        description: "Stage logs to read or download: BUILD, PREVIEW, PUBLISH, or PUBLISH_GATE"
-        completion_values: [BUILD, PREVIEW, PUBLISH, PUBLISH_GATE]
+        description: "Stage logs to read or download: BUILD, PREVIEW, SECURITY, PUBLISH, PUBLISH_GATE, or PROVISION"
+        completion_values: [BUILD, PREVIEW, SECURITY, PUBLISH, PUBLISH_GATE, PROVISION]
       - name: download
         is_bool: true
         description: Request a signed archive link for the stage or whole pipeline
@@ -690,14 +693,24 @@ commands:
         flag_resolve_fn: resolve_vibe_space
         description: "Vibe space ID (default: auto resolves the link file or configured scope)"
       - name: kind
-        description: "Filter by deployment kind: NEW_VERSION, DEPLOY_VERSION, or APPLY_SETTINGS"
+        is_multi: true
+        comma_separated: true
+        description: "Filter by deployment kind: NEW_VERSION, DEPLOY_VERSION, or APPLY_SETTINGS (repeatable or comma-separated)"
         completion_values: [NEW_VERSION, DEPLOY_VERSION, APPLY_SETTINGS]
+      - name: sort
+        description: "Sort field: createdAt"
+        completion_values: [createdAt]
+      - name: order
+        description: "Sort direction: asc or desc (default: desc)"
+        completion_values: [asc, desc]
     endpoint:
       path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.parentId}}/deployments
       no_account_id: true
       fetch_fn: list_vibeapp_deployments
       query_params:
-        kind: flags.kind
+        kind: 'multiparam(map(flags.kind, {upper(trim(#))}))'
+        sortBy: flags.sort
+        order: flags.order
       items_expr: it.content
       get_id_expr: ctx.parentId + "/" + it.id
       completion:
@@ -711,7 +724,7 @@ commands:
         page_size_default: 20
         page_size_max: 100
         total_expr: it.totalElements
-      columns: [id, kind, version_tag, status, live, preview, created_by, created]
+      columns: [id, kind, version_tag, status, version_status, live, preview, created_by, created]
 
   - command: get vibeapp_deployment
     verb: get
@@ -785,7 +798,23 @@ commands:
         keep_order: true
     handler_type: workflow
     workflow_id: get_vibeapp_deployment_log
-    flags: *onboarding_log_flags
+    flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: stage
+        description: "Stage logs to read or download: BUILD, PREVIEW, SECURITY, PUBLISH, or PUBLISH_GATE"
+        completion_values: [BUILD, PREVIEW, SECURITY, PUBLISH, PUBLISH_GATE]
+      - name: download
+        is_bool: true
+        description: Request a signed archive link for the stage or whole pipeline
+      - name: follow
+        is_bool: true
+        description: Poll status and print stage and step transitions
+      - name: wait
+        is_bool: true
+        description: With --follow, continue through approval gates until success or failure
 
   # ── vibeapp checkout ────────────────────────────────────────────────────────────
 

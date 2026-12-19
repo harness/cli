@@ -91,6 +91,7 @@ type followVibeRunOptions struct {
 
 	statusFn   func(context.Context) (*vibeRunStatus, error)
 	appURLsFn  func(context.Context) (*vibeAppURLs, error)
+	sleepFn    func(context.Context, time.Duration) bool
 	maxErrors  int
 	afterGate  string
 	staleLimit int
@@ -168,6 +169,9 @@ func followVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, appID, runID string, opt
 			return fetchVibeAppURLs(ctx, appID)
 		}
 	}
+	if opts.sleepFn == nil {
+		opts.sleepFn = sleepForVibeRunPoll
+	}
 
 	printer := newVibeProgressPrinter(opts.Out)
 	consecutiveErrors := 0
@@ -222,37 +226,61 @@ func followVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, appID, runID string, opt
 			case "FAILED":
 				printVibeRunFailure(opts.ErrOut, status)
 				return fmt.Errorf("%s %s failed", owner, runID)
-			}
-
-			gate := vibeRunWaitingGate(status)
-			if opts.afterGate != "" {
-				if status.Status == "WAITING" && gate == opts.afterGate {
-					staleDecisionPolls++
-					if staleDecisionPolls >= opts.staleLimit {
-						return fmt.Errorf("decision was recorded, but %s %s is still WAITING at the %s gate; resume with 'harness get %s:log %s/%s --follow'", owner, runID, opts.afterGate, owner.noun(), appID, runID)
+			case "PENDING", "RUNNING":
+				opts.afterGate = ""
+			case "WAITING":
+				gate := vibeRunWaitingGate(status)
+				if opts.afterGate != "" {
+					if gate == opts.afterGate {
+						staleDecisionPolls++
+						if staleDecisionPolls >= opts.staleLimit {
+							return fmt.Errorf("decision was recorded, but %s %s is still WAITING at the %s gate; resume with 'harness get %s:log %s/%s --follow'", owner, runID, opts.afterGate, owner.noun(), appID, runID)
+						}
+						break
 					}
-					gate = ""
-				} else {
 					opts.afterGate = ""
 				}
-			}
-			if status.Status == "WAITING" && gate != "" && !opts.Wait {
-				printVibeGateCommands(opts.Out, owner, appID, runID, gate)
-				return nil
+				if gate == "" {
+					return fmt.Errorf("%s %s is WAITING without a recognizable approval gate (waiting stages: %s)", owner, runID, vibeWaitingStages(status))
+				}
+				if !opts.Wait {
+					printVibeGateCommands(opts.Out, owner, appID, runID, gate)
+					return nil
+				}
+			default:
+				return fmt.Errorf("unknown %s %s status %q; expected PENDING, RUNNING, WAITING, SUCCESS, or FAILED", owner, runID, status.Status)
 			}
 		}
 
-		timer := time.NewTimer(opts.Interval)
-		select {
-		case <-ctx.Context.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
+		if !opts.sleepFn(ctx.Context, opts.Interval) {
 			printResumeVibeRun(opts.Out, owner, appID, runID)
 			return nil
-		case <-timer.C:
 		}
 	}
+}
+
+func sleepForVibeRunPoll(ctx context.Context, interval time.Duration) bool {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func vibeWaitingStages(status *vibeRunStatus) string {
+	var keys []string
+	for _, stage := range status.Stages {
+		if stage.Status == "WAITING" {
+			keys = append(keys, stage.Key)
+		}
+	}
+	if len(keys) == 0 {
+		return "none"
+	}
+	return strings.Join(keys, ", ")
 }
 
 func isTransientVibePollError(err error) bool {
@@ -404,10 +432,8 @@ func vibeRunLogWorkflowWithWriters(ctx *cmdctx.Ctx, owner vibeRunOwner, out, err
 		return fmt.Errorf("specify --stage to read stage logs, --download for an archive, or --follow to watch progress")
 	}
 	if stage != "" {
-		switch stage {
-		case "BUILD", "PREVIEW", "PUBLISH", "PUBLISH_GATE":
-		default:
-			return fmt.Errorf("invalid --stage %q: use BUILD, PREVIEW, PUBLISH, or PUBLISH_GATE", stage)
+		if err := validateVibeRunLogStage(owner, stage); err != nil {
+			return err
 		}
 	}
 
@@ -443,6 +469,19 @@ func vibeRunLogWorkflowWithWriters(ctx *cmdctx.Ctx, owner vibeRunOwner, out, err
 	}
 	if len(logs.Lines) == 0 {
 		fmt.Fprintln(out, "No log lines are available for this stage.")
+	}
+	return nil
+}
+
+func validateVibeRunLogStage(owner vibeRunOwner, stage string) error {
+	allowed := "BUILD, PREVIEW, SECURITY, PUBLISH, or PUBLISH_GATE"
+	valid := stage == "BUILD" || stage == "PREVIEW" || stage == "SECURITY" || stage == "PUBLISH" || stage == "PUBLISH_GATE"
+	if owner == vibeRunOnboarding {
+		allowed = "BUILD, PREVIEW, SECURITY, PUBLISH, PUBLISH_GATE, or PROVISION"
+		valid = valid || stage == "PROVISION"
+	}
+	if !valid {
+		return fmt.Errorf("invalid --stage %q for %s logs: use %s", stage, owner, allowed)
 	}
 	return nil
 }

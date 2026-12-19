@@ -15,7 +15,7 @@ import (
 	"github.com/harness/cli/v3/pkg/spec"
 )
 
-func vibeDeploymentFetchTestContext(kind string) *cmdctx.Ctx {
+func vibeDeploymentFetchTestContext(kind any) *cmdctx.Ctx {
 	return &cmdctx.Ctx{ParentId: "app", FlagValues: map[string]any{"space": "space", "kind": kind}}
 }
 
@@ -86,23 +86,91 @@ func TestFetchVibeDeploymentsFallback(t *testing.T) {
 }
 
 func TestFetchVibeDeploymentsFallbackFiltersKind(t *testing.T) {
-	fetch := func(_ *cmdctx.Ctx, ep *spec.EndpointSpec, start, _ int, _ any) (*cmdctx.PageResult, error) {
-		if ep.Path == "/deployments" {
-			return nil, vibeDeploymentAPIError(http.StatusMethodNotAllowed, "method_not_allowed")
-		}
-		return &cmdctx.PageResult{Items: []any{
-			map[string]any{"id": "v1", "deploymentId": "new", "versionTag": "v2"},
-			map[string]any{"id": "v0", "deploymentId": "chosen", "onboardingId": "onboarding", "versionTag": "v1"},
-			map[string]any{"id": "initial", "onboardingId": "first", "versionTag": "v0"},
-		}, StartOffset: start, Last: true, HasTotal: true, Total: 3}, nil
+	tests := []struct {
+		name  string
+		kinds []string
+		want  []string
+	}{
+		{name: "lowercase", kinds: []string{"new_version"}, want: []string{"new"}},
+		{name: "comma separated", kinds: []string{"new_version, deploy_version"}, want: []string{"new", "chosen"}},
+		{name: "repeated and trimmed", kinds: []string{" NEW_VERSION ", "DEPLOY_VERSION"}, want: []string{"new", "chosen"}},
 	}
-	ctx := vibeDeploymentFetchTestContext("NEW_VERSION")
-	page, err := fetchVibeDeployments(ctx, vibeDeploymentTestEndpoint(), 0, 20, nil, fetch, &bytes.Buffer{})
-	if err != nil || len(page.Items) != 1 || page.Total != 1 {
-		t.Fatalf("page=%v err=%v", page, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fetch := func(_ *cmdctx.Ctx, ep *spec.EndpointSpec, start, _ int, _ any) (*cmdctx.PageResult, error) {
+				if ep.Path == "/deployments" {
+					return nil, vibeDeploymentAPIError(http.StatusMethodNotAllowed, "method_not_allowed")
+				}
+				return &cmdctx.PageResult{Items: []any{
+					map[string]any{"id": "v1", "deploymentId": "new", "versionTag": "v2"},
+					map[string]any{"id": "v0", "deploymentId": "chosen", "onboardingId": "onboarding", "versionTag": "v1"},
+					map[string]any{"id": "initial", "onboardingId": "first", "versionTag": "v0"},
+				}, StartOffset: start, Last: true, HasTotal: true, Total: 3}, nil
+			}
+			ctx := vibeDeploymentFetchTestContext(tt.kinds)
+			page, err := fetchVibeDeployments(ctx, vibeDeploymentTestEndpoint(), 0, 20, nil, fetch, &bytes.Buffer{})
+			if err != nil || len(page.Items) != len(tt.want) || page.Total != int64(len(tt.want)) {
+				t.Fatalf("page=%v err=%v", page, err)
+			}
+			for i, want := range tt.want {
+				if got := page.Items[i].(map[string]any)["id"]; got != want {
+					t.Errorf("row %d id = %v, want %s", i, got, want)
+				}
+			}
+		})
 	}
-	if page.Items[0].(map[string]any)["id"] != "new" {
-		t.Fatalf("filtered row = %v", page.Items[0])
+}
+
+func TestFetchVibeDeploymentsFallbackOrderingAndPaging(t *testing.T) {
+	versions := []any{
+		map[string]any{"id": "v4", "deploymentId": "d4"},
+		map[string]any{"id": "v3", "deploymentId": "d3"},
+		map[string]any{"id": "v2", "deploymentId": "d2"},
+		map[string]any{"id": "v1", "deploymentId": "d1"},
+		map[string]any{"id": "v0", "deploymentId": "d0"},
+	}
+	tests := []struct {
+		name       string
+		order      string
+		wantIDs    []string
+		wantStarts []int
+	}{
+		{name: "newest first by default", wantIDs: []string{"d3", "d2"}, wantStarts: []int{1}},
+		{name: "ascending reverses before paging", order: "asc", wantIDs: []string{"d1", "d2"}, wantStarts: []int{0, 2, 4}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var starts []int
+			fetch := func(_ *cmdctx.Ctx, ep *spec.EndpointSpec, start, _ int, _ any) (*cmdctx.PageResult, error) {
+				if ep.Path == "/deployments" {
+					return nil, vibeDeploymentAPIError(http.StatusMethodNotAllowed, "method_not_allowed")
+				}
+				for _, key := range []string{"kind", "sortBy", "order"} {
+					if _, present := ep.QueryParams[key]; present {
+						t.Errorf("fallback sent %s to versions endpoint", key)
+					}
+				}
+				starts = append(starts, start)
+				end := min(start+2, len(versions))
+				return &cmdctx.PageResult{
+					Items: versions[start:end], StartOffset: start, Last: end == len(versions), HasTotal: true, Total: int64(len(versions)),
+				}, nil
+			}
+			ctx := vibeDeploymentFetchTestContext([]string(nil))
+			ctx.FlagValues["order"] = tt.order
+			page, err := fetchVibeDeployments(ctx, vibeDeploymentTestEndpoint(), 1, 2, nil, fetch, &bytes.Buffer{})
+			if err != nil || len(page.Items) != len(tt.wantIDs) || page.StartOffset != 1 || page.Total != 5 {
+				t.Fatalf("page=%v err=%v", page, err)
+			}
+			for i, want := range tt.wantIDs {
+				if got := page.Items[i].(map[string]any)["id"]; got != want {
+					t.Errorf("row %d id = %v, want %s", i, got, want)
+				}
+			}
+			if fmt.Sprint(starts) != fmt.Sprint(tt.wantStarts) {
+				t.Errorf("fallback starts = %v, want %v", starts, tt.wantStarts)
+			}
+		})
 	}
 }
 
@@ -110,16 +178,24 @@ func TestVibeVersionDeploymentRow(t *testing.T) {
 	row := vibeVersionDeploymentRow("app", map[string]any{
 		"id": "version", "deploymentId": "deployment", "onboardingId": "onboarding",
 		"versionTag": "v2", "versionNumber": 2, "live": true, "preview": true, "status": "SUCCEEDED",
+		"createdBy": "version-author", "deploymentAuthor": "deployment-author",
 	})
-	checks := map[string]any{"id": "deployment", "deploymentId": "deployment", "onboardingId": "onboarding", "versionTag": "v2", "live": true, "preview": true, "kind": "DEPLOY_VERSION"}
+	checks := map[string]any{
+		"id": "deployment", "deploymentId": "deployment", "onboardingId": "onboarding", "versionTag": "v2",
+		"live": true, "preview": true, "kind": "DEPLOY_VERSION", "status": "", "versionStatus": "SUCCEEDED", "createdBy": "deployment-author",
+	}
 	for key, want := range checks {
 		if got := row[key]; got != want {
 			t.Errorf("%s = %v, want %v", key, got, want)
 		}
 	}
-	onboarding := vibeVersionDeploymentRow("app", map[string]any{"id": "version", "onboardingId": "first", "versionTag": "v1"})
-	if onboarding["id"] != "first" || onboarding["kind"] != "ONBOARDING" || onboarding["deploymentId"] != "" {
+	onboarding := vibeVersionDeploymentRow("app", map[string]any{"id": "version", "onboardingId": "first", "versionTag": "v1", "createdBy": "onboarding-author"})
+	if onboarding["id"] != "first" || onboarding["kind"] != "ONBOARDING" || onboarding["deploymentId"] != "" || onboarding["createdBy"] != "onboarding-author" {
 		t.Fatalf("onboarding-only row = %v", onboarding)
+	}
+	missingAuthor := vibeVersionDeploymentRow("app", map[string]any{"id": "version", "deploymentId": "deployment", "createdBy": "version-author"})
+	if missingAuthor["createdBy"] != "" {
+		t.Fatalf("deployment used version author: %v", missingAuthor)
 	}
 }
 

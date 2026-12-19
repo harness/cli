@@ -6,8 +6,10 @@ package vibeapps
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -175,6 +177,31 @@ func TestFollowVibeRunSecurityGate(t *testing.T) {
 	}
 }
 
+func TestFollowVibeRunRejectsNonProgressStates(t *testing.T) {
+	security := vibeRunStage{Key: "SECURITY", Status: "WAITING"}
+	tests := []struct {
+		name   string
+		status *vibeRunStatus
+		want   string
+	}{
+		{name: "waiting with empty stages", status: &vibeRunStatus{Status: "WAITING"}, want: "waiting stages: none"},
+		{name: "waiting at unknown stage", status: &vibeRunStatus{Status: "WAITING", Stages: []vibeRunStage{{Key: "MYSTERY", Status: "WAITING"}}}, want: "waiting stages: MYSTERY"},
+		{name: "security without approval", status: &vibeRunStatus{Status: "WAITING", Stages: []vibeRunStage{security}}, want: "waiting stages: SECURITY"},
+		{name: "unknown top-level status", status: &vibeRunStatus{Status: "CANCELLED"}, want: `unknown deployment run status "CANCELLED"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			poller, calls := vibeSequencePoller(vibePollResult{status: tt.status})
+			err := followVibeRun(vibeFollowTestContext(), vibeRunDeployment, "app", "run", followVibeRunOptions{
+				Interval: time.Hour, Wait: true, statusFn: poller,
+			})
+			if err == nil || !strings.Contains(err.Error(), tt.want) || *calls != 1 {
+				t.Fatalf("err=%v calls=%d, want error containing %q after one poll", err, *calls, tt.want)
+			}
+		})
+	}
+}
+
 func TestFollowVibeRunWaitThroughGate(t *testing.T) {
 	poller, calls := vibeSequencePoller(
 		vibePollResult{status: &vibeRunStatus{Status: "WAITING", Stages: []vibeRunStage{{Key: "PUBLISH_GATE", Status: "WAITING"}}}},
@@ -279,6 +306,64 @@ func TestFollowVibeRunCancel(t *testing.T) {
 	}
 }
 
+func TestFollowVibeRunCancelWhileSleeping(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	commandCtx := &cmdctx.Ctx{Context: ctx}
+	poller, calls := vibeSequencePoller(vibePollResult{status: &vibeRunStatus{Status: "RUNNING"}})
+	sleeping := make(chan struct{})
+	var out bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- followVibeRun(commandCtx, vibeRunOnboarding, "app", "run", followVibeRunOptions{
+			Out: &out, statusFn: poller,
+			sleepFn: func(ctx context.Context, _ time.Duration) bool {
+				close(sleeping)
+				<-ctx.Done()
+				return false
+			},
+		})
+	}()
+	<-sleeping
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("cancel while sleeping: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("follow did not stop after cancellation during sleep")
+	}
+	if *calls != 1 || !strings.Contains(out.String(), "Resume with:") {
+		t.Fatalf("calls=%d output:\n%s", *calls, out.String())
+	}
+}
+
+func TestVibeRunLogStageValidation(t *testing.T) {
+	tests := []struct {
+		owner vibeRunOwner
+		stage string
+		valid bool
+	}{
+		{owner: vibeRunOnboarding, stage: "SECURITY", valid: true},
+		{owner: vibeRunOnboarding, stage: "PROVISION", valid: true},
+		{owner: vibeRunOnboarding, stage: "MYSTERY"},
+		{owner: vibeRunDeployment, stage: "SECURITY", valid: true},
+		{owner: vibeRunDeployment, stage: "PROVISION"},
+		{owner: vibeRunDeployment, stage: "PUBLISH_GATE", valid: true},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.owner)+"/"+tt.stage, func(t *testing.T) {
+			err := validateVibeRunLogStage(tt.owner, tt.stage)
+			if (err == nil) != tt.valid {
+				t.Fatalf("validate stage: err=%v, valid=%v", err, tt.valid)
+			}
+			if err != nil && !strings.Contains(err.Error(), "invalid --stage") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
 func TestVibeLogErrorUpstreamRejected(t *testing.T) {
 	ctx := &cmdctx.Ctx{Auth: &auth.ResolvedAuth{APIUrl: "https://example.test", AccountID: "test-account"}}
 	err := vibeLogError(ctx, "app", &client.APIError{Status: http.StatusBadGateway, Msg: "upstream", Body: []byte(`{"status":502,"code":"upstream_rejected","message":"upstream"}`)})
@@ -305,12 +390,30 @@ func TestWriteVibeLogDownloadStatuses(t *testing.T) {
 	}
 }
 
-func TestWriteVibeLogDownloadSignedLinkOnlyStdout(t *testing.T) {
+func TestVibeRunLogDownloadWorkflowSignedLinkOnlyStdout(t *testing.T) {
+	const link = "https://example.test/archive?signature=test-secret"
+	var requestPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{"status": "READY", "link": link, "expires": "soon"}); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
+	}))
+	t.Cleanup(server.Close)
 	logPath := t.TempDir() + "/debug.log"
 	hlog.SetDebugFile(logPath)
+	ctx := spaceTestContext(server.URL, "", "")
+	ctx.Id = "app/run"
+	ctx.Ids = map[string]string{"app": "app", "deployment": "run"}
+	ctx.FlagValues = map[string]any{"space": "space", "download": true, "stage": "BUILD"}
 	var out bytes.Buffer
-	const link = "https://example.test/archive?signature=test-secret"
-	writeVibeLogDownload(&out, &vibeLogsDownload{Status: "READY", Link: link})
+	if err := vibeRunLogWorkflowWithWriters(ctx, vibeRunDeployment, &out, &bytes.Buffer{}); err != nil {
+		t.Fatalf("download workflow: %v", err)
+	}
+	if requestPath != "/vibe-mode/v2/vibe-spaces/space/apps/app/deployments/run/stage/BUILD/logs/download" {
+		t.Fatalf("request path = %s", requestPath)
+	}
 	if !strings.Contains(out.String(), "Download URL: "+link) {
 		t.Fatalf("stdout missing link:\n%s", out.String())
 	}
