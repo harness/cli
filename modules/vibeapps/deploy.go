@@ -29,21 +29,24 @@ const vibeappLinkFile = ".harness/vibeapp.yaml"
 // "execute vibeapp:deploy" and "pull vibeapp" to remember which Vibe App a
 // local directory is linked to.
 type vibeappLink struct {
-	AppID string `yaml:"app_id"`
+	SpaceID  string `yaml:"space_id,omitempty"`
+	AppID    string `yaml:"app_id"`
+	SourceID string `yaml:"source_id,omitempty"`
 }
 
 // loadVibeappLink reads root's link file. A nil, nil return means no link file exists.
 func loadVibeappLink(root string) (*vibeappLink, error) {
-	data, err := os.ReadFile(filepath.Join(root, vibeappLinkFile))
+	path := filepath.Join(root, vibeappLinkFile)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("reading %s: %w", vibeappLinkFile, err)
+		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 	var link vibeappLink
 	if err := yaml.Unmarshal(data, &link); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", vibeappLinkFile, err)
+		return nil, fmt.Errorf("parsing %s: %w", path, err)
 	}
 	return &link, nil
 }
@@ -439,7 +442,7 @@ func vibeappDeployWorkflow(ctx *cmdctx.Ctx) error {
 	}
 
 	if uiURL := vibeappUIURL(ctx, appID); uiURL != "" {
-		fmt.Fprintf(os.Stderr, "View in Launchpad: %s\n", uiURL)
+		fmt.Fprintf(os.Stderr, "View in Vibe UI: %s\n", uiURL)
 	}
 
 	deploymentID, err := triggerVibeappDeployment(ctx, appID, workflowName)

@@ -6,7 +6,7 @@ package vibeapps
 import "github.com/harness/cli/v3/pkg/registry"
 
 func ModuleInit(reg registry.ModuleRegistrar) {
-	reg.RegisterWorkflow(pushVibeappSourceWorkflowID, pushVibeappSourceWorkflow)
+	reg.RegisterFlagResolveFn(resolveVibeSpaceFlagFn, resolveVibeSpace)
 	reg.RegisterWorkflow(pullVibeappWorkflowID, pullVibeappWorkflow)
 	reg.RegisterWorkflow(getVibeappDeploymentLogWorkflowID, getVibeappDeploymentLogWorkflow)
 	reg.RegisterWorkflow(vibeappDeployWorkflowID, vibeappDeployWorkflow)

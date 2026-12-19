@@ -20,8 +20,6 @@ import (
 	"github.com/harness/cli/v3/pkg/hlog"
 )
 
-const pushVibeappSourceWorkflowID = "push_vibeapp_source"
-
 const sourcePollInterval = 2 * time.Second
 
 type createSourceResponse struct {
@@ -48,37 +46,6 @@ type sourceStatusResponse struct {
 	ID           string `json:"id"`
 	Status       string `json:"status"`
 	StatusDetail string `json:"statusDetail"`
-}
-
-// pushVibeappSourceWorkflow implements "push vibeapp_source <local.zip>": creates a
-// source (type upload), PUTs the zip's bytes to the returned upload target(s), then
-// polls until the source status is "ready".
-func pushVibeappSourceWorkflow(ctx *cmdctx.Ctx) error {
-	if len(ctx.Args) == 0 {
-		return fmt.Errorf("push vibeapp_source requires a local zip path")
-	}
-	localFile := ctx.Args[0]
-
-	name := cmdctx.GetString(ctx.FlagValues, "name")
-	if name == "" {
-		base := filepath.Base(localFile)
-		name = strings.TrimSuffix(base, filepath.Ext(base))
-	}
-	appID := cmdctx.GetString(ctx.FlagValues, "app")
-	description := cmdctx.GetString(ctx.FlagValues, "description")
-
-	status, err := createAndUploadSource(ctx, localFile, name, appID, description)
-	if err != nil {
-		return err
-	}
-
-	fmt.Printf("\nSource ready: %s (%s)\n", status.ID, status.Status)
-	if appID != "" {
-		fmt.Printf("Intaken as a new version on app %s.\n", appID)
-	} else {
-		fmt.Printf("\nTo create an app from it:\nharness create vibeapp %s --source-id %s\n", name, status.ID)
-	}
-	return nil
 }
 
 // createAndUploadSource creates a source from localFile's bytes — bound directly to

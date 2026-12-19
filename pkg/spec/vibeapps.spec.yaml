@@ -1,111 +1,179 @@
 spec_version: 1
 module_type: hidden
-module_desc: Harness Vibe Apps — AI-generated micro-apps built and deployed via the Launchpad
+module_desc: Harness Vibe Mode — apps built and deployed in Vibe spaces
 help_text: |
   ## Vibe Apps (vibeapps)
 
-  Vibe Apps are AI-generated micro-apps built and deployed through the Harness
-  Launchpad. Each app is backed by a managed Git repo and gets a preview URL;
-  approved apps can also be published to a production URL.
+  Vibe Mode organizes resources as spaces, apps, and the onboardings or
+  deployments that build and publish those apps. A Vibe space belongs to a
+  Harness project. Apps expose preview and production URLs as their runs
+  progress.
+
+  ### Finding spaces and apps
+
+      harness list vibespace
+      harness get vibespace <space-id>
+      harness list vibeapp [--space <space-id>]
+      harness get vibeapp <app-id> [--space <space-id>]
+      harness get vibeapp:summary [--space <space-id>]
+
+  App commands default to `--space auto`: an explicit space id wins, then a
+  linked project's `.harness/vibeapp.yaml`, then the configured org/project's
+  space. Without a configured project, the newest ACTIVE space is used.
 
   ### Deploying
-
-  Two commands trigger a deployment, for two different audiences:
 
       harness execute vibeapp:deploy [<id>] [--check] [--force] [--no-follow] [--workflow <name>]
       harness execute vibeapp:run <id> [--source-version <commit>] [--workflow <name>]
 
-  `deploy` is the one to reach for from a project directory: it zips the
-  current git working tree, pushes it as a new source, creates the app on
-  first run or updates the one this directory is already linked to (tracked
-  via a `.harness/vibeapp.yaml` link file — remove it to unlink), and
-  streams the run's log to completion. Use `--check` to preview what it
-  would do without deploying anything. `run` is the lower-level trigger for
-  an app that already has a ready source: it starts a deployment from the
-  app's current (or a pinned `--source-version`) commit without touching any
-  local files or git state, which is what CI/scripts/agents that already
-  have an app id typically want. Make sure the project has an appropriate
-  `.gitignore` before running `deploy` so build output, dependencies, and
-  secrets don't get swept into the uploaded source.
-
-  See `harness execute vibeapp:deploy --help` / `harness execute vibeapp:run
-  --help` for the full flag reference.
+  `deploy` packages the current git working tree, creates or updates the
+  linked app, and follows its deployment. `run` starts a deployment from an
+  app's existing source. Use `--check` to inspect a local deploy plan without
+  making changes, and keep dependencies, build output, and secrets excluded
+  through `.gitignore`.
 
   ### Nouns
 
   {{nouns}}
 
 nouns:
+  - noun: vibespace
+    short_desc: A Vibe Mode workspace anchored to a Harness project.
+    noun_aliases: [vibespaces]
+    fields:
+      - id: id
+        label: ID
+        expr: it.id
+      - id: status
+        expr: it.status
+      - id: scope
+        expr: it.scope.level ?? ""
+      - id: account
+        expr: it.account.identifier ?? ""
+      - id: organization
+        label: Org
+        expr: it.organization.identifier ?? ""
+      - id: project
+        expr: it.project.identifier ?? ""
+      - id: harness_objects
+        label: Harness Objects
+        expr: it.harnessObjects ?? []
+      - id: created_by
+        label: Created By
+        expr: it.createdBy ?? ""
+      - id: created
+        expr: it.createdAt
+      - id: updated_by
+        label: Updated By
+        expr: it.updatedBy ?? ""
+      - id: updated
+        expr: it.updatedAt
+
   - noun: vibeapp
-    short_desc: A Harness Vibe App built and deployed via the Launchpad.
+    short_desc: An app built and deployed in a Vibe space.
     noun_aliases: [vibeapps]
     fields:
       - id: id
         label: ID
         expr: it.id
+      - id: space_id
+        label: Space ID
+        expr: it.spaceId ?? ""
+      - id: identifier
+        expr: it.identifier
       - id: name
         expr: it.name
         mutable_path: name
-      - id: slug
-        expr: it.slug
       - id: description
         expr: it.description ?? ""
         mutable_path: description
       - id: status
         expr: it.status
-      - id: owner
-        expr: it.owner ?? ""
-        mutable_path: owner
-      - id: team
-        expr: it.team ?? ""
-        mutable_path: team
-      - id: access_level
-        label: Access
-        expr: it.accessLevel ?? ""
-        mutable_path: accessLevel
-      - id: latest_deployment_status
-        label: Latest Deployment
-        expr: it.latestDeploymentStatus ?? ""
-      - id: latest_deployment_id
-        label: Latest Deployment ID
-        expr: it.latestDeploymentId ?? ""
-      - id: approval_status
-        label: Approval
-        expr: it.latestDeployment.approvalStatus ?? ""
-      - id: approval_gate
-        label: Approval Gate
-        expr: it.latestDeployment.approvalGate ?? ""
-      - id: blocking_findings
-        label: Blocking Findings
-        expr: string(it.latestDeployment.blockingFindings ?? 0)
-        align: right
-      - id: live_url
-        label: Live URL
-        expr: it.liveUrl ?? ""
+      - id: size
+        expr: it.size ?? ""
+      - id: expires_at
+        label: Expires At
+        expr: it.expiresAt ?? ""
       - id: preview_url
         label: Preview URL
-        expr: it.latestDeployment.previewUrl ?? ""
+        expr: it.previewUrl ?? ""
       - id: production_url
         label: Production URL
-        expr: it.latestDeployment.productionUrl ?? ""
-      - id: repo_url
-        label: Repo URL
-        expr: it.repoUrl ?? ""
-      - id: preferred_url
-        label: Preferred URL
-        expr: it.preferredUrl ?? ""
-        mutable_path: preferredUrl
-      - id: policy_profile_id
-        label: Policy Profile
-        expr: it.policyProfileId ?? ""
-        mutable_path: policyProfileId
-      - id: error_message
-        label: Error
-        expr: it.latestDeployment.errorMessage ?? ""
+        expr: it.productionUrl ?? ""
+      - id: repository_url
+        label: Repository URL
+        expr: it.repositoryUrl ?? ""
+      - id: source_id
+        label: Source ID
+        expr: it.source.id ?? ""
+      - id: source_repository_url
+        label: Source Repository URL
+        expr: it.source.repositoryUrl ?? ""
+      - id: source_branch
+        label: Source Branch
+        expr: it.source.branch ?? ""
+      - id: source_origin
+        label: Source Origin
+        expr: it.source.origin ?? ""
+      - id: latest_version
+        label: Latest Version
+        expr: it.versions.latestVersion ?? ""
+      - id: last_deployed_at
+        label: Last Deployed At
+        expr: it.versions.lastDeployedAt ?? ""
+      - id: subdomain_slug
+        label: Subdomain Slug
+        expr: it.subdomain.slug ?? ""
+      - id: subdomain_max_length
+        label: Subdomain Max Length
+        expr: string(it.subdomain.maxLength ?? 0)
+        align: right
+      - id: latest_run_id
+        label: Latest Run ID
+        expr: it.latestProgress.id ?? ""
+      - id: latest_run_status
+        label: Latest Run Status
+        expr: it.latestProgress.status ?? ""
+      - id: created_by
+        label: Created By
+        expr: it.createdBy ?? ""
       - id: created
         expr: it.createdAt
+      - id: updated_by
+        label: Updated By
+        expr: it.updatedBy ?? ""
       - id: updated
         expr: it.updatedAt
+
+  - noun: vibeapp_summary
+    short_desc: Counts of apps in a Vibe space by lifecycle status.
+    noun_aliases: [vibeapp_summaries]
+    fields:
+      - id: provisioning
+        expr: string(it.status.PROVISIONING ?? 0)
+        align: right
+      - id: deploying
+        expr: string(it.status.DEPLOYING ?? 0)
+        align: right
+      - id: admin_approval_waiting
+        label: Admin Approval Waiting
+        expr: string(it.status.ADMIN_APPROVAL_WAITING ?? 0)
+        align: right
+      - id: active
+        expr: string(it.status.ACTIVE ?? 0)
+        align: right
+      - id: failed
+        expr: string(it.status.FAILED ?? 0)
+        align: right
+      - id: stopped
+        expr: string(it.status.STOPPED ?? 0)
+        align: right
+      - id: degraded
+        expr: string(it.status.DEGRADED ?? 0)
+        align: right
+      - id: expiring
+        expr: string(it.status.EXPIRING ?? 0)
+        align: right
 
   - noun: vibeapp_deployment
     short_desc: A single triggered run ("deployment") of a Vibe App against a pinned source commit.
@@ -152,117 +220,137 @@ nouns:
       - id: updated
         expr: it.updatedAt
 
-  - noun: vibeapp_approval
-    short_desc: A human gate decision (production publish gate) tied to a Vibe App deployment.
-    noun_aliases: [vibeapp_approvals]
-    fields:
-      - id: id
-        label: ID
-        expr: it.id
-      - id: app_id
-        label: App ID
-        expr: it.appId ?? ""
-      - id: app_name
-        label: App
-        expr: it.appName ?? ""
-      - id: deployment_id
-        label: Deployment ID
-        expr: it.deploymentId ?? ""
-      - id: gate
-        expr: it.gate ?? ""
-      - id: status
-        expr: it.status
-      - id: note
-        expr: it.note ?? ""
-      - id: decided_by
-        label: Decided By
-        expr: it.decidedBy ?? ""
-      - id: preview_url
-        label: Preview URL
-        expr: it.previewUrl ?? ""
-      - id: production_url
-        label: Production URL
-        expr: it.productionUrl ?? ""
-      - id: created
-        expr: it.createdAt
-      - id: decided
-        expr: it.decidedAt ?? ""
-
 commands:
+  # ── vibespace ─────────────────────────────────────────────────────────────────
+
+  - command: list vibespace
+    verb: list
+    noun: vibespace
+    short: List Vibe spaces
+    handler_type: endpoint
+    endpoint:
+      path: /vibe-mode/v2/vibe-spaces
+      no_account_id: true
+      query_params:
+        sortBy: '"createdAt"'
+      items_expr: it.content
+      get_id_expr: it.id
+      completion:
+        id_expr: it.id
+        name_expr: it.project.identifier ?? it.id
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_index_param: page
+        page_size_param: size
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.totalElements
+      columns: [id, status, organization, project, created_by, created]
+
+  - command: get vibespace
+    verb: get
+    noun: vibespace
+    short: "Get a Vibe space: harness get vibespace <space-id>"
+    id_label: "<space-id>"
+    handler_type: endpoint
+    endpoint:
+      path: /vibe-mode/v2/vibe-spaces/{{ctx.id}}
+      no_account_id: true
+      item_expr: it
+      yaml_pick_expr: it
+
   # ── vibeapp ───────────────────────────────────────────────────────────────────
 
   - command: list vibeapp
     verb: list
     noun: vibeapp
-    short: List Vibe Apps
+    short: List apps in a Vibe space
     handler_type: endpoint
+    flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: status
+        is_multi: true
+        description: Filter by app status or EXPIRING (repeatable)
+        completion_values: [PENDING_ONBOARDING, PROVISIONING, DEPLOYING, ADMIN_APPROVAL_WAITING, ACTIVE, FAILED, STOPPED, DEGRADED, EXPIRING]
+      - name: all-owners
+        is_bool: true
+        description: Include apps created by anyone in the space (requires core_account_edit)
+      - name: created-by
+        description: Filter by the creator's email or user ID
+      - name: sort
+        description: "Sort field: createdAt or updatedAt"
+        completion_values: [createdAt, updatedAt]
+      - name: order
+        description: "Sort direction: asc or desc"
+        completion_values: [asc, desc]
     endpoint:
-      # space_id is a single hardcoded default UUID server-side today (no multi-space
-      # concept exists yet) — not exposed as a flag, per the vibe-orchestrator API doc.
-      path: /vibe-orchestrator/api/v1/spaces/00000000-0000-0000-0000-000000000001/apps
-      items_expr: it.apps
+      path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps
+      no_account_id: true
+      query_params:
+        status: multiparam(flags.status)
+        includeOwnedByAll: 'flags["all-owners"] ? "true" : nil'
+        createdBy: flags["created-by"]
+        sortBy: flags.sort
+        order: flags.order
+      items_expr: it.content
       get_id_expr: it.id
       completion:
         id_expr: it.id
         name_expr: it.name
       paging:
-        paging_strategy: flat_list
-      columns:
-        [
-          id,
-          name,
-          status,
-          latest_deployment_status,
-          approval_status,
-          preview_url,
-          live_url,
-          created,
-        ]
+        paging_strategy: page_index
+        countable: true
+        page_index_param: page
+        page_size_param: size
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.totalElements
+      columns: [id, identifier, name, status, preview_url, production_url, created_by, updated]
 
   - command: get vibeapp
     verb: get
     noun: vibeapp
-    short: Get a Vibe App by ID
+    short: "Get an app in a Vibe space: harness get vibeapp <app-id>"
+    id_label: "<app-id>"
     handler_type: endpoint
+    flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
     endpoint:
-      path: /vibe-orchestrator/api/v1/apps/{{ctx.id}}
+      path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.id}}
+      no_account_id: true
       item_expr: it
       yaml_pick_expr: it
 
-  - command: create vibeapp
-    verb: create
+  - command: get vibeapp:summary
+    verb: get
     noun: vibeapp
-    requires_id: true
-    short: "Create a Vibe App from a ready source: harness create vibeapp <name> --source-id <source-id>"
-    long: |
-      Creates a Vibe App bound to an already-`ready` source (see 'harness push vibeapp_source'
-      to upload a zip and obtain a source ID first).
-
-        harness create vibeapp my-app --source-id <source-id>
+    noun_variant: summary
+    fields_noun: vibeapp_summary
+    no_id: true
+    short: Summarize app statuses in a Vibe space
     handler_type: endpoint
     flags:
-      - name: source-id
-        description: ID of the ready source to build the app from (see 'harness push vibeapp_source')
-        required: true
-    flags_builtin:
-      set: true
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
     endpoint:
-      method: POST
-      # space_id is a single hardcoded default UUID server-side today; see 'list vibeapp'.
-      path: /vibe-orchestrator/api/v1/spaces/00000000-0000-0000-0000-000000000001/apps
-      create_strategy: set-fields
-      create_body_init:
-        name: ctx.id
-        sourceId: flags["source-id"]
-      create_body_wrap: ""
+      path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/summary
+      no_account_id: true
       item_expr: it
-      text_header: "\nCreated Vibe App {{it.name}} ({{it.id}})\n"
-      text_footer: "\nTo deploy: harness execute vibeapp:run {{it.id}}\n"
+      yaml_pick_expr: it
 
   - command: update vibeapp
     verb: update
     noun: vibeapp
-    short: "Update a Vibe App: harness update vibeapp <id> --set description=... owner=..."
+    short: "Update a Vibe App: harness update vibeapp <id> --set name=... description=..."
     handler_type: endpoint
     flags_builtin:
       set: true
@@ -287,30 +375,6 @@ commands:
       method: DELETE
       path: /vibe-orchestrator/api/v1/apps/{{ctx.id}}
       text_header: "\nDeleted Vibe App {{ctx.id}}\n"
-
-  - command: execute vibeapp:archive
-    verb: execute
-    noun: vibeapp
-    noun_variant: archive
-    short: Soft-archive a Vibe App
-    handler_type: endpoint
-    endpoint:
-      method: POST
-      path: /vibe-orchestrator/api/v1/apps/{{ctx.id}}/archive
-      item_expr: it
-      text_header: "\nArchived Vibe App {{ctx.id}}\n"
-
-  - command: execute vibeapp:restore
-    verb: execute
-    noun: vibeapp
-    noun_variant: restore
-    short: Un-archive a Vibe App
-    handler_type: endpoint
-    endpoint:
-      method: POST
-      path: /vibe-orchestrator/api/v1/apps/{{ctx.id}}/restore
-      item_expr: it
-      text_header: "\nRestored Vibe App {{ctx.id}}\n"
 
   - command: execute vibeapp:run
     verb: execute
@@ -433,24 +497,6 @@ commands:
       item_expr: it
       yaml_pick_expr: it
 
-  - command: execute vibeapp_deployment:cancel
-    verb: execute
-    noun: vibeapp_deployment
-    noun_variant: cancel
-    short: "Cancel an in-flight Vibe App deployment: harness execute vibeapp_deployment:cancel <app-id>/<deployment-id>"
-    id_allow_slash: true
-    id_label: "<app-id>/<deployment-id>"
-    completion_seq:
-      - completion_noun: vibeapp
-      - completion_noun: vibeapp_deployment
-        keep_order: true
-    handler_type: endpoint
-    endpoint:
-      method: POST
-      path: /vibe-orchestrator/api/v1/deployments/{{lastPart(ctx.id)}}/cancel
-      item_expr: it
-      text_header: "\nCanceled deployment {{lastPart(ctx.id)}}\n"
-
   - command: execute vibeapp_deployment:redeploy
     verb: execute
     noun: vibeapp_deployment
@@ -524,65 +570,7 @@ commands:
 
   # ── vibeapp_approval ────────────────────────────────────────────────────────────
 
-  - command: list vibeapp_approval
-    verb: list
-    noun: vibeapp_approval
-    short: List every gate decision across the space, newest first
-    handler_type: endpoint
-    endpoint:
-      # space_id is a single hardcoded default UUID server-side today; see 'list vibeapp'.
-      path: /vibe-orchestrator/api/v1/spaces/00000000-0000-0000-0000-000000000001/approvals
-      items_expr: it.approvals
-      get_id_expr: it.id
-      paging:
-        paging_strategy: flat_list
-      columns:
-        [
-          id,
-          app_name,
-          gate,
-          status,
-          decided_by,
-          preview_url,
-          production_url,
-          created,
-        ]
-
   # ── vibeapp_source ──────────────────────────────────────────────────────────────
-
-  - command: push vibeapp_source
-    verb: push
-    noun: vibeapp_source
-    no_id: true
-    short: "Upload a local zip as a new Vibe App source: harness push vibeapp_source <local.zip> [--name <name>] [--app <app-id>]"
-    long: |
-      Uploads a local zip file as a new source lineage: creates the source, PUTs the
-      zip's bytes to the returned upload target(s), then polls until the source status
-      is "ready". Prints the resulting source ID for use with 'harness create vibeapp
-      <name> --source-id <id>' (new app) or pass --app to intake it as a new version on
-      an existing app instead.
-    has_args: true
-    args_label: "<local.zip>"
-    handler_type: workflow
-    workflow_id: push_vibeapp_source
-    flags:
-      - name: name
-        description: "Source name (default: the zip's base filename without extension)"
-      - name: app
-        description: Intake as a new source version for this existing app ID, instead of creating a standalone source
-        completion_noun: vibeapp
-      - name: description
-        description: Optional description for the source
-
-  - command: get vibeapp_source
-    verb: get
-    noun: vibeapp_source
-    short: "Poll a source's intake/publish status: harness get vibeapp_source <source-id>"
-    handler_type: endpoint
-    endpoint:
-      path: /vibe-orchestrator/api/v1/sources/{{ctx.id}}
-      item_expr: it
-      yaml_pick_expr: it
 
   # ── vibeapp checkout ────────────────────────────────────────────────────────────
 
