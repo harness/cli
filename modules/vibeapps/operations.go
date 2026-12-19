@@ -277,13 +277,48 @@ func redeployVibeapp(ctx *cmdctx.Ctx) error {
 
 func rollbackVibeapp(ctx *cmdctx.Ctx) error {
 	appID := ctx.Id
+	appPath := spacePath(cmdctx.GetString(ctx.FlagValues, "space")) + "/apps/" + appID
 	raw, err := retryVibeTransientConflict(ctx.Context, os.Stdout, func() (any, error) {
-		return postVibeJSON(ctx, spacePath(cmdctx.GetString(ctx.FlagValues, "space"))+"/apps/"+appID+"/deployments/rollback", nil)
+		raw, err := postVibeJSON(ctx, appPath+"/deployments/rollback", nil)
+		// Right after a deploy the service briefly reports no_rollback_target even
+		// though two successful versions exist; report that as a transient conflict.
+		var apiErr *ApiError
+		if errors.As(err, &apiErr) && apiErr.Code == "no_rollback_target" && vibeHasRollbackCandidate(ctx, appPath) {
+			return nil, &ApiError{Status: http.StatusConflict, Code: "conflict", RequestID: apiErr.RequestID,
+				Message: "a successful earlier version exists, but the previous deploy is still settling", Hint: "retry the rollback in a minute"}
+		}
+		return raw, err
 	})
 	if err != nil {
 		return fmt.Errorf("rolling back app %s: %w", appID, err)
 	}
 	return followVibeDeploymentResponse(ctx, appID, raw)
+}
+
+// vibeHasRollbackCandidate reports whether a successful version other than the
+// live one exists, which is what the service's rollback target lookup needs.
+func vibeHasRollbackCandidate(ctx *cmdctx.Ctx, appPath string) bool {
+	apiClient := client.New(ctx)
+	apiClient.NoAccountID = true
+	raw, _, err := apiClient.Get(appPath+"/versions", map[string]string{"size": "100"})
+	if err != nil {
+		return false
+	}
+	var page struct {
+		Content []struct {
+			Status string `json:"status"`
+			Live   bool   `json:"live"`
+		} `json:"content"`
+	}
+	if decodeInto(raw, &page) != nil {
+		return false
+	}
+	for _, version := range page.Content {
+		if version.Status == "SUCCEEDED" && !version.Live {
+			return true
+		}
+	}
+	return false
 }
 
 func vibeVersionDeployIDs(ctx *cmdctx.Ctx) (string, string, error) {

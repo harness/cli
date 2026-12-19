@@ -421,6 +421,66 @@ func TestVibeRedeployRun(t *testing.T) {
 	}
 }
 
+func TestRollbackVibeappRetriesStaleNoRollbackTarget(t *testing.T) {
+	original := vibeConflictRetry
+	defer func() { vibeConflictRetry = original }()
+	vibeConflictRetry.attempts = 3
+	vibeConflictRetry.sleep = func(context.Context, time.Duration) bool { return true }
+
+	for _, tt := range []struct {
+		name          string
+		versions      []map[string]any
+		wantRollbacks int
+		wantErr       string
+	}{
+		{
+			name:          "earlier successful version exists",
+			versions:      []map[string]any{{"status": "SUCCEEDED", "live": true}, {"status": "SUCCEEDED", "live": false}},
+			wantRollbacks: 2,
+		},
+		{
+			name:          "only the live version succeeded",
+			versions:      []map[string]any{{"status": "SUCCEEDED", "live": true}, {"status": "FAILED", "live": false}},
+			wantRollbacks: 1, wantErr: "no_rollback_target",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rollbacks := 0
+			base := spacePath("space") + "/apps/app"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == base+"/deployments/rollback":
+					rollbacks++
+					if rollbacks == 1 {
+						writeDeployTestError(t, w, http.StatusConflict, "no_rollback_target", "There is no earlier successful version to roll back to.")
+						return
+					}
+					writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "rollback-deployment"})
+				case r.Method == http.MethodGet && r.URL.Path == base+"/versions":
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": tt.versions})
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(server.Close)
+			ctx := spaceTestContext(server.URL, "org", "project")
+			ctx.Id = "app"
+			ctx.FlagValues = map[string]any{"space": "space", "no-follow": true}
+			err := rollbackVibeapp(ctx)
+			if rollbacks != tt.wantRollbacks {
+				t.Fatalf("rollback calls = %d, want %d", rollbacks, tt.wantRollbacks)
+			}
+			if tt.wantErr == "" && err != nil {
+				t.Fatalf("rollback: %v", err)
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func decodePullTestApp(t *testing.T, response string) *vibeappDetail {
 	t.Helper()
 	var app vibeappDetail
