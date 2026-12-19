@@ -5,16 +5,12 @@ package vibeapps
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 )
-
-const getVibeappDeploymentLogWorkflowID = "get_vibeapp_deployment_log"
-const vibeappRunFollowFnID = "vibeapp_run_follow"
 
 const deploymentLogPollInterval = 3 * time.Second
 
@@ -50,13 +46,6 @@ type deploymentLogView struct {
 		Findings      []deploymentSecurityFinding `json:"findings"`
 	} `json:"security"`
 	ErrorMessage string `json:"errorMessage"`
-}
-
-func lastPart(s string) string {
-	if i := strings.LastIndex(s, "/"); i >= 0 {
-		return s[i+1:]
-	}
-	return s
 }
 
 func isTerminalDeploymentStatus(status string) bool {
@@ -115,21 +104,6 @@ func printDeploymentSummary(view *deploymentLogView) {
 	fmt.Printf("\nstatus: %s\n", view.Status)
 }
 
-// getVibeappDeploymentLogWorkflow implements "get vibeapp_deployment:log <app-id>/<deployment-id>
-// [--follow]": fetches (or, with --follow, polls and streams) the deployment's events step
-// log, errors, and security findings — the single payload with everything needed to debug a
-// failed or running deployment.
-func getVibeappDeploymentLogWorkflow(ctx *cmdctx.Ctx) error {
-	deploymentID := lastPart(ctx.Id)
-	if deploymentID == "" {
-		return fmt.Errorf("expected <app-id>/<deployment-id> or <deployment-id>")
-	}
-
-	follow := cmdctx.GetBool(ctx.FlagValues, "follow")
-	_, err := streamDeploymentLog(ctx, deploymentID, follow)
-	return err
-}
-
 // streamDeploymentLog prints a deployment's log once, or (with follow) polls and streams
 // new events until the deployment reaches a terminal state, then prints the summary and
 // returns the final view. Callers decide what a terminal "failed" status means for their
@@ -166,25 +140,4 @@ func streamDeploymentLog(ctx *cmdctx.Ctx, deploymentID string, follow bool) (*de
 			return view, nil
 		}
 	}
-}
-
-// vibeappRunFollowFn is the follow_fn for "execute vibeapp:run --follow": it extracts
-// the newly-triggered deployment's id from the response and streams its log to completion.
-func vibeappRunFollowFn(ctx *cmdctx.Ctx, result any) error {
-	m := asMap(result)
-	deploymentID, _ := m["id"].(string)
-	if deploymentID == "" {
-		return fmt.Errorf("--follow: could not extract deployment ID from response")
-	}
-	fmt.Fprintln(os.Stderr, "\nFollowing deployment log ...")
-
-	followCtx := *ctx
-	fv := make(map[string]any, len(ctx.FlagValues)+1)
-	for k, v := range ctx.FlagValues {
-		fv[k] = v
-	}
-	fv["follow"] = true
-	followCtx.FlagValues = fv
-	followCtx.Id = deploymentID
-	return getVibeappDeploymentLogWorkflow(&followCtx)
 }

@@ -22,16 +22,32 @@ help_text: |
   space. Configure org and project with `harness auth setscope` before using
   automatic resolution; they are required for every authenticated command.
 
+  ### Versions and runs
+
+      harness list vibeapp_version <app-id>
+      harness list vibeapp_onboarding <app-id>
+      harness get vibeapp_onboarding <app-id>/<onboarding-id>
+      harness list vibeapp_deployment <app-id> [--kind NEW_VERSION]
+      harness get vibeapp_deployment <app-id>/<deployment-id>
+
+  Follow a run, read its stage logs, or decide a waiting publish or security
+  gate. Following stops at a gate by default; `--wait` continues through it.
+
+      harness get vibeapp_deployment:log <app-id>/<deployment-id> --follow [--wait]
+      harness get vibeapp_deployment:log <app-id>/<deployment-id> --stage BUILD
+      harness execute vibeapp_deployment:approve <app-id>/<deployment-id> [--gate publish|security]
+      harness execute vibeapp_deployment:reject <app-id>/<deployment-id> [--gate publish|security]
+
+  The same log and gate commands are available for `vibeapp_onboarding`.
+
   ### Deploying
 
       harness execute vibeapp:deploy [<id>] [--check] [--force] [--no-follow] [--workflow <name>]
-      harness execute vibeapp:run <id> [--source-version <commit>] [--workflow <name>]
 
   `deploy` packages the current git working tree, creates or updates the
-  linked app, and follows its deployment. `run` starts a deployment from an
-  app's existing source. Use `--check` to inspect a local deploy plan without
-  making changes, and keep dependencies, build output, and secrets excluded
-  through `.gitignore`.
+  linked app, and follows its deployment. Use `--check` to inspect a local
+  deploy plan without making changes, and keep dependencies, build output,
+  and secrets excluded through `.gitignore`.
 
   ### Nouns
 
@@ -176,8 +192,84 @@ nouns:
         expr: string(it.status.EXPIRING ?? 0)
         align: right
 
+  - noun: vibeapp_version
+    short_desc: A built workload version of a Vibe App.
+    noun_aliases: [vibeapp_versions]
+    fields:
+      - id: id
+        label: ID
+        expr: it.id
+      - id: version_tag
+        label: Version Tag
+        expr: it.versionTag ?? ""
+      - id: version_number
+        label: Version
+        expr: string(it.versionNumber ?? 0)
+        align: right
+      - id: status
+        expr: it.status
+      - id: live
+        expr: string(it.live ?? false)
+      - id: preview
+        expr: string(it.preview ?? false)
+      - id: commit
+        expr: it.commitSha ?? ""
+      - id: created_by
+        label: Created By
+        expr: it.createdBy ?? ""
+      - id: deployment_id
+        label: Deployment ID
+        expr: it.deploymentId ?? ""
+      - id: onboarding_id
+        label: Onboarding ID
+        expr: it.onboardingId ?? ""
+      - id: run_id
+        label: Deployment/Onboarding ID
+        expr: it.deploymentId ?? it.onboardingId ?? ""
+      - id: created
+        expr: it.createdAt
+
+  - noun: vibeapp_onboarding
+    short_desc: The first build and publish run of a Vibe App.
+    noun_aliases: [vibeapp_onboardings]
+    fields:
+      - id: id
+        label: ID
+        expr: it.id
+      - id: app_id
+        label: App ID
+        expr: it.appId ?? ""
+      - id: source_id
+        label: Source ID
+        expr: it.sourceId ?? ""
+      - id: source_version_id
+        label: Source Version ID
+        expr: it.sourceVersionId ?? ""
+      - id: status
+        expr: it.status
+      - id: progress_status
+        label: Progress Status
+        expr: it.progressStatus ?? ""
+      - id: preview_ready
+        label: Preview Ready
+        expr: string(it.previewReady ?? false)
+      - id: stages
+        expr: it.stages ?? []
+      - id: failure
+        expr: it.failure.shortSummary ?? ""
+      - id: suggested_fix
+        label: Suggested Fix
+        expr: it.failure.suggestedFix ?? ""
+      - id: created_by
+        label: Created By
+        expr: it.createdBy ?? ""
+      - id: created
+        expr: it.createdAt
+      - id: updated
+        expr: it.updatedAt ?? ""
+
   - noun: vibeapp_deployment
-    short_desc: A single triggered run ("deployment") of a Vibe App against a pinned source commit.
+    short_desc: A new-version, chosen-version, or settings deployment of a Vibe App.
     noun_aliases: [vibeapp_deployments, vibedeploy]
     fields:
       - id: id
@@ -186,40 +278,53 @@ nouns:
       - id: app_id
         label: App ID
         expr: it.appId ?? ""
+      - id: workload_version_id
+        label: Workload Version ID
+        expr: it.workloadVersionId ?? ""
+      - id: version_tag
+        label: Version Tag
+        expr: it.versionTag ?? ""
+      - id: version_number
+        label: Version
+        expr: string(it.versionNumber ?? 0)
+        align: right
+      - id: kind
+        expr: it.kind ?? ""
       - id: status
         expr: it.status
-      - id: source_version
-        label: Source Version
-        expr: it.sourceVersion ?? ""
-      - id: workflow_name
-        label: Workflow
-        expr: it.workflowName ?? ""
-      - id: preview_url
-        label: Preview URL
-        expr: it.links.previewUrl ?? ""
-      - id: production_url
-        label: Production URL
-        expr: it.links.productionUrl ?? ""
-      - id: approval_status
-        label: Approval
-        expr: it.approval.status ?? ""
-      - id: approval_gate
-        label: Approval Gate
-        expr: it.approval.gate ?? ""
-      - id: security_status
-        label: Security
-        expr: it.security.status ?? ""
-      - id: blocking_findings
-        label: Blocking Findings
-        expr: string(it.security.blockingCount ?? 0)
-        align: right
-      - id: error_message
-        label: Error
-        expr: it.errorMessage ?? ""
+      - id: progress_status
+        label: Progress Status
+        expr: it.progressStatus ?? ""
+      - id: awaiting_decision
+        label: Awaiting Decision
+        expr: string(it.awaitingDecision ?? false)
+      - id: live
+        expr: string(it.live ?? false)
+      - id: preview
+        expr: string(it.preview ?? false)
+      - id: preview_ready
+        label: Preview Ready
+        expr: string(it.previewReady ?? false)
+      - id: commit
+        expr: it.commitSha ?? ""
+      - id: deployment_id
+        label: Deployment ID
+        expr: it.deploymentId ?? ""
+      - id: onboarding_id
+        label: Onboarding ID
+        expr: it.onboardingId ?? ""
+      - id: stages
+        expr: it.stages ?? []
+      - id: failure
+        expr: it.failure.shortSummary ?? ""
+      - id: suggested_fix
+        label: Suggested Fix
+        expr: it.failure.suggestedFix ?? ""
+      - id: created_by
+        label: Created By
+        expr: it.createdBy ?? ""
       - id: created
         expr: it.createdAt
-      - id: updated
-        expr: it.updatedAt
 
 commands:
   # ── vibespace ─────────────────────────────────────────────────────────────────
@@ -379,44 +484,6 @@ commands:
       path: /vibe-orchestrator/api/v1/apps/{{ctx.id}}
       text_header: "\nDeleted Vibe App {{ctx.id}}\n"
 
-  - command: execute vibeapp:run
-    verb: execute
-    noun: vibeapp
-    noun_variant: run
-    fields_noun: vibeapp_deployment
-    short: "Trigger a deployment for a Vibe App: harness execute vibeapp:run <id> [--source-version <commit>] [--workflow <name>]"
-    long: |
-      Triggers a deployment (run/preview) for a Vibe App from its latest ready source
-      commit, or a pinned commit via --source-version. Requires a token (PAT/SAT/SSO) —
-      local dev with no credentials falls back to the server's own configured token, but
-      real CLI calls must be authenticated.
-
-      For a Netlify/Vercel-style "zip my project dir and deploy it" flow, see
-      'harness execute vibeapp:deploy' instead.
-    handler_type: endpoint
-    follow_fn: vibeapp_run_follow
-    flags:
-      - name: source-version
-        description: "Pin the deployment to a specific source commit (default: latest ready commit)"
-      - name: workflow
-        description: 'Workflow name to run (default: "platform-default")'
-      - name: follow
-        is_bool: true
-        description: Stream deployment events live after triggering; exits when the deployment reaches a terminal state
-    endpoint:
-      method: POST
-      path: /vibe-orchestrator/api/v1/apps/{{ctx.id}}/deployments
-      body_params:
-        sourceVersion: flags["source-version"]
-        workflowName: flags.workflow
-      item_expr: it
-      text_header: "\nDeployment triggered for Vibe App {{ctx.id}}\n"
-      text_footer: |
-
-        To follow:
-        harness get vibeapp_deployment {{ctx.id}}/{{it.id}}
-        harness get vibeapp_deployment:log {{ctx.id}}/{{it.id}} --follow
-
   - command: execute vibeapp:deploy
     verb: execute
     noun: vibeapp
@@ -431,9 +498,6 @@ commands:
 
       Must be run inside a git repository. On first deploy from a directory, writes
       .harness/vibeapp.yaml linking it to the app for subsequent deploys. See
-      'harness execute vibeapp:run' for triggering a run against an existing source
-      commit without zipping/pushing anything new.
-
       Always prints the resolved git project root and the file count/size that would be
       zipped, before doing anything else. --check stops right after printing those plus
       what it would do (create a new app, push a new version to the linked/adopted app,
@@ -454,122 +518,274 @@ commands:
       - name: workflow
         description: 'Workflow name to run (default: "platform-default")'
 
+  # ── vibeapp_version ─────────────────────────────────────────────────────────────
+
+  - command: list vibeapp_version
+    verb: list
+    noun: vibeapp_version
+    short: "List built versions for an app: harness list vibeapp_version <app-id>"
+    requires_parentid: true
+    parentid_label: "<app-id>"
+    completion_noun: vibeapp
+    handler_type: endpoint
+    flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+    endpoint:
+      path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.parentId}}/versions
+      no_account_id: true
+      items_expr: it.content
+      get_id_expr: it.id
+      completion:
+        id_expr: it.id
+        name_expr: it.versionTag ?? it.id
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_index_param: page
+        page_size_param: size
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.totalElements
+      columns: [version_tag, version_number, status, live, preview, commit, created_by, run_id, created]
+
+  # ── vibeapp_onboarding ──────────────────────────────────────────────────────────
+
+  - command: list vibeapp_onboarding
+    verb: list
+    noun: vibeapp_onboarding
+    short: "List app onboardings: harness list vibeapp_onboarding <app-id>"
+    requires_parentid: true
+    parentid_label: "<app-id>"
+    completion_noun: vibeapp
+    handler_type: endpoint
+    flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+    endpoint:
+      path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.parentId}}/onboardings
+      no_account_id: true
+      items_expr: it.content
+      get_id_expr: ctx.parentId + "/" + it.id
+      completion:
+        id_expr: it.id
+        name_expr: it.status
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_index_param: page
+        page_size_param: size
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.totalElements
+      columns: [id, status, preview_ready, created_by, created]
+
+  - command: get vibeapp_onboarding
+    verb: get
+    noun: vibeapp_onboarding
+    short: "Get an onboarding and its stages: harness get vibeapp_onboarding <app-id>/<onboarding-id>"
+    id_formats: ["<app>/<onboarding>"]
+    completion_seq:
+      - completion_noun: vibeapp
+      - completion_noun: vibeapp_onboarding
+        keep_order: true
+    handler_type: workflow
+    workflow_id: get_vibeapp_onboarding
+    flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+
+  - command: execute vibeapp_onboarding:approve
+    verb: execute
+    noun: vibeapp_onboarding
+    noun_variant: approve
+    short: "Approve a waiting onboarding gate: harness execute vibeapp_onboarding:approve <app-id>/<onboarding-id> [--gate publish|security]"
+    id_formats: ["<app>/<onboarding>"]
+    completion_seq:
+      - completion_noun: vibeapp
+      - completion_noun: vibeapp_onboarding
+        keep_order: true
+    handler_type: workflow
+    workflow_id: decide_vibeapp_onboarding_approve
+    flags: &onboarding_decision_flags
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: gate
+        default: publish
+        description: "Gate to decide: publish or security"
+        completion_values: [publish, security]
+      - name: wait
+        is_bool: true
+        description: Continue waiting through subsequent gates until the run succeeds or fails
+      - name: preview-request
+        is_bool: true
+        hidden: true
+        description: Print the approval request without sending it
+
+  - command: execute vibeapp_onboarding:reject
+    verb: execute
+    noun: vibeapp_onboarding
+    noun_variant: reject
+    short: "Reject a waiting onboarding gate: harness execute vibeapp_onboarding:reject <app-id>/<onboarding-id> [--gate publish|security]"
+    id_formats: ["<app>/<onboarding>"]
+    completion_seq:
+      - completion_noun: vibeapp
+      - completion_noun: vibeapp_onboarding
+        keep_order: true
+    handler_type: workflow
+    workflow_id: decide_vibeapp_onboarding_reject
+    flags: *onboarding_decision_flags
+
+  - command: get vibeapp_onboarding:log
+    verb: get
+    noun: vibeapp_onboarding
+    noun_variant: log
+    short: "Read or follow onboarding progress: harness get vibeapp_onboarding:log <app-id>/<onboarding-id> [--stage BUILD|--download|--follow]"
+    id_formats: ["<app>/<onboarding>"]
+    completion_seq:
+      - completion_noun: vibeapp
+      - completion_noun: vibeapp_onboarding
+        keep_order: true
+    handler_type: workflow
+    workflow_id: get_vibeapp_onboarding_log
+    flags: &onboarding_log_flags
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: stage
+        description: "Stage logs to read or download: BUILD, PREVIEW, PUBLISH, or PUBLISH_GATE"
+        completion_values: [BUILD, PREVIEW, PUBLISH, PUBLISH_GATE]
+      - name: download
+        is_bool: true
+        description: Request a signed archive link for the stage or whole pipeline
+      - name: follow
+        is_bool: true
+        description: Poll status and print stage and step transitions
+      - name: wait
+        is_bool: true
+        description: With --follow, continue through approval gates until success or failure
+
   # ── vibeapp_deployment ──────────────────────────────────────────────────────────
 
   - command: list vibeapp_deployment
     verb: list
     noun: vibeapp_deployment
-    short: "List deployments for a Vibe App: harness list vibeapp_deployment <app-id>"
+    short: "List app deployments: harness list vibeapp_deployment <app-id> [--kind NEW_VERSION]"
     requires_parentid: true
     parentid_label: "<app-id>"
     completion_noun: vibeapp
     handler_type: endpoint
+    flags:
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: kind
+        description: "Filter by deployment kind: NEW_VERSION, DEPLOY_VERSION, or APPLY_SETTINGS"
+        completion_values: [NEW_VERSION, DEPLOY_VERSION, APPLY_SETTINGS]
     endpoint:
-      path: /vibe-orchestrator/api/v1/apps/{{ctx.parentId}}/deployments
-      items_expr: it.deployments
+      path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.parentId}}/deployments
+      no_account_id: true
+      fetch_fn: list_vibeapp_deployments
+      query_params:
+        kind: flags.kind
+      items_expr: it.content
       get_id_expr: ctx.parentId + "/" + it.id
       completion:
         id_expr: it.id
-        name_expr: it.status + " " + (it.sourceVersion ?? "")
+        name_expr: (it.kind ?? "") + " " + (it.versionTag ?? it.id)
       paging:
-        paging_strategy: flat_list
-      columns:
-        [
-          id,
-          status,
-          source_version,
-          approval_status,
-          preview_url,
-          production_url,
-          created,
-        ]
+        paging_strategy: page_index
+        countable: true
+        page_index_param: page
+        page_size_param: size
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.totalElements
+      columns: [id, kind, version_tag, status, live, preview, created_by, created]
 
   - command: get vibeapp_deployment
     verb: get
     noun: vibeapp_deployment
-    short: "Get a Vibe App deployment (full stage breakdown, events, security, approval): harness get vibeapp_deployment <app-id>/<deployment-id>"
-    id_allow_slash: true
-    id_label: "<app-id>/<deployment-id>"
+    short: "Get a deployment and its stages: harness get vibeapp_deployment <app-id>/<deployment-id>"
+    id_formats: ["<app>/<deployment>"]
     completion_seq:
       - completion_noun: vibeapp
       - completion_noun: vibeapp_deployment
         keep_order: true
-    handler_type: endpoint
-    endpoint:
-      path: /vibe-orchestrator/api/v1/deployments/{{lastPart(ctx.id)}}
-      item_expr: it
-      yaml_pick_expr: it
-
-  - command: execute vibeapp_deployment:redeploy
-    verb: execute
-    noun: vibeapp_deployment
-    noun_variant: redeploy
-    short: "Re-run a historical deployment's pinned source version as a new deployment (rollback): harness execute vibeapp_deployment:redeploy <app-id>/<deployment-id>"
-    id_allow_slash: true
-    id_label: "<app-id>/<deployment-id>"
-    completion_seq:
-      - completion_noun: vibeapp
-      - completion_noun: vibeapp_deployment
-        keep_order: true
-    handler_type: endpoint
-    endpoint:
-      method: POST
-      path: /vibe-orchestrator/api/v1/deployments/{{lastPart(ctx.id)}}/redeploy
-      item_expr: it
-      text_header: "\nRedeployed from {{lastPart(ctx.id)}}\n"
-
-  - command: execute vibeapp_deployment:decision
-    verb: execute
-    noun: vibeapp_deployment
-    noun_variant: decision
-    short: "Approve, reject, or request changes on a pending publish gate: harness execute vibeapp_deployment:decision <app-id>/<deployment-id> --decision approved"
-    id_allow_slash: true
-    id_label: "<app-id>/<deployment-id>"
-    completion_seq:
-      - completion_noun: vibeapp
-      - completion_noun: vibeapp_deployment
-        keep_order: true
-    handler_type: endpoint
+    handler_type: workflow
+    workflow_id: get_vibeapp_deployment
     flags:
-      - name: decision
-        description: "One of: approved, rejected, changes_requested"
-        required: true
-        completion_values: [approved, rejected, changes_requested]
-      - name: note
-        description: Optional note explaining the decision
-      - name: decided-by
-        description: Optional name/identifier of the decider
-    endpoint:
-      method: POST
-      path: /vibe-orchestrator/api/v1/deployments/{{lastPart(ctx.id)}}/decision
-      body_params:
-        decision: flags.decision
-        note: flags.note
-        decidedBy: flags["decided-by"]
-      item_expr: it
-      text_header: "\nRecorded decision {{flags.decision}} for deployment {{lastPart(ctx.id)}}\n"
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+
+  - command: execute vibeapp_deployment:approve
+    verb: execute
+    noun: vibeapp_deployment
+    noun_variant: approve
+    short: "Approve a waiting deployment gate: harness execute vibeapp_deployment:approve <app-id>/<deployment-id> [--gate publish|security]"
+    id_formats: ["<app>/<deployment>"]
+    completion_seq:
+      - completion_noun: vibeapp
+      - completion_noun: vibeapp_deployment
+        keep_order: true
+    handler_type: workflow
+    workflow_id: decide_vibeapp_deployment_approve
+    flags: &deployment_decision_flags
+      - name: space
+        default: auto
+        flag_resolve_fn: resolve_vibe_space
+        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: gate
+        default: publish
+        description: "Gate to decide: publish or security"
+        completion_values: [publish, security]
+      - name: wait
+        is_bool: true
+        description: Continue waiting through subsequent gates until the run succeeds or fails
+      - name: preview-request
+        is_bool: true
+        hidden: true
+        description: Print the approval request without sending it
+
+  - command: execute vibeapp_deployment:reject
+    verb: execute
+    noun: vibeapp_deployment
+    noun_variant: reject
+    short: "Reject a waiting deployment gate: harness execute vibeapp_deployment:reject <app-id>/<deployment-id> [--gate publish|security]"
+    id_formats: ["<app>/<deployment>"]
+    completion_seq:
+      - completion_noun: vibeapp
+      - completion_noun: vibeapp_deployment
+        keep_order: true
+    handler_type: workflow
+    workflow_id: decide_vibeapp_deployment_reject
+    flags: *deployment_decision_flags
 
   - command: get vibeapp_deployment:log
     verb: get
     noun: vibeapp_deployment
     noun_variant: log
-    short: "Tail the step log (events) of a Vibe App deployment for debugging: harness get vibeapp_deployment:log <app-id>/<deployment-id> [--follow]"
-    long: |
-      Fetches (or, with --follow, polls and streams) the `events` step log, `errors[]`
-      remediation hints, and security findings for a deployment — the single payload
-      with everything needed to diagnose a failed or running run.
-    id_allow_slash: true
-    id_label: "<app-id>/<deployment-id>"
+    short: "Read or follow deployment progress: harness get vibeapp_deployment:log <app-id>/<deployment-id> [--stage BUILD|--download|--follow]"
+    id_formats: ["<app>/<deployment>"]
     completion_seq:
       - completion_noun: vibeapp
       - completion_noun: vibeapp_deployment
         keep_order: true
     handler_type: workflow
     workflow_id: get_vibeapp_deployment_log
-    flags:
-      - name: follow
-        is_bool: true
-        description: Poll and stream new events until the deployment reaches a terminal state
+    flags: *onboarding_log_flags
 
   # ── vibeapp checkout ────────────────────────────────────────────────────────────
 

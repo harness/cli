@@ -66,6 +66,29 @@ var apiErrorHints = map[string]string{
 	"size_exceeds_max":         "choose a smaller size or raise the space's max_resource_size setting",
 	"invalid_framework":        "use vite, nextjs, cra, sveltekit, or static",
 	"database_not_supported":   "choose a database listed as supported by the app source summary",
+	"approval_already_decided": "the gate already has the opposite decision; follow the run to see its outcome",
+	"approval_not_pending":     "wait until the run is WAITING at the selected gate, then retry",
+	"deployment_not_gated":     "follow the deployment and retry only while its selected gate is waiting",
+}
+
+func getVibeJSON(ctx *cmdctx.Ctx, path string) (any, error) {
+	apiClient := client.New(ctx)
+	apiClient.NoAccountID = true
+	raw, _, err := apiClient.Get(path, nil)
+	if err != nil {
+		return nil, decodeVibeError(err)
+	}
+	return raw, nil
+}
+
+func postVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
+	apiClient := client.New(ctx)
+	apiClient.NoAccountID = true
+	raw, _, err := apiClient.Post(path, nil, body)
+	if err != nil {
+		return nil, decodeVibeError(err)
+	}
+	return raw, nil
 }
 
 func decodeVibeError(err error) error {
