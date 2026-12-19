@@ -5,6 +5,7 @@ package vibeapps
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -771,6 +772,49 @@ func TestStartDeploymentErrorHints(t *testing.T) {
 			_, _, err := startVibeappDeployment(deployTestContext(server.URL), &bytes.Buffer{}, "space", "app", "version")
 			if err == nil || !strings.Contains(err.Error(), hint) || strings.Count(err.Error(), "hint:") != 1 {
 				t.Fatalf("error = %v, want one hint %q", err, hint)
+			}
+		})
+	}
+}
+
+func TestStartDeploymentRetriesTransientConflictOnly(t *testing.T) {
+	saved := vibeConflictRetry
+	t.Cleanup(func() { vibeConflictRetry = saved })
+	vibeConflictRetry.attempts = 3
+	vibeConflictRetry.sleep = func(context.Context, time.Duration) bool { return true }
+
+	tests := []struct {
+		name      string
+		codes     []string
+		wantCalls int
+		wantErr   string
+	}{
+		{name: "settles", codes: []string{"conflict", "conflict", ""}, wantCalls: 3},
+		{name: "gives up", codes: []string{"conflict", "conflict", "conflict", ""}, wantCalls: 3, wantErr: "conflict"},
+		{name: "specific conflict not retried", codes: []string{"deploy_in_progress", ""}, wantCalls: 1, wantErr: "deploy_in_progress"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				code := tt.codes[calls]
+				calls++
+				if code != "" {
+					writeDeployTestError(t, w, http.StatusConflict, code, "request rejected")
+					return
+				}
+				writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"started": true, "deploymentId": "dep"})
+			}))
+			t.Cleanup(server.Close)
+			id, _, err := startVibeappDeployment(deployTestContext(server.URL), &bytes.Buffer{}, "space", "app", "version")
+			if calls != tt.wantCalls {
+				t.Fatalf("calls = %d, want %d", calls, tt.wantCalls)
+			}
+			if tt.wantErr == "" && (err != nil || id != "dep") {
+				t.Fatalf("id, err = %q, %v; want dep, nil", id, err)
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
 		})
 	}

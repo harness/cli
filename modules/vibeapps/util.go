@@ -4,10 +4,14 @@
 package vibeapps
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
@@ -86,6 +90,31 @@ func postVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
 func isVibeErrorCode(err error, code string) bool {
 	var apiErr *ApiError
 	return errors.As(err, &apiErr) && apiErr.Code == code
+}
+
+// vibeConflictRetry bounds the retry of the generic 409 "conflict" that the
+// service returns while the previous run is still settling (seen right after an
+// onboarding approval and right after a deploy). Specific 409 codes such as
+// deploy_in_progress are real conflicts and are never retried.
+var vibeConflictRetry = struct {
+	interval time.Duration
+	attempts int
+	sleep    func(context.Context, time.Duration) bool
+}{interval: 5 * time.Second, attempts: 9, sleep: sleepForVibeRunPoll}
+
+func retryVibeTransientConflict(ctx context.Context, out io.Writer, fn func() (any, error)) (any, error) {
+	for attempt := 1; ; attempt++ {
+		raw, err := fn()
+		if err == nil || !isVibeErrorCode(err, "conflict") || attempt >= vibeConflictRetry.attempts {
+			return raw, err
+		}
+		if attempt == 1 {
+			fmt.Fprintln(out, "the previous run is still settling; retrying...")
+		}
+		if !vibeConflictRetry.sleep(ctx, vibeConflictRetry.interval) {
+			return raw, err
+		}
+	}
 }
 
 func decodeVibeError(err error) error {
