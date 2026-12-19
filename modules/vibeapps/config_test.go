@@ -6,6 +6,7 @@ package vibeapps
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -95,6 +96,124 @@ func TestMergeVibeConfigPrecedence(t *testing.T) {
 	}
 	if merged.RuntimeConfigs["STORED_ONLY"] != "kept" || merged.RuntimeConfigs["FILE_ONLY"] != "kept" {
 		t.Fatalf("merge dropped unmodified keys: %#v", merged.RuntimeConfigs)
+	}
+}
+
+func TestMergeVibeConfigDeepMergesAppConfigs(t *testing.T) {
+	stored := &vibeWorkloadConfig{
+		Env: "default",
+		AppConfigs: map[string]any{
+			"hpa": map[string]any{
+				"enabled": true, "minReplicas": json.Number("1"), "maxReplicas": json.Number("3"), "removeMe": "stored",
+			},
+			"resources": map[string]any{
+				"limits":   map[string]any{"cpu": "1", "memory": "1Gi"},
+				"requests": []any{"old", "values"},
+			},
+		},
+		RuntimeConfigs: map[string]any{},
+		RuntimeSecrets: map[string]any{},
+	}
+	file := &vibeConfigBlocks{AppConfigs: map[string]any{
+		"hpa": map[string]any{"maxReplicas": json.Number("5"), "removeMe": nil},
+		"resources": map[string]any{
+			"limits":   map[string]any{"cpu": "2"},
+			"requests": []any{"new"},
+		},
+		"workloads": map[string]any{"dropFromNewObject": nil, "added": true},
+	}}
+	merged := mergeVibeConfig(stored, vibeConfigChanges{file: file})
+	want := map[string]any{
+		"hpa": map[string]any{"enabled": true, "minReplicas": json.Number("1"), "maxReplicas": json.Number("5")},
+		"resources": map[string]any{
+			"limits":   map[string]any{"cpu": "2", "memory": "1Gi"},
+			"requests": []any{"new"},
+		},
+		"workloads": map[string]any{"added": true},
+	}
+	if !reflect.DeepEqual(merged.AppConfigs, want) {
+		t.Fatalf("appConfigs = %#v, want %#v", merged.AppConfigs, want)
+	}
+}
+
+func TestReplaceVibeWorkloadConfigPreservesJSONNumbers(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		appConfigs string
+		want       []string
+	}{
+		{name: "ordinary integer", appConfigs: `{"replicas":3}`, want: []string{`"replicas":3`}},
+		{name: "integer above float64 exact range", appConfigs: `{"replicas":9007199254740993}`, want: []string{`"replicas":9007199254740993`}},
+		{
+			name:       "large and negative nested integers",
+			appConfigs: `{"hpa":{"large":9007199254740994,"negative":-9007199254740995},"resources":{"limits":{"maximum":9223372036854775807,"minimum":-9223372036854775808}}}`,
+			want: []string{
+				`"large":9007199254740994`, `"negative":-9007199254740995`,
+				`"maximum":9223372036854775807`, `"minimum":-9223372036854775808`,
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var putBody []byte
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method {
+				case http.MethodGet:
+					_, _ = w.Write([]byte(`{"env":"default","revision":7,"appConfigs":` + test.appConfigs + `,"runtimeConfigs":{"KEEP":"stored"},"runtimeSecrets":{}}`))
+				case http.MethodPut:
+					var err error
+					putBody, err = io.ReadAll(r.Body)
+					if err != nil {
+						t.Errorf("read PUT: %v", err)
+					}
+					_, _ = w.Write([]byte(`{"env":"default","revision":8}`))
+				default:
+					t.Errorf("method = %s", r.Method)
+				}
+			}))
+			t.Cleanup(server.Close)
+			err := replaceVibeWorkloadConfig(deployTestContext(server.URL), "/config/default", vibeConfigChanges{
+				envVars: map[string]string{"UNRELATED": "changed"},
+			}, &bytes.Buffer{})
+			if err != nil {
+				t.Fatalf("replace: %v", err)
+			}
+			for _, literal := range test.want {
+				if !bytes.Contains(putBody, []byte(literal)) {
+					t.Errorf("PUT does not contain exact literal %s: %s", literal, putBody)
+				}
+			}
+			var request map[string]any
+			decoder := json.NewDecoder(bytes.NewReader(putBody))
+			decoder.UseNumber()
+			if err := decoder.Decode(&request); err != nil {
+				t.Fatalf("PUT is not valid JSON: %v", err)
+			}
+			runtime := request["runtimeConfigs"].(map[string]any)
+			if runtime["KEEP"] != "stored" || runtime["UNRELATED"] != "changed" {
+				t.Fatalf("unrelated update changed runtime configs incorrectly: %#v", runtime)
+			}
+		})
+	}
+}
+
+func TestRenderVibeappConfigYAMLPreservesNumbers(t *testing.T) {
+	outputPath := filepath.Join(t.TempDir(), "config.yaml")
+	ctx := deployTestContext("http://unused.invalid")
+	ctx.FormatFlags = cmdctx.FormatFlags{Format: "yaml", OutFile: outputPath}
+	result := vibeWorkloadConfig{
+		Env: "default", AppConfigs: map[string]any{"replicas": json.Number("9007199254740993")},
+		RuntimeConfigs: map[string]any{}, RuntimeSecrets: map[string]any{},
+	}
+	if err := renderVibeappConfigs(ctx, result); err != nil {
+		t.Fatalf("render YAML: %v", err)
+	}
+	data, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "replicas: 9007199254740993\n") {
+		t.Fatalf("YAML number was not preserved:\n%s", data)
 	}
 }
 
@@ -223,13 +342,17 @@ func TestParseVibeRuntimeConfigFlag(t *testing.T) {
 func TestReadVibeConfigFile(t *testing.T) {
 	dir := t.TempDir()
 	yamlPath := filepath.Join(dir, "config.yaml")
-	yamlConfig := "default:\n  runtimeConfigs:\n    FORMAT: yaml\npreview:\n  appConfigs:\n    replicas: 2\n"
+	yamlConfig := "default:\n  runtimeConfigs:\n    FORMAT: yaml\npreview:\n  appConfigs:\n    replicas: 2\n    hpa:\n      large: 9007199254740993\n      negative: -9007199254740995\n"
 	if err := os.WriteFile(yamlPath, []byte(yamlConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	configs, err := readVibeConfigFile(yamlPath)
-	if err != nil || configs["default"].RuntimeConfigs["FORMAT"] != "yaml" || configs["preview"].AppConfigs["replicas"] != 2 {
+	if err != nil || configs["default"].RuntimeConfigs["FORMAT"] != "yaml" || configs["preview"].AppConfigs["replicas"] != json.Number("2") {
 		t.Fatalf("YAML configs = %+v, err = %v", configs, err)
+	}
+	hpa := configs["preview"].AppConfigs["hpa"].(map[string]any)
+	if hpa["large"] != json.Number("9007199254740993") || hpa["negative"] != json.Number("-9007199254740995") {
+		t.Fatalf("YAML integers were not preserved: %#v", hpa)
 	}
 
 	jsonPath := filepath.Join(dir, "config.json")

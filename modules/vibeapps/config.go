@@ -4,11 +4,15 @@
 package vibeapps
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -72,13 +76,34 @@ func mergeVibeConfigMaps(stored, file map[string]any) map[string]any {
 	return merged
 }
 
+func mergeVibeAppConfigMaps(stored, file map[string]any, nested bool) map[string]any {
+	merged := cloneVibeConfigMap(stored)
+	for key, value := range file {
+		if nested && value == nil {
+			delete(merged, key)
+			continue
+		}
+		storedMap, storedIsMap := stored[key].(map[string]any)
+		fileMap, fileIsMap := value.(map[string]any)
+		if fileIsMap {
+			if !storedIsMap {
+				storedMap = nil
+			}
+			merged[key] = mergeVibeAppConfigMaps(storedMap, fileMap, true)
+		} else {
+			merged[key] = value
+		}
+	}
+	return merged
+}
+
 func mergeVibeConfig(stored *vibeWorkloadConfig, changes vibeConfigChanges) vibeConfigBlocks {
 	var file vibeConfigBlocks
 	if changes.file != nil {
 		file = *changes.file
 	}
 	merged := vibeConfigBlocks{
-		AppConfigs:     mergeVibeConfigMaps(stored.AppConfigs, file.AppConfigs),
+		AppConfigs:     mergeVibeAppConfigMaps(stored.AppConfigs, file.AppConfigs, false),
 		RuntimeConfigs: mergeVibeConfigMaps(stored.RuntimeConfigs, file.RuntimeConfigs),
 		RuntimeSecrets: mergeVibeConfigMaps(stored.RuntimeSecrets, file.RuntimeSecrets),
 	}
@@ -135,12 +160,57 @@ func readVibeConfigFile(path string) (map[string]vibeConfigBlocks, error) {
 	if err := yaml.Unmarshal(data, &configs); err != nil {
 		return nil, fmt.Errorf("parsing config file %s: %w", path, err)
 	}
-	for env := range configs {
+	for env, block := range configs {
 		if env != "default" && env != "preview" && env != "production" {
 			return nil, fmt.Errorf("config file %s has unknown environment %q: use default, preview, or production", path, env)
 		}
+		block.AppConfigs = normalizeVibeConfigMapNumbers(block.AppConfigs)
+		block.RuntimeConfigs = normalizeVibeConfigMapNumbers(block.RuntimeConfigs)
+		block.RuntimeSecrets = normalizeVibeConfigMapNumbers(block.RuntimeSecrets)
+		configs[env] = block
 	}
 	return configs, nil
+}
+
+func normalizeVibeConfigMapNumbers(input map[string]any) map[string]any {
+	if input == nil {
+		return nil
+	}
+	return normalizeVibeConfigNumbers(input).(map[string]any)
+}
+
+func normalizeVibeConfigNumbers(value any) any {
+	switch value := value.(type) {
+	case int:
+		return json.Number(strconv.FormatInt(int64(value), 10))
+	case int8:
+		return json.Number(strconv.FormatInt(int64(value), 10))
+	case int16:
+		return json.Number(strconv.FormatInt(int64(value), 10))
+	case int32:
+		return json.Number(strconv.FormatInt(int64(value), 10))
+	case int64:
+		return json.Number(strconv.FormatInt(value, 10))
+	case uint:
+		return json.Number(strconv.FormatUint(uint64(value), 10))
+	case uint8:
+		return json.Number(strconv.FormatUint(uint64(value), 10))
+	case uint16:
+		return json.Number(strconv.FormatUint(uint64(value), 10))
+	case uint32:
+		return json.Number(strconv.FormatUint(uint64(value), 10))
+	case uint64:
+		return json.Number(strconv.FormatUint(value, 10))
+	case map[string]any:
+		for key, nested := range value {
+			value[key] = normalizeVibeConfigNumbers(nested)
+		}
+	case []any:
+		for i, nested := range value {
+			value[i] = normalizeVibeConfigNumbers(nested)
+		}
+	}
+	return value
 }
 
 func readVibeUpdateChanges(ctx *cmdctx.Ctx) (vibeConfigChanges, error) {
@@ -244,13 +314,54 @@ func primaryVibeWorkload(ctx *cmdctx.Ctx, spaceID, appID string) (string, error)
 	return page.Content[0].ID, nil
 }
 
+func requestVibeWorkloadConfig(ctx *cmdctx.Ctx, method, path string, body any) ([]byte, error) {
+	var requestBody any
+	contentType := ""
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("encoding workload config: %w", err)
+		}
+		requestBody = string(encoded)
+		contentType = "application/json"
+	}
+	apiClient := client.New(ctx)
+	apiClient.NoAccountID = true
+	resp, err := apiClient.DoRaw(client.Request{Method: method, Path: path, Body: requestBody, BodyContentType: contentType})
+	if err != nil {
+		return nil, decodeVibeError(err)
+	}
+	defer resp.Body.Close()
+	responseBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("reading API response: %w", err)
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, decodeVibeError(&client.APIError{
+			Status: resp.StatusCode,
+			Msg:    client.APIErrorMessage(resp.StatusCode, responseBody),
+			Method: method,
+			URL:    resp.Request.URL.String(),
+			Header: resp.Header,
+			Body:   responseBody,
+		})
+	}
+	return responseBody, nil
+}
+
+func decodeVibeWorkloadConfig(data []byte, config *vibeWorkloadConfig) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(config)
+}
+
 func fetchVibeWorkloadConfig(ctx *cmdctx.Ctx, path string) (*vibeWorkloadConfig, error) {
-	raw, err := getVibeJSON(ctx, path)
+	raw, err := requestVibeWorkloadConfig(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}
 	var config vibeWorkloadConfig
-	if err := decodeInto(raw, &config); err != nil {
+	if err := decodeVibeWorkloadConfig(raw, &config); err != nil {
 		return nil, fmt.Errorf("parsing workload config: %w", err)
 	}
 	if config.AppConfigs == nil {
@@ -294,10 +405,58 @@ func fetchVibeappConfigs(ctx *cmdctx.Ctx) (any, error) {
 	return configs, nil
 }
 
+type vibeYAMLNumber string
+
+func (number vibeYAMLNumber) MarshalYAML() (any, error) {
+	tag := "!!int"
+	if strings.ContainsAny(string(number), ".eE") {
+		tag = "!!float"
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: string(number)}, nil
+}
+
+func vibeConfigYAMLNumbers(value any) any {
+	switch value := value.(type) {
+	case json.Number:
+		return vibeYAMLNumber(value.String())
+	case map[string]any:
+		for key, nested := range value {
+			value[key] = vibeConfigYAMLNumbers(nested)
+		}
+	case []any:
+		for i, nested := range value {
+			value[i] = vibeConfigYAMLNumbers(nested)
+		}
+	}
+	return value
+}
+
+func vibeConfigForYAML(result any) any {
+	prepare := func(config vibeWorkloadConfig) vibeWorkloadConfig {
+		config.AppConfigs = vibeConfigYAMLNumbers(config.AppConfigs).(map[string]any)
+		config.RuntimeConfigs = vibeConfigYAMLNumbers(config.RuntimeConfigs).(map[string]any)
+		config.RuntimeSecrets = vibeConfigYAMLNumbers(config.RuntimeSecrets).(map[string]any)
+		return config
+	}
+	switch configs := result.(type) {
+	case vibeWorkloadConfig:
+		return prepare(configs)
+	case []vibeWorkloadConfig:
+		for i, config := range configs {
+			configs[i] = prepare(config)
+		}
+	}
+	return result
+}
+
 func renderVibeappConfigs(ctx *cmdctx.Ctx, result any) error {
-	return format.FormatSingleOutput(ctx.FormatFlags, ctx.IsPty, result, "it", "it", nil,
+	formattedResult := result
+	if ctx.FormatFlags.Format == "yaml" {
+		formattedResult = vibeConfigForYAML(result)
+	}
+	return format.FormatSingleOutput(ctx.FormatFlags, ctx.IsPty, formattedResult, "it", "it", nil,
 		func(w io.Writer, _ cmdctx.DataAccessor) error {
-			data, err := yaml.Marshal(result)
+			data, err := yaml.Marshal(vibeConfigForYAML(result))
 			if err != nil {
 				return fmt.Errorf("formatting workload config: %w", err)
 			}
@@ -321,7 +480,7 @@ func replaceVibeWorkloadConfig(ctx *cmdctx.Ctx, path string, changes vibeConfigC
 			return fmt.Errorf("reading current config: %w", err)
 		}
 		merged := mergeVibeConfig(stored, changes)
-		raw, err := putVibeJSON(ctx, path, vibeConfigRequest(stored.Revision, merged))
+		raw, err := requestVibeWorkloadConfig(ctx, http.MethodPut, path, vibeConfigRequest(stored.Revision, merged))
 		if isVibeErrorCode(err, "stale_version") && attempt == 0 {
 			fmt.Fprintln(out, "Config changed concurrently; re-reading and retrying once.")
 			continue
@@ -330,7 +489,7 @@ func replaceVibeWorkloadConfig(ctx *cmdctx.Ctx, path string, changes vibeConfigC
 			return fmt.Errorf("replacing %s config: %w", stored.Env, err)
 		}
 		var updated vibeWorkloadConfig
-		if err := decodeInto(raw, &updated); err != nil {
+		if err := decodeVibeWorkloadConfig(raw, &updated); err != nil {
 			return fmt.Errorf("parsing updated workload config: %w", err)
 		}
 		fmt.Fprintf(out, "Updated %s config to revision %d.\n", updated.Env, updated.Revision)

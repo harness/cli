@@ -91,16 +91,6 @@ func postVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
 	return raw, nil
 }
 
-func putVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
-	apiClient := client.New(ctx)
-	apiClient.NoAccountID = true
-	raw, _, err := apiClient.Put(path, nil, body)
-	if err != nil {
-		return nil, decodeVibeError(err)
-	}
-	return raw, nil
-}
-
 func patchVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
 	apiClient := client.New(ctx)
 	apiClient.NoAccountID = true

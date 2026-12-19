@@ -55,10 +55,12 @@ help_text: |
       harness update vibeapp_config <app-id> --env <env> [--config-file <file>] [--env-var K=V] [--secret K=ref] [--unset K]
       harness list vibeapp_environment <app-id>
 
-  Config updates replace the selected stored environment after merging the file
-  and flags into its current state. Secret flags accept Harness references only:
-  `<id>`, `org.<id>`, or `account.<id>`. Changes apply on the next deploy. On a
-  first deploy, pass the same config flags to `execute vibeapp:deploy`.
+  Config updates recursively merge nested `appConfigs` objects; scalar and array
+  values replace the stored value, and a nested null removes that key. Runtime
+  variables and secrets merge by name, with flags winning over the file. Secret
+  flags accept Harness references only: `<id>`, `org.<id>`, or `account.<id>`.
+  Changes apply on the next deploy. On a first deploy, the server overlays only
+  top-level default app-config keys (nested objects are not deep-merged).
 
   ### Running apps
 
@@ -553,10 +555,14 @@ commands:
     long: |
       Reads the selected environment, merges the config file block and flags
       into the stored state, then replaces all three config blocks with the
-      read revision. One concurrent stale_version conflict is re-read and
-      retried. --unset deletes a runtime variable in default, stores null in
-      preview or production, and is a no-op when the key is absent in default.
-      Config takes effect on the next deploy; nothing is deployed immediately.
+      read revision. Within appConfigs, nested objects merge recursively: file
+      values win, scalars and arrays replace the whole stored value, and null
+      in a nested file object removes that nested key. Runtime variables and
+      secret references merge by top-level name; flags override file values.
+      One concurrent stale_version conflict is re-read and retried. --unset
+      deletes a runtime variable in default, stores null in preview or production,
+      and is a no-op when the key is absent in default. Config takes effect on
+      the next deploy; nothing is deployed immediately.
     handler_type: workflow
     workflow_id: update_vibeapp_config
     flags:
@@ -569,7 +575,7 @@ commands:
         description: "Stored environment to replace: default, preview, or production"
         completion_values: [default, preview, production]
       - name: config-file
-        description: "YAML or JSON file with default/preview/production blocks; the --env block is merged"
+        description: "YAML or JSON environment blocks; deep-merge appConfigs objects, replace scalars/arrays, and remove nested null keys from the --env block"
       - name: env-var
         is_multi: true
         description: "Set a runtime variable as K=V (repeatable; overrides the file; empty values are server-validated)"
@@ -700,6 +706,13 @@ commands:
       resolved space, app, and source ids for subsequent deploys. --check prints the
       resolved space, local file summary, and create/reuse/adopt plan using only GETs;
       it writes no files and starts no uploads or runs.
+
+      On first onboarding, --config-file supplies environment blocks and --env-var/--secret
+      override matching names in its default block. The server adds its default HPA
+      (enabled, minReplicas 1, maxReplicas 3) and registry secret when omitted. A
+      supplied default appConfigs key replaces the same top-level default as a whole
+      (nested objects are not deep-merged); preview/production blocks are stored as
+      supplied. Config flags are rejected for existing-app deploys.
     handler_type: workflow
     workflow_id: vibeapp_deploy
     flags:
@@ -717,7 +730,7 @@ commands:
       - name: database
         description: Database to provision during onboarding (for example, supabase)
       - name: config-file
-        description: "YAML or JSON initial config with default/preview/production blocks (first onboarding only)"
+        description: "YAML or JSON initial environment blocks; default appConfigs keys replace server defaults wholesale (no deep merge; first onboarding only)"
       - name: env-var
         is_multi: true
         description: "Set a default runtime variable as K=V for the first onboarding (repeatable; overrides the file)"
