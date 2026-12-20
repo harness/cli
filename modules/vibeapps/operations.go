@@ -261,7 +261,10 @@ func vibeRedeployRun(raw any) (vibeRunOwner, string, bool, error) {
 
 func redeployVibeapp(ctx *cmdctx.Ctx) error {
 	appID := ctx.Id
-	raw, err := postVibeJSON(ctx, spacePath(cmdctx.GetString(ctx.FlagValues, "space"))+"/apps/"+appID+"/versions", nil)
+	spaceID := cmdctx.GetString(ctx.FlagValues, "space")
+	raw, err := retryVibeTransientConflict(ctx.Context, os.Stdout, func() (any, error) {
+		return postVibeJSON(ctx, spacePath(spaceID)+"/apps/"+appID+"/versions", nil)
+	}, vibeLatestRunFinished(ctx, spaceID, appID))
 	if err != nil {
 		return fmt.Errorf("redeploying app %s: %w", appID, err)
 	}
@@ -288,7 +291,7 @@ func rollbackVibeapp(ctx *cmdctx.Ctx) error {
 				Message: "a successful earlier version exists, but the previous deploy is still settling", Hint: "retry the rollback in a minute"}
 		}
 		return raw, err
-	})
+	}, vibeLatestRunFinished(ctx, cmdctx.GetString(ctx.FlagValues, "space"), appID))
 	if err != nil {
 		return fmt.Errorf("rolling back app %s: %w", appID, err)
 	}
@@ -342,7 +345,9 @@ func deployVibeappVersion(ctx *cmdctx.Ctx) error {
 		return err
 	}
 	path := spacePath(cmdctx.GetString(ctx.FlagValues, "space")) + "/apps/" + appID + "/deployments"
-	raw, err := postVibeJSON(ctx, path, map[string]any{"workloadVersionId": versionID})
+	raw, err := retryVibeTransientConflict(ctx.Context, os.Stdout, func() (any, error) {
+		return postVibeJSON(ctx, path, map[string]any{"workloadVersionId": versionID})
+	}, vibeLatestRunFinished(ctx, cmdctx.GetString(ctx.FlagValues, "space"), appID))
 	if err != nil {
 		return fmt.Errorf("deploying version %s: %w", versionID, err)
 	}
@@ -517,15 +522,22 @@ func printVibeWorkflowCheck(out io.Writer, ctx *cmdctx.Ctx, appID, runID string)
 	fmt.Fprintf(out, "Check the app with:\nharness get vibeapp %s --space %s\n", appID, spaceID)
 }
 
-func runVibeAppWorkflow(ctx *cmdctx.Ctx, operation string, body any, patch bool) error {
+func runVibeAppWorkflow(ctx *cmdctx.Ctx, operation string, body any, patch, retrySettling bool) error {
 	appID := ctx.Id
-	path := spacePath(cmdctx.GetString(ctx.FlagValues, "space")) + "/apps/" + appID + "/" + operation
+	spaceID := cmdctx.GetString(ctx.FlagValues, "space")
+	path := spacePath(spaceID) + "/apps/" + appID + "/" + operation
+	request := func() (any, error) {
+		if patch {
+			return patchVibeJSON(ctx, path, body)
+		}
+		return postVibeJSON(ctx, path, body)
+	}
 	var raw any
 	var err error
-	if patch {
-		raw, err = patchVibeJSON(ctx, path, body)
+	if retrySettling {
+		raw, err = retryVibeTransientConflict(ctx.Context, os.Stdout, request, vibeLatestRunFinished(ctx, spaceID, appID))
 	} else {
-		raw, err = postVibeJSON(ctx, path, body)
+		raw, err = request()
 	}
 	if err != nil {
 		return fmt.Errorf("starting %s for app %s: %w", operation, appID, err)
@@ -592,11 +604,11 @@ func vibeURLHasSubdomain(rawURL, subdomain string) bool {
 }
 
 func pauseVibeapp(ctx *cmdctx.Ctx) error {
-	return runVibeAppWorkflow(ctx, "pause", nil, false)
+	return runVibeAppWorkflow(ctx, "pause", nil, false, true)
 }
 
 func resumeVibeapp(ctx *cmdctx.Ctx) error {
-	return runVibeAppWorkflow(ctx, "resume", nil, false)
+	return runVibeAppWorkflow(ctx, "resume", nil, false, true)
 }
 
 func normalizeVibeAppSize(size string) (string, error) {
@@ -614,10 +626,10 @@ func scaleVibeapp(ctx *cmdctx.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return runVibeAppWorkflow(ctx, "scale", map[string]any{"size": size}, false)
+	return runVibeAppWorkflow(ctx, "scale", map[string]any{"size": size}, false, true)
 }
 
 func updateVibeappSubdomain(ctx *cmdctx.Ctx) error {
 	subdomain := cmdctx.GetString(ctx.FlagValues, "subdomain")
-	return runVibeAppWorkflow(ctx, "subdomain", map[string]any{"subdomain": subdomain}, true)
+	return runVibeAppWorkflow(ctx, "subdomain", map[string]any{"subdomain": subdomain}, true, false)
 }

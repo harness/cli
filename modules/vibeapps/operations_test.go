@@ -233,7 +233,7 @@ func TestRetryVibeTransientConflict(t *testing.T) {
 				return nil, &ApiError{Status: http.StatusConflict, Code: "conflict", Message: "settling"}
 			}
 			return map[string]any{"id": "deployment"}, nil
-		})
+		}, nil)
 		if err != nil || calls != 3 || raw == nil {
 			t.Fatalf("raw=%v calls=%d err=%v", raw, calls, err)
 		}
@@ -244,7 +244,7 @@ func TestRetryVibeTransientConflict(t *testing.T) {
 		_, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
 			calls++
 			return nil, &ApiError{Status: http.StatusConflict, Code: "conflict", Message: "settling"}
-		})
+		}, nil)
 		if !isVibeErrorCode(err, "conflict") || calls != vibeConflictRetry.attempts {
 			t.Fatalf("calls=%d err=%v", calls, err)
 		}
@@ -254,9 +254,9 @@ func TestRetryVibeTransientConflict(t *testing.T) {
 		calls := 0
 		_, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
 			calls++
-			return nil, &ApiError{Status: http.StatusConflict, Code: "deploy_in_progress", Message: "busy"}
-		})
-		if !isVibeErrorCode(err, "deploy_in_progress") || calls != 1 {
+			return nil, &ApiError{Status: http.StatusConflict, Code: "app_workflow_in_progress", Message: "busy"}
+		}, nil)
+		if !isVibeErrorCode(err, "app_workflow_in_progress") || calls != 1 {
 			t.Fatalf("calls=%d err=%v", calls, err)
 		}
 	})
@@ -266,7 +266,7 @@ func TestRetryVibeTransientConflict(t *testing.T) {
 		_, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
 			calls++
 			return nil, &ApiError{Status: http.StatusInternalServerError, Code: "conflict", Message: "unexpected"}
-		})
+		}, nil)
 		if !isVibeErrorCode(err, "conflict") || calls != 1 {
 			t.Fatalf("calls=%d err=%v", calls, err)
 		}
@@ -402,6 +402,49 @@ func TestVibeVersionDeployIDsAndError(t *testing.T) {
 	err = decodeVibeError(vibeDeploymentAPIError(http.StatusConflict, "version_not_deployable"))
 	if !isVibeErrorCode(err, "version_not_deployable") || !strings.Contains(err.Error(), "finished building") || !strings.Contains(err.Error(), "list vibeapp_version") {
 		t.Fatalf("unbuilt version error = %v", err)
+	}
+}
+
+func TestDeployVibeappVersionRetriesFinishedPreviousRun(t *testing.T) {
+	saved := vibeConflictRetry
+	t.Cleanup(func() { vibeConflictRetry = saved })
+	vibeConflictRetry.attempts = 3
+	vibeConflictRetry.sleep = func(context.Context, time.Duration) bool { return true }
+
+	base := spacePath("space") + "/apps/app"
+	deploys, statusChecks := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == base+"/deployments":
+			deploys++
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["workloadVersionId"] != "version" {
+				t.Errorf("deployment body=%v err=%v", body, err)
+			}
+			if deploys == 1 {
+				writeDeployTestError(t, w, http.StatusConflict, "deploy_in_progress", "previous run is settling")
+				return
+			}
+			writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "new-deployment"})
+		case r.Method == http.MethodGet && r.URL.Path == base+"/versions":
+			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": []any{map[string]any{"deploymentId": "previous-deployment"}}})
+		case r.Method == http.MethodGet && r.URL.Path == base+"/deployments/previous-deployment/status":
+			statusChecks++
+			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"status": "SUCCESS"})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
+		}
+	}))
+	t.Cleanup(server.Close)
+	ctx := deployTestContext(server.URL)
+	ctx.Id = "app/version"
+	ctx.Ids = map[string]string{"app": "app", "version": "version"}
+	if err := deployVibeappVersion(ctx); err != nil {
+		t.Fatalf("deploy version: %v", err)
+	}
+	if deploys != 2 || statusChecks != 1 {
+		t.Fatalf("deploys=%d status checks=%d, want 2 and 1", deploys, statusChecks)
 	}
 }
 
