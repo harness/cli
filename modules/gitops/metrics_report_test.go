@@ -6,6 +6,13 @@ package gitops
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -210,34 +217,226 @@ func TestRenderMetricsReportEmptySections(t *testing.T) {
 
 func TestBuildMetricsReportMetricsWithoutSamples(t *testing.T) {
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-	definitions := []metricDefinition{
-		{Name: "cpu_percent", Type: "counter", Unit: "percent", Source: "gitops-agent"},
-		{Name: "app_reconcile", Type: "histogram", Unit: "milliseconds", Source: "gitops-agent"},
+	gauge := metricDefinition{Name: "cpu_percent", Type: "gauge", Unit: "percent", Source: "gitops-agent"}
+	histogram := metricDefinition{Name: "app_reconcile", Type: "histogram", Unit: "milliseconds", Source: "gitops-agent"}
+	history := func(values map[string]float64) metricsHistoryResponse {
+		return metricsHistoryResponse{Content: []metricHistoryPoint{{Source: "gitops-agent", ReceivedAt: now, Values: values}}}
 	}
-	opts := metricsReportOptions{quantiles: []string{"p50", "p95", "p99"}}
-	withData := metricsHistoryResponse{Content: []metricHistoryPoint{
-		{Source: "gitops-agent", ReceivedAt: now, Values: map[string]float64{"cpu_percent": 2}},
-	}}
+	all := []string{"p50", "p95", "p99"}
+	tests := []struct {
+		name      string
+		quantiles []string
+		history   metricsHistoryResponse
+		want      []string
+	}{
+		{"empty histogram gets one row per requested quantile", all,
+			history(map[string]float64{"cpu_percent": 2}),
+			[]string{"cpu_percent/=1", "app_reconcile/p50=0", "app_reconcile/p95=0", "app_reconcile/p99=0"}},
+		{"empty histogram with the default quantile", []string{"p99"},
+			history(map[string]float64{"cpu_percent": 2}),
+			[]string{"cpu_percent/=1", "app_reconcile/p99=0"}},
+		{"histogram missing some quantiles", all,
+			history(map[string]float64{"cpu_percent": 2, "app_reconcile_p99": 5}),
+			[]string{"app_reconcile/p99=1", "cpu_percent/=1", "app_reconcile/p50=0", "app_reconcile/p95=0"}},
+		{"empty gauge has no quantile", all,
+			history(map[string]float64{"app_reconcile_p50": 1, "app_reconcile_p95": 2, "app_reconcile_p99": 3}),
+			[]string{"app_reconcile/p50=1", "app_reconcile/p95=1", "app_reconcile/p99=1", "cpu_percent/=0"}},
+		{"no data at all stays empty", all, metricsHistoryResponse{}, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := metricsReportOptions{quantiles: tc.quantiles}
+			report := buildMetricsReport("agent-a", []metricDefinition{histogram, gauge}, metricsLatestResponse{}, tc.history, opts, now)
+			var got []string
+			for _, row := range report.History {
+				got = append(got, fmt.Sprintf("%s/%s=%d", row.Metric, row.Quantile, row.Samples))
+			}
+			if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+				t.Errorf("rows = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
-	report := buildMetricsReport("agent-a", definitions, metricsLatestResponse{}, withData, opts, now)
-	if len(report.History) != 2 {
-		t.Fatalf("want the metric with data plus one row for the empty histogram, got %#v", report.History)
-	}
-	empty := report.History[1]
-	if empty.Metric != "app_reconcile" || empty.Samples != 0 || empty.Quantile != "" {
-		t.Errorf("unexpected row for the metric without samples: %#v", empty)
-	}
+func TestRenderMetricsReportRowWithoutSamples(t *testing.T) {
+	report := metricsReport{History: []metricHistoryRow{
+		{Source: "gitops-agent", Metric: "cpu_percent", Unit: "percent", Samples: 1, Trend: []float64{2}},
+		{Source: "gitops-agent", Metric: "app_reconcile", Unit: "milliseconds", Quantile: "p99", Trend: []float64{}},
+	}}
 	var out bytes.Buffer
 	if err := renderMetricsReport(&out, report, false); err != nil {
 		t.Fatal(err)
 	}
-	if line := lineContaining(out.String(), "app_reconcile"); strings.Contains(line, "0.0 ms") || !strings.Contains(line, "-") {
-		t.Errorf("no-sample row must show dashes, not zero values: %q", line)
+	line := strings.Fields(lineContaining(out.String(), "app_reconcile"))
+	if want := []string{"gitops-agent", "app_reconcile", "p99", "-", "-", "-", "-", "0"}; strings.Join(line, " ") != strings.Join(want, " ") {
+		t.Errorf("no-sample row = %v, want %v", line, want)
 	}
+	encoded, err := json.Marshal(report.History[1])
+	if err != nil || !strings.Contains(string(encoded), `"quantile":"p99"`) || !strings.Contains(string(encoded), `"samples":0`) {
+		t.Errorf("no-sample JSON row lost its quantile or sample count: %s, %v", encoded, err)
+	}
+}
 
-	none := buildMetricsReport("agent-a", definitions, metricsLatestResponse{}, metricsHistoryResponse{}, opts, now)
-	if len(none.History) != 0 {
-		t.Errorf("an agent with no data at all must stay empty, got %#v", none.History)
+func TestGetGitopsMetricsReport(t *testing.T) {
+	const base = "/gitops/api/v1/agents/my-agent/metrics"
+	config := jsonOf(map[string]any{"metrics": []map[string]any{
+		{"name": "cpu_percent", "type": "gauge", "unit": "percent"},
+		{"name": "reconciler_duration", "type": "histogram", "unit": "milliseconds", "source": "gitops-agent"},
+		{"name": "cpu_percent", "type": "gauge", "unit": "percent", "source": "argocd-repo-server"},
+	}})
+	latest := jsonOf(map[string]any{"snapshots": []map[string]any{{
+		"source": "gitops-agent", "receivedAt": "2026-12-17T11:59:00Z",
+		"values": []map[string]any{{"name": "cpu_percent", "value": 1.5}},
+	}}})
+	history := jsonOf(map[string]any{"content": []map[string]any{{
+		"source": "gitops-agent", "receivedAt": "2026-12-17T11:00:00Z",
+		"values": map[string]any{"cpu_percent": 2, "reconciler_duration_p99": 7},
+	}}})
+	rangeFlags := map[string]any{"start-time": "2026-12-17T10:00:00Z", "end-time": "2026-12-17T12:00:00Z"}
+
+	tests := []struct {
+		name       string
+		flags      map[string]any
+		responses  map[string][]byte
+		failPath   string
+		wantErr    string
+		wantPaths  []string
+		wantQuery  map[string]map[string][]string
+		wantOutput []string
+	}{
+		{
+			name: "fetches config, latest and history with the selected filters",
+			flags: map[string]any{
+				"metric": []string{"cpu_percent", "reconciler_duration"}, "source": "gitops-agent", "dr-id": "dr-1",
+			},
+			responses: map[string][]byte{base + "/config": config, base + "/latest/values": latest, base: history},
+			wantPaths: []string{base + "/config", base + "/latest/values", base},
+			wantQuery: map[string]map[string][]string{
+				base + "/config":        {"drIdentifier": {"dr-1"}},
+				base + "/latest/values": {"names": {"cpu_percent", "reconciler_duration"}, "drIdentifier": {"dr-1"}},
+				base: {
+					"startTime": {"2026-12-17T10:00:00Z"}, "endTime": {"2026-12-17T12:00:00Z"},
+					"source": {"gitops-agent"}, "drIdentifier": {"dr-1"},
+				},
+			},
+			wantOutput: []string{`"metric":"cpu_percent"`, `"value":1.5`, `"quantile":"p99"`, `"last":7`},
+		},
+		{
+			name:      "unknown metric stops before fetching values",
+			flags:     map[string]any{"metric": []string{"missing"}},
+			responses: map[string][]byte{base + "/config": config},
+			wantErr:   `metric "missing" is not configured`,
+			wantPaths: []string{base + "/config"},
+		},
+		{
+			name:       "agent without configured metrics skips the value calls",
+			responses:  map[string][]byte{base + "/config": jsonOf(map[string]any{"metrics": []any{}})},
+			wantPaths:  []string{base + "/config"},
+			wantOutput: []string{`"live":[]`, `"history":[]`},
+		},
+		{
+			name:     "config failure",
+			failPath: base + "/config",
+			wantErr:  "get agent metrics config",
+		},
+		{
+			name:      "history failure",
+			responses: map[string][]byte{base + "/config": config, base + "/latest/values": latest},
+			failPath:  base,
+			wantErr:   "get agent metrics history",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			queries := map[string]url.Values{}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				queries[r.URL.Path] = r.URL.Query()
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == tc.failPath {
+					w.WriteHeader(http.StatusInternalServerError)
+					w.Write([]byte(`{"message":"boom"}`))
+					return
+				}
+				body, ok := tc.responses[r.URL.Path]
+				if !ok {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				w.Write(body)
+			}))
+			defer srv.Close()
+
+			flags := map[string]any{}
+			maps.Copy(flags, rangeFlags)
+			maps.Copy(flags, tc.flags)
+			ctx := newAgentCtx(flags, srv.URL)
+			ctx.FormatFlags = cmdctx.FormatFlags{Format: "json", OutFile: filepath.Join(t.TempDir(), "out.json")}
+
+			err := getGitopsMetricsReport(ctx)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want %q", err, tc.wantErr)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantPaths != nil && strings.Join(paths, " ") != strings.Join(tc.wantPaths, " ") {
+				t.Errorf("requests = %v, want %v", paths, tc.wantPaths)
+			}
+			for path, want := range tc.wantQuery {
+				for key, values := range want {
+					if got := queries[path][key]; strings.Join(got, ",") != strings.Join(values, ",") {
+						t.Errorf("%s ?%s = %v, want %v", path, key, got, values)
+					}
+				}
+			}
+			if len(tc.wantOutput) == 0 {
+				return
+			}
+			out, readErr := os.ReadFile(ctx.FormatFlags.OutFile)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			compact := strings.Join(strings.Fields(string(out)), "")
+			for _, want := range tc.wantOutput {
+				if !strings.Contains(compact, want) {
+					t.Errorf("output missing %s:\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
+func TestParseMetricsReportQuantileDefaults(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	for _, tt := range []struct{ flag, want string }{{"", "p99"}, {"p50", "p50"}, {"p95", "p95"}} {
+		opts, err := parseMetricsReportOptions(&cmdctx.Ctx{FlagValues: map[string]any{"quantile": tt.flag}}, now)
+		if err != nil || strings.Join(opts.quantiles, ",") != tt.want {
+			t.Errorf("--quantile %q: got %v, %v; want %s", tt.flag, opts.quantiles, err, tt.want)
+		}
+	}
+	if _, err := parseMetricsReportOptions(&cmdctx.Ctx{FlagValues: map[string]any{"last": "-1h"}}, now); err == nil {
+		t.Error("expected range error to propagate")
+	}
+}
+
+func TestFormatMetricAge(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *time.Time { ts := now.Add(d); return &ts }
+	for _, tt := range []struct {
+		ts   *time.Time
+		want string
+	}{
+		{nil, "-"},
+		{at(-90 * time.Second), "1m30s ago"},
+		{at(time.Minute), "0s ago"},
+		{at(-50 * time.Hour), "2d ago"},
+	} {
+		if got := formatMetricAge(tt.ts, now); got != tt.want {
+			t.Errorf("formatMetricAge(%v) = %q, want %q", tt.ts, got, tt.want)
+		}
 	}
 }
 

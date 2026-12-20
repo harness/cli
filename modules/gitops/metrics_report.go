@@ -287,18 +287,15 @@ func buildMetricsReport(agent string, definitions []metricDefinition, latest met
 		if definition.Type == "histogram" {
 			quantiles = opts.quantiles
 		}
-		found := false
 		for _, quantile := range quantiles {
 			if row, ok := buildMetricHistoryRow(definition, quantile, history.Content); ok {
 				report.History = append(report.History, row)
-				found = true
+			} else {
+				noSamples = append(noSamples, metricHistoryRow{
+					Source: definition.Source, Metric: definition.Name, DisplayName: definition.DisplayName,
+					Unit: definition.Unit, Quantile: quantile, Trend: []float64{},
+				})
 			}
-		}
-		if !found {
-			noSamples = append(noSamples, metricHistoryRow{
-				Source: definition.Source, Metric: definition.Name, DisplayName: definition.DisplayName,
-				Unit: definition.Unit, Trend: []float64{},
-			})
 		}
 	}
 	if len(report.History) > 0 {
