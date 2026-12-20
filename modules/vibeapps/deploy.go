@@ -704,7 +704,7 @@ func startVibeappOnboarding(ctx *cmdctx.Ctx, spaceID, appID, sourceVersionID, fr
 func startVibeappDeployment(ctx *cmdctx.Ctx, out io.Writer, spaceID, appID, sourceVersionID string) (string, bool, error) {
 	raw, err := retryVibeTransientConflict(ctx.Context, out, func() (any, error) {
 		return postVibeJSON(ctx, spacePath(spaceID)+"/apps/"+appID+"/versions", map[string]any{"sourceVersionId": sourceVersionID})
-	})
+	}, vibeLatestRunFinished(ctx, spaceID, appID))
 	if err != nil {
 		return "", false, fmt.Errorf("starting deployment: %w", err)
 	}

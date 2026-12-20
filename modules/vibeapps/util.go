@@ -92,20 +92,28 @@ func isVibeErrorCode(err error, code string) bool {
 	return errors.As(err, &apiErr) && apiErr.Code == code
 }
 
-// vibeConflictRetry bounds the retry of the generic 409 "conflict" that the
-// service returns while the previous run is still settling (seen right after an
-// onboarding approval and right after a deploy). Specific 409 codes such as
-// deploy_in_progress are real conflicts and are never retried.
+// vibeConflictRetry bounds retries while the service settles the previous run.
 var vibeConflictRetry = struct {
 	interval time.Duration
 	attempts int
 	sleep    func(context.Context, time.Duration) bool
 }{interval: 5 * time.Second, attempts: 9, sleep: sleepForVibeRunPoll}
 
-func retryVibeTransientConflict(ctx context.Context, out io.Writer, fn func() (any, error)) (any, error) {
+type vibeRunFinishedCheck func() (bool, error)
+
+func retryVibeTransientConflict(ctx context.Context, out io.Writer, fn func() (any, error), latestRunFinished vibeRunFinishedCheck) (any, error) {
 	for attempt := 1; ; attempt++ {
 		raw, err := fn()
-		if err == nil || !isVibeErrorCode(err, "conflict") || attempt >= vibeConflictRetry.attempts {
+		if err == nil || attempt >= vibeConflictRetry.attempts {
+			return raw, err
+		}
+		var apiErr *ApiError
+		transient := errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict && apiErr.Code == "conflict"
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict && apiErr.Code == "deploy_in_progress" && latestRunFinished != nil {
+			finished, checkErr := latestRunFinished()
+			transient = checkErr == nil && finished
+		}
+		if !transient {
 			return raw, err
 		}
 		if attempt == 1 {
@@ -114,6 +122,48 @@ func retryVibeTransientConflict(ctx context.Context, out io.Writer, fn func() (a
 		if !vibeConflictRetry.sleep(ctx, vibeConflictRetry.interval) {
 			return raw, err
 		}
+	}
+}
+
+func vibeLatestRunFinished(ctx *cmdctx.Ctx, spaceID, appID string) vibeRunFinishedCheck {
+	return func() (bool, error) {
+		apiClient := client.New(ctx)
+		apiClient.NoAccountID = true
+		raw, _, err := apiClient.Get(spacePath(spaceID)+"/apps/"+appID+"/versions", map[string]string{"size": "1"})
+		if err != nil {
+			return false, decodeVibeError(err)
+		}
+		var page struct {
+			Content []struct {
+				DeploymentID string `json:"deploymentId"`
+				OnboardingID string `json:"onboardingId"`
+			} `json:"content"`
+		}
+		if err := decodeInto(raw, &page); err != nil {
+			return false, fmt.Errorf("parsing latest version: %w", err)
+		}
+		if len(page.Content) == 0 {
+			return false, fmt.Errorf("latest version was not returned")
+		}
+		latest := page.Content[0]
+		owner, runID := vibeRunDeployment, latest.DeploymentID
+		if runID == "" {
+			owner, runID = vibeRunOnboarding, latest.OnboardingID
+		}
+		if runID == "" {
+			return false, fmt.Errorf("latest version has no deployment or onboarding id")
+		}
+		raw, err = getVibeJSON(ctx, vibeRunPath(spaceID, appID, owner, runID)+"/status")
+		if err != nil {
+			return false, err
+		}
+		var status struct {
+			Status string `json:"status"`
+		}
+		if err := decodeInto(raw, &status); err != nil {
+			return false, fmt.Errorf("parsing latest run status: %w", err)
+		}
+		return status.Status == "SUCCESS" || status.Status == "FAILED", nil
 	}
 }
 

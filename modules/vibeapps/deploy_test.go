@@ -854,7 +854,7 @@ func TestStartDeploymentRetriesTransientConflictOnly(t *testing.T) {
 	}{
 		{name: "settles", codes: []string{"conflict", "conflict", ""}, wantCalls: 3},
 		{name: "gives up", codes: []string{"conflict", "conflict", "conflict", ""}, wantCalls: 3, wantErr: "conflict"},
-		{name: "specific conflict not retried", codes: []string{"deploy_in_progress", ""}, wantCalls: 1, wantErr: "deploy_in_progress"},
+		{name: "specific conflict not retried", codes: []string{"app_workflow_in_progress", ""}, wantCalls: 1, wantErr: "app_workflow_in_progress"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
