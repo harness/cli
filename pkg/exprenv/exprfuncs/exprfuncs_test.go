@@ -139,3 +139,13 @@ func TestBase64DecodeAlphabets(t *testing.T) {
 		}
 	}
 }
+
+func TestOmitNil(t *testing.T) {
+	if got := OmitNil(map[string]any{"a": nil, "b": nil}); got != nil {
+		t.Errorf("all-nil map: got %v, want nil", got)
+	}
+	got, _ := OmitNil(map[string]any{"a": nil, "b.c": 1}).(map[string]any)
+	if len(got) != 1 || got["b.c"] != 1 {
+		t.Errorf("got %v, want only b.c", got)
+	}
+}

@@ -8,10 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -122,8 +124,8 @@ func TestExecuteAgentInstall_validation(t *testing.T) {
 		wantNoSub  string
 	}{
 		{name: "missing agent id", wantErrSub: "requires a positional"},
-		{name: "invalid method docker", id: "my-agent", flags: map[string]any{"method": "docker"}, wantErrSub: `must be "helm" or "yaml"`},
-		{name: "invalid method kubectl", id: "my-agent", flags: map[string]any{"method": "kubectl"}, wantErrSub: `must be "helm" or "yaml"`},
+		{name: "invalid method docker", id: "my-agent", flags: map[string]any{"method": "docker"}, wantErrSub: `must be one of helm, yaml, operator`},
+		{name: "invalid method kubectl", id: "my-agent", flags: map[string]any{"method": "kubectl"}, wantErrSub: `must be one of helm, yaml, operator`},
 		{name: "default method ok", id: "my-agent", wantNoSub: "invalid --method"},
 		{name: "helm method ok", id: "my-agent", flags: map[string]any{"method": "helm"}, wantNoSub: "invalid --method"},
 		{name: "yaml method ok", id: "my-agent", flags: map[string]any{"method": "yaml"}, wantNoSub: "invalid --method"},
@@ -178,7 +180,8 @@ func TestExecuteAgentInstall_GETPath(t *testing.T) {
 		{
 			name:       "namespace from agent metadata",
 			getBody:    jsonOf(map[string]any{"metadata": map[string]any{"namespace": "harness"}}),
-			wantErrSub: "output file is required",
+			setup:      func(dir string) map[string]any { return map[string]any{"output_file": "out.json"} },
+			wantErrSub: "output file must end with .yaml",
 		},
 		{
 			name:    "namespace from install file",
@@ -186,9 +189,9 @@ func TestExecuteAgentInstall_GETPath(t *testing.T) {
 			setup: func(dir string) map[string]any {
 				f := filepath.Join(dir, "install.yaml")
 				os.WriteFile(f, []byte("namespace: my-ns\n"), 0o600)
-				return map[string]any{"file": f}
+				return map[string]any{"file": f, "output_file": "out.json"}
 			},
-			wantErrSub: "output file is required",
+			wantErrSub: "output file must end with .yaml",
 		},
 		{
 			name:    "bad YAML in install file",
@@ -282,7 +285,7 @@ func TestExecuteAgentInstall_fullPath(t *testing.T) {
 			name: "optional install fields accepted",
 			setup: func(dir string) map[string]any {
 				f := filepath.Join(dir, "install.yaml")
-				os.WriteFile(f, []byte("namespace: custom-ns\nskipCrds: true\ncaData: ca\nprivateKey: pk\nproxy:\n  http: p\nargocdSettings:\n  k: v\n"), 0o600)
+				os.WriteFile(f, []byte("namespace: custom-ns\nskipCrds: true\ncaData: ca\nproxy:\n  http: p\nargocdSettings:\n  k: v\n"), 0o600)
 				return map[string]any{"file": f, "output_file": filepath.Join(dir, "out.yaml")}
 			},
 		},
@@ -360,6 +363,70 @@ func TestExecuteAgentInstall_fullPath(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecuteAgentInstall_apply(t *testing.T) {
+	stubKubectl := func(t *testing.T, fail error) *[][]string {
+		var calls [][]string
+		orig := kubectlRun
+		t.Cleanup(func() { kubectlRun = orig })
+		kubectlRun = func(stdout, _ io.Writer, args ...string) error {
+			calls = append(calls, args)
+			if args[0] == "config" {
+				io.WriteString(stdout, "my-ctx\n")
+				return nil
+			}
+			return fail
+		}
+		return &calls
+	}
+	run := func(t *testing.T, method string) (error, int, string) {
+		var posts int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == "GET" {
+				w.Write(agentBody)
+				return
+			}
+			posts++
+			w.Write(jsonOf(map[string]any{"value": "x\n"}))
+		}))
+		t.Cleanup(srv.Close)
+		out := filepath.Join(t.TempDir(), "out.yaml")
+		flags := map[string]any{"output_file": out, "method": method, "apply": true}
+		return executeAgentInstall(newAgentCtx(flags, srv.URL)), posts, out
+	}
+
+	t.Run("helm is rejected before any request", func(t *testing.T) {
+		calls := stubKubectl(t, nil)
+		err, posts, _ := run(t, "helm")
+		if err == nil || !strings.Contains(err.Error(), "--apply supports") {
+			t.Fatalf("error = %v", err)
+		}
+		if posts != 0 || len(*calls) != 0 {
+			t.Fatalf("posts=%d kubectl calls=%v, want none", posts, *calls)
+		}
+	})
+
+	t.Run("yaml reads the context then applies the file", func(t *testing.T) {
+		calls := stubKubectl(t, nil)
+		err, _, out := run(t, "yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := [][]string{{"config", "current-context"}, {"apply", "-f", out, "-n", "ns"}}
+		if !reflect.DeepEqual(*calls, want) {
+			t.Fatalf("kubectl calls = %v, want %v", *calls, want)
+		}
+	})
+
+	t.Run("kubectl failure names the kept file", func(t *testing.T) {
+		stubKubectl(t, errors.New("boom"))
+		err, _, out := run(t, "operator")
+		if err == nil || !strings.Contains(err.Error(), out) {
+			t.Fatalf("error = %v, want it to mention %s", err, out)
+		}
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -1213,5 +1280,147 @@ func TestParseNonNegIntFlag(t *testing.T) {
 	n, err = parseNonNegIntFlag(map[string]any{flagOffset: "42"}, flagOffset)
 	if err != nil || n != 42 {
 		t.Fatalf("42: n=%d err=%v", n, err)
+	}
+}
+
+func TestExecuteAgentInstall_routePerMethod(t *testing.T) {
+	tests := []struct {
+		method   string
+		wantPath string
+	}{
+		{"", "/gitops/api/v1/agents/my-agent/helm-overrides"},
+		{"helm", "/gitops/api/v1/agents/my-agent/helm-overrides"},
+		{"yaml", "/gitops/api/v1/agents/my-agent/deployment-spec/yaml"},
+		{"operator", "/gitops/api/v1/agents/my-agent/operator/yaml"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.method, func(t *testing.T) {
+			var gotPath string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == "GET" {
+					w.Write(agentBody)
+					return
+				}
+				gotPath = r.URL.Path
+				w.Write(jsonOf(map[string]any{"value": "x\n"}))
+			}))
+			defer srv.Close()
+
+			flags := map[string]any{"output_file": filepath.Join(t.TempDir(), "out.yaml")}
+			if tc.method != "" {
+				flags["method"] = tc.method
+			}
+			if err := executeAgentInstall(newAgentCtx(flags, srv.URL)); err != nil {
+				t.Fatal(err)
+			}
+			if gotPath != tc.wantPath {
+				t.Errorf("POST path = %q, want %q", gotPath, tc.wantPath)
+			}
+		})
+	}
+}
+
+func TestExecuteAgentInstall_drNode(t *testing.T) {
+	tests := []struct {
+		name     string
+		flag     string
+		file     string
+		wantNode string
+	}{
+		{"flag", "east", "", "east"},
+		{"file only", "", "disasterRecoveryIdentifier: west\n", "west"},
+		{"flag wins over file", "east", "disasterRecoveryIdentifier: west\n", "east"},
+		{"regular agent", "", "", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var posted map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == "GET" {
+					w.Write(agentBody)
+					return
+				}
+				json.NewDecoder(r.Body).Decode(&posted)
+				w.Write(jsonOf(map[string]any{"value": "x\n"}))
+			}))
+			defer srv.Close()
+
+			dir := t.TempDir()
+			flags := map[string]any{"output_file": filepath.Join(dir, "out.yaml")}
+			if tc.flag != "" {
+				flags["dr-id"] = tc.flag
+			}
+			if tc.file != "" {
+				f := filepath.Join(dir, "install.yaml")
+				if err := os.WriteFile(f, []byte(tc.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				flags["file"] = f
+			}
+			ctx := newAgentCtx(flags, srv.URL)
+			if err := executeAgentInstall(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := posted["disasterRecoveryIdentifier"].(string)
+			if got != tc.wantNode {
+				t.Errorf("body disasterRecoveryIdentifier = %q, want %q", got, tc.wantNode)
+			}
+			if lookup := cmdctx.GetString(ctx.FlagValues, "dr-id"); lookup != tc.wantNode {
+				t.Errorf("agent lookup dr-id = %q, want %q", lookup, tc.wantNode)
+			}
+		})
+	}
+}
+
+func TestExecuteAgentInstall_defaultOutputFile(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "GET" {
+			w.Write(agentBody)
+			return
+		}
+		w.Write([]byte("data\n"))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := executeAgentInstall(newAgentCtx(map[string]any{"method": "yaml"}, srv.URL)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "my-agent-yaml.yaml"))
+	if err != nil || string(got) != "data\n" {
+		t.Fatalf("default file = %q, %v", got, err)
+	}
+}
+
+func TestExecuteAgentInstall_existingArgoHint(t *testing.T) {
+	for _, existing := range []bool{true, false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == "GET" {
+				w.Write(jsonOf(map[string]any{"metadata": map[string]any{"namespace": "ns", "existingInstallation": existing}}))
+				return
+			}
+			w.Write([]byte("data\n"))
+		}))
+
+		rd, wr, _ := os.Pipe()
+		orig := os.Stdout
+		os.Stdout = wr
+		flags := map[string]any{"method": "yaml", "output_file": filepath.Join(t.TempDir(), "o.yaml")}
+		err := executeAgentInstall(newAgentCtx(flags, srv.URL))
+		wr.Close()
+		os.Stdout = orig
+		srv.Close()
+		out, _ := io.ReadAll(rd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(out), "gitops_agent:import my-agent"); got != existing {
+			t.Errorf("existingInstallation=%v: hint printed = %v\n%s", existing, got, out)
+		}
 	}
 }

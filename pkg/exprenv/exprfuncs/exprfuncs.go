@@ -431,6 +431,21 @@ func Env(name string, def ...string) string {
 	return ""
 }
 
+// OmitNil returns m without its top-level nil values, or nil when none remain. Use it to build
+// a body_params map whose keys contain dots, which a dotted body_params key would split.
+func OmitNil(m map[string]any) any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		if v != nil {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // YamlParse parses a YAML document string into a map. Returns nil when s is empty,
 // invalid, or not a mapping, so callers see an unresolved expression.
 func YamlParse(s string) any {

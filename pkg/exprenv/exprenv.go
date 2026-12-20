@@ -67,6 +67,7 @@ func BaseFuncs(ptyEnabled bool) map[string]any {
 		"formatOrder":           exprfuncs.FormatOrder,
 		"env":                   exprfuncs.Env,
 		"yamlParse":             exprfuncs.YamlParse,
+		"omitNil":               exprfuncs.OmitNil,
 		"b64decode":             exprfuncs.Base64Decode,
 		"idjoin":                newIdJoin(nil),
 		"pathEscape":            url.PathEscape,

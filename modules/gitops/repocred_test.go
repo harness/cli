@@ -66,3 +66,21 @@ func TestRepoCredUpdateMask_RejectsEmptyMask(t *testing.T) {
 		})
 	}
 }
+
+func TestRepoCredUpdateRejectsFileWithMutation(t *testing.T) {
+	file := map[string]any{"file": "creds.yaml"}
+	tests := []struct {
+		name string
+		ctx  cmdctx.Ctx
+	}{
+		{"file with set", cmdctx.Ctx{FlagValues: file, SetArgs: map[string]string{"username": "bot"}}},
+		{"file with del", cmdctx.Ctx{FlagValues: file, DelArgs: []string{"password"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := executeGitopsRepoCredUpdate(&tt.ctx); err == nil {
+				t.Fatal("want error, got nil")
+			}
+		})
+	}
+}
