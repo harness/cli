@@ -6,6 +6,7 @@ package vibeapps
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -281,7 +282,7 @@ func TestReplaceVibeWorkloadConfigRetriesStaleVersion(t *testing.T) {
 		if _, found := secondPut["appConfigs"]; !found {
 			t.Fatal("retry dropped appConfigs")
 		}
-		if !strings.Contains(out.String(), "revision 3") || !strings.Contains(out.String(), "next deploy") {
+		if !strings.Contains(out.String(), "revision 3") || !strings.Contains(out.String(), "not applied yet") {
 			t.Fatalf("success output:\n%s", out.String())
 		}
 	})
@@ -303,6 +304,112 @@ func TestReplaceVibeWorkloadConfigRetriesStaleVersion(t *testing.T) {
 			t.Fatalf("err = %v, GET = %d, PUT = %d; want second stale error after two attempts", err, getCalls, putCalls)
 		}
 	})
+}
+
+func TestUpdateVibeappConfigApply(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		live         bool
+		apply        bool
+		preview      bool
+		wantErr      string
+		wantOutput   []string
+		wantPuts     int
+		wantVersions int
+		wantDeploys  int
+		wantFollows  int
+	}{
+		{
+			name: "message names the live version", live: true, wantPuts: 1, wantVersions: 1,
+			wantOutput: []string{"revision 2", "not applied yet", "harness execute vibeapp_version:deploy app/live-version", "redeploy does not start a new run or apply config"},
+		},
+		{
+			name: "message explains no live version", wantPuts: 1, wantVersions: 1,
+			wantOutput: []string{"No version is live", "harness execute vibeapp:deploy app"},
+		},
+		{
+			name: "apply deploys the live version and follows", live: true, apply: true,
+			wantPuts: 1, wantVersions: 1, wantDeploys: 1, wantFollows: 1, wantOutput: []string{"revision 2"},
+		},
+		{
+			name: "apply without a live version errors after saving", apply: true,
+			wantErr: "no live version", wantPuts: 1, wantVersions: 1, wantOutput: []string{"revision 2"},
+		},
+		{
+			name: "apply preview does not store or deploy", live: true, apply: true, preview: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			base := spacePath("space") + "/apps/app"
+			puts, versions, deploys, follows := 0, 0, 0, 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == base+"/workloads":
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": []any{map[string]any{"id": "workload"}}})
+				case r.Method == http.MethodGet && r.URL.Path == base+"/workloads/workload/config/production":
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{
+						"env": "production", "revision": 1, "appConfigs": map[string]any{}, "runtimeConfigs": map[string]any{}, "runtimeSecrets": map[string]any{},
+					})
+				case r.Method == http.MethodPut && r.URL.Path == base+"/workloads/workload/config/production":
+					puts++
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"env": "production", "revision": 2})
+				case r.Method == http.MethodGet && r.URL.Path == base+"/versions":
+					versions++
+					content := []any{map[string]any{"id": "newest-not-live", "live": false}}
+					if test.live {
+						content = append(content, map[string]any{"id": "live-version", "live": true})
+					}
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": content})
+				case r.Method == http.MethodPost && r.URL.Path == base+"/deployments":
+					deploys++
+					var body map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["workloadVersionId"] != "live-version" {
+						t.Errorf("deployment body=%v err=%v", body, err)
+					}
+					writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "new-deployment"})
+				case r.Method == http.MethodGet && r.URL.Path == base+"/deployments/new-deployment/status":
+					follows++
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"status": "SUCCESS", "productionUrl": "https://app.example.invalid"})
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
+				}
+			}))
+			t.Cleanup(server.Close)
+			ctx := deployTestContext(server.URL)
+			ctx.Id = "app"
+			ctx.FlagValues["env"] = "production"
+			ctx.FlagValues["env-var"] = []string{"A=b"}
+			ctx.FlagValues["apply"] = test.apply
+			ctx.FlagValues["no-follow"] = false
+			ctx.FlagValues["wait"] = false
+			var out bytes.Buffer
+			if test.preview {
+				ctx.RequestPreview = &bytes.Buffer{}
+			}
+			err := updateVibeappConfig(ctx, &out)
+			if test.preview {
+				if !errors.Is(err, client.ErrRequestPreviewed) {
+					t.Fatalf("preview error = %v", err)
+				}
+			} else {
+				if test.wantErr == "" && err != nil {
+					t.Fatalf("update: %v", err)
+				}
+				if test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+					t.Fatalf("error = %v, want %q", err, test.wantErr)
+				}
+			}
+			if puts != test.wantPuts || versions != test.wantVersions || deploys != test.wantDeploys || follows != test.wantFollows {
+				t.Fatalf("PUT=%d versions=%d deploys=%d follows=%d; want %d, %d, %d, %d", puts, versions, deploys, follows, test.wantPuts, test.wantVersions, test.wantDeploys, test.wantFollows)
+			}
+			for _, want := range test.wantOutput {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("output = %q, want %q", out.String(), want)
+				}
+			}
+		})
+	}
 }
 
 func TestParseVibeSecretFlag(t *testing.T) {

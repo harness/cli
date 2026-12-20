@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -534,11 +535,60 @@ func replaceVibeWorkloadConfig(ctx *cmdctx.Ctx, path string, changes vibeConfigC
 		if err := decodeVibeWorkloadConfig(raw, &updated); err != nil {
 			return fmt.Errorf("parsing updated workload config: %w", err)
 		}
-		fmt.Fprintf(out, "Updated %s config to revision %d.\n", updated.Env, updated.Revision)
-		fmt.Fprintln(out, "Config takes effect on the next deploy.")
+		fmt.Fprintf(out, "Saved %s config at revision %d; it is not applied yet.\n", updated.Env, updated.Revision)
 		return nil
 	}
 	return fmt.Errorf("replacing config failed after one stale_version retry")
+}
+
+func liveVibeVersionID(ctx *cmdctx.Ctx, spaceID, appID string) (string, error) {
+	for page := 0; ; page++ {
+		apiClient := client.New(ctx)
+		apiClient.NoAccountID = true
+		raw, _, err := apiClient.Get(spacePath(spaceID)+"/apps/"+appID+"/versions", map[string]string{
+			"page": strconv.Itoa(page), "size": "100",
+		})
+		if err != nil {
+			return "", decodeVibeError(err)
+		}
+		var result struct {
+			Content []struct {
+				ID   string `json:"id"`
+				Live bool   `json:"live"`
+			} `json:"content"`
+		}
+		if err := decodeInto(raw, &result); err != nil {
+			return "", fmt.Errorf("parsing versions: %w", err)
+		}
+		for _, version := range result.Content {
+			if version.Live && version.ID != "" {
+				return version.ID, nil
+			}
+		}
+		if len(result.Content) < 100 {
+			return "", nil
+		}
+	}
+}
+
+func printVibeConfigApplyInstructions(out io.Writer, appID, liveVersionID string) {
+	if liveVersionID == "" {
+		fmt.Fprintf(out, "No version is live. Deploy a new upload with 'harness execute vibeapp:deploy %s' to apply the saved config.\n", appID)
+	} else {
+		fmt.Fprintf(out, "To apply it to the running app, run:\nharness execute vibeapp_version:deploy %s/%s\n", appID, liveVersionID)
+	}
+	fmt.Fprintln(out, "Note: execute vibeapp:redeploy does not start a new run or apply config when the newest upload is already built.")
+}
+
+func applySavedVibeConfig(ctx *cmdctx.Ctx, out io.Writer, spaceID, appID, liveVersionID string) error {
+	path := spacePath(spaceID) + "/apps/" + appID + "/deployments"
+	raw, err := retryVibeTransientConflict(ctx.Context, out, func() (any, error) {
+		return postVibeJSON(ctx, path, map[string]any{"workloadVersionId": liveVersionID})
+	}, vibeLatestRunFinished(ctx, spaceID, appID))
+	if err != nil {
+		return fmt.Errorf("applying saved config: %w", err)
+	}
+	return followVibeDeploymentResponse(ctx, appID, raw)
 }
 
 func updateVibeappConfig(ctx *cmdctx.Ctx, out io.Writer) error {
@@ -552,7 +602,21 @@ func updateVibeappConfig(ctx *cmdctx.Ctx, out io.Writer) error {
 		return err
 	}
 	env := cmdctx.GetString(ctx.FlagValues, "env")
-	return replaceVibeWorkloadConfig(ctx, vibeWorkloadConfigPath(spaceID, ctx.Id, workloadID, env), changes, out)
+	if err := replaceVibeWorkloadConfig(ctx, vibeWorkloadConfigPath(spaceID, ctx.Id, workloadID, env), changes, out); err != nil {
+		return err
+	}
+	liveVersionID, err := liveVibeVersionID(ctx, spaceID, ctx.Id)
+	if err != nil {
+		return fmt.Errorf("config was saved, but finding the live version: %w", err)
+	}
+	if cmdctx.GetBool(ctx.FlagValues, "apply") {
+		if liveVersionID == "" {
+			return fmt.Errorf("config was saved, but app %s has no live version; deploy a new upload with 'harness execute vibeapp:deploy %s' to apply it", ctx.Id, ctx.Id)
+		}
+		return applySavedVibeConfig(ctx, out, spaceID, ctx.Id, liveVersionID)
+	}
+	printVibeConfigApplyInstructions(out, ctx.Id, liveVersionID)
+	return nil
 }
 
 func updateVibeappConfigWorkflow(ctx *cmdctx.Ctx) error {

@@ -52,15 +52,18 @@ help_text: |
   ### Environment config
 
       harness get vibeapp_config <app-id> [--env default|preview|production]
-      harness update vibeapp_config <app-id> --env <env> [--config-file <file>] [--env-var K=V] [--secret K=ref] [--unset K]
+      harness update vibeapp_config <app-id> --env <env> [--config-file <file>] [--env-var K=V] [--secret K=ref] [--unset K] [--apply] [--no-follow] [--wait]
       harness list vibeapp_environment <app-id>
 
   Config updates recursively merge nested `appConfigs` objects; scalar and array
   values replace the stored value, and a nested null removes that key. Runtime
   variables and secrets merge by name, with flags winning over the file. Secret
   flags accept Harness references only: `<id>`, `org.<id>`, or `account.<id>`.
-  Changes apply on the next deploy. On a first deploy, the server overlays only
-  top-level default app-config keys (nested objects are not deep-merged).
+  Saving config does not change the running app. Use `--apply`, or deploy the
+  live version with `vibeapp_version:deploy`, to start a run that reads the saved
+  config. Redeploy does not apply config when the newest upload is already built.
+  On a first deploy, the server overlays only top-level default app-config keys
+  (nested objects are not deep-merged).
 
   ### Running apps
 
@@ -75,7 +78,9 @@ help_text: |
       harness pull vibeapp <app-id> [<dest-dir>]
       harness delete vibeapp <app-id>
 
-  Redeploy uses the newest ready upload or Git HEAD. Rollback and chosen-version
+  Redeploy uses the newest ready upload or Git HEAD. If that upload is already
+  built, it starts nothing and does not apply saved config changes; deploy the
+  live version with `vibeapp_version:deploy` instead. Rollback and chosen-version
   deploys stop at their approval gates by default. Pause, resume, scale, and
   subdomain changes follow their background workflows until they succeed or fail.
 
@@ -561,8 +566,11 @@ commands:
       secret references merge by top-level name; flags override file values.
       One concurrent stale_version conflict is re-read and retried. --unset
       deletes a runtime variable in default, stores null in preview or production,
-      and is a no-op when the key is absent in default. Config takes effect on
-      the next deploy; nothing is deployed immediately.
+      and is a no-op when the key is absent in default. Saving alone does not
+      change the running app; the success message shows how to deploy the live
+      version so a new run reads the saved config. --apply starts that deployment
+      immediately and follows it, stopping at an approval gate unless --wait is
+      set. --no-follow returns after the deployment starts.
     handler_type: workflow
     workflow_id: update_vibeapp_config
     flags:
@@ -585,6 +593,15 @@ commands:
       - name: unset
         is_multi: true
         description: "Delete a default runtime variable, or store null in preview/production (repeatable; absent default keys are a no-op)"
+      - name: apply
+        is_bool: true
+        description: "After saving, deploy the live version so a new run reads the saved config"
+      - name: no-follow
+        is_bool: true
+        description: "With --apply, print the deployment follow command and return immediately"
+      - name: wait
+        is_bool: true
+        description: "With --apply, continue following through approval gates until the run succeeds or fails"
       - name: preview-request
         is_bool: true
         hidden: true
@@ -762,7 +779,10 @@ commands:
     long: |
       Starts a new-version deployment without uploading source. If that source was
       already built or is building, follows its existing deployment or onboarding.
-      Following stops at an approval gate by default; --wait continues through gates.
+      It does not apply stored config changes when the newest upload is already
+      built; deploy the live version with vibeapp_version:deploy or upload a new
+      source version instead. Following stops at an approval gate by default;
+      --wait continues through gates.
     handler_type: workflow
     workflow_id: redeploy_vibeapp
     flags: &app_deployment_flags
