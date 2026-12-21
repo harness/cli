@@ -69,22 +69,33 @@ The tree the command writes is `.harness/evals/agents/<identifier>/agent.yaml`, 
 
 Show a step only when the next action needs it. Skip a step that is already done.
 
-If `harness version` fails, ask whether to install the unified CLI for skill installation, then install it only after confirmation:
+Always check the unified CLI, runner, and `harness-evals` versions before metric discovery, even when they are already installed. A successful `harness version` or `ai-evals onboard-metrics` command does not prove they are current. Compare the CLI with the latest stable `harness/cli` release, excluding drafts and prereleases:
+
+```bash
+harness version
+gh release view --repo harness/cli --json tagName --jq '.tagName'
+```
+
+If `gh` is unavailable, use the latest-stable GitHub release API instead. If the CLI is missing or older, show the installed and latest release numbers, then ask whether to install or upgrade it. Only after confirmation, run the installer and verify `harness version` again:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/harness/cli/main/install.sh | sh
 harness install module aievals
 ```
 
-If `ai-evals onboard-metrics` fails because the runner is missing or has the wrong version, show the failure and ask before installing the pinned runner. Do not silently upgrade or install a second SDK.
+The runner and its Harness SDK are not published to public PyPI. They are published to Harness's private `harness-pip-internal` HAR registry. Use this exact [Harness `harness-pip-internal` simple index](https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/) for runner installation and version resolution; do not substitute public PyPI or guess a `pkg.harness.io` URL. The registry requires read credentials: have the user configure them for `harness0.harness.io` in `.netrc` or uv's supported keyring provider, outside the repository and chat. Never put credentials in the index URL or command arguments, and never print environment-variable values.
 
-The pinned runner and its Harness SDK are not published to public PyPI. They are published to Harness's private `harness-pip-internal` HAR registry. Use this exact [Harness `harness-pip-internal` simple index](https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/) for runner installation; do not substitute public PyPI or guess a `pkg.harness.io` URL. The registry requires read credentials: have the user configure them for `harness0.harness.io` in `.netrc` or uv's supported keyring provider, outside the repository and chat. Never put credentials in the index URL or command arguments, and never print environment-variable values.
+Create the isolated environment only when it is missing; otherwise reuse it. Inspect the installed runner and SDK with `importlib.metadata.version`, then resolve the latest compatible runner/SDK pair together:
 
 ```bash
 uv venv "$HOME/.harness/aievals-runner"
-uv pip install --python "$HOME/.harness/aievals-runner/bin/python" --extra-index-url 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/' 'ai-evals-runner==0.7.18'
+uv pip install --dry-run --upgrade-package 'ai-evals-runner' --upgrade-package 'harness-evals' --python "$HOME/.harness/aievals-runner/bin/python" --extra-index-url 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/' 'ai-evals-runner' 'harness-evals'
 export PATH="$HOME/.harness/aievals-runner/bin:$PATH"
 ```
+
+The dry-run must include both packages so the runner's dependency constraint selects the newest compatible SDK. Also check the independently latest SDK with an SDK-only dry-run. If a newer SDK release is excluded by the runner's dependency constraint, show that release and the compatible version instead of forcing it or claiming it was installed. Latest compatible means the newest runner/SDK pair resolved here, not the independently newest SDK.
+
+Ask before upgrading an existing installation. If the dry-run reports changes, show the exact package versions and upgrade only after approval by repeating the same package-specific options without `--dry-run`. Do not install a second SDK, create a replacement environment, or upgrade unrelated transitive packages. If it reports no changes, the installed pair is already current. After every install or upgrade, verify both actual versions with `importlib.metadata.version` and use that verified environment consistently for the rest of onboarding.
 
 If HAR returns 401 or 403, treat that as missing or insufficient registry authentication, not as a missing package. Stop and ask the user to fix the local HAR credential configuration; do not retry against public PyPI.
 

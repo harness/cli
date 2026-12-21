@@ -75,6 +75,28 @@ func TestSkillPreservesExistingEvalGradingIntent(t *testing.T) {
 	}
 }
 
+func TestSkillChecksLatestCompatibleToolchain(t *testing.T) {
+	text := SkillText()
+	for _, want := range []string{
+		"Always check the unified CLI, runner, and `harness-evals` versions before metric discovery, even when they are already installed",
+		"gh release view --repo harness/cli",
+		"uv pip install --dry-run --upgrade-package 'ai-evals-runner' --upgrade-package 'harness-evals'",
+		"'ai-evals-runner' 'harness-evals'",
+		"latest compatible",
+		"Ask before upgrading an existing installation",
+		"Do not install a second SDK",
+		"newer SDK release is excluded by the runner's dependency constraint",
+		"importlib.metadata.version",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("embedded skill is missing latest-compatible version guidance: %s", want)
+		}
+	}
+	if strings.Contains(text, "ai-evals-runner==0.7.18") {
+		t.Error("embedded skill still uses a static runner pin instead of checking latest compatible releases")
+	}
+}
+
 func TestSkillDocumentsExplicitApplicationEnvironmentOnly(t *testing.T) {
 	text := SkillText()
 	for _, want := range []string{
@@ -113,7 +135,7 @@ func TestSkillDocumentsPrivateRunnerRegistry(t *testing.T) {
 		"`harness-pip-internal`",
 		"https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/",
 		"--extra-index-url 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/'",
-		"'ai-evals-runner==0.7.18'",
+		"'ai-evals-runner' 'harness-evals'",
 		".netrc",
 	} {
 		if !strings.Contains(text, want) {
