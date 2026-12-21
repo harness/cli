@@ -179,7 +179,7 @@ func TestReplaceVibeWorkloadConfigPreservesJSONNumbers(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			err := replaceVibeWorkloadConfig(deployTestContext(server.URL), "/config/default", vibeConfigChanges{
+			_, err := replaceVibeWorkloadConfig(deployTestContext(server.URL), "/config/default", vibeConfigChanges{
 				envVars: map[string]string{"UNRELATED": "changed"},
 			}, &bytes.Buffer{})
 			if err != nil {
@@ -298,7 +298,7 @@ func TestReplaceVibeWorkloadConfigRetriesStaleVersion(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		var out bytes.Buffer
-		err := replaceVibeWorkloadConfig(deployTestContext(server.URL), "/config/default", vibeConfigChanges{envVars: map[string]string{"FLAG": "value"}}, &out)
+		_, err := replaceVibeWorkloadConfig(deployTestContext(server.URL), "/config/default", vibeConfigChanges{envVars: map[string]string{"FLAG": "value"}}, &out)
 		if err != nil {
 			t.Fatalf("replace: %v", err)
 		}
@@ -336,7 +336,7 @@ func TestReplaceVibeWorkloadConfigRetriesStaleVersion(t *testing.T) {
 			writeDeployTestError(t, w, http.StatusConflict, "stale_version", "revision changed")
 		}))
 		t.Cleanup(server.Close)
-		err := replaceVibeWorkloadConfig(deployTestContext(server.URL), "/config/preview", vibeConfigChanges{}, &bytes.Buffer{})
+		_, err := replaceVibeWorkloadConfig(deployTestContext(server.URL), "/config/preview", vibeConfigChanges{}, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "stale_version") || getCalls != 2 || putCalls != 2 {
 			t.Fatalf("err = %v, GET = %d, PUT = %d; want second stale error after two attempts", err, getCalls, putCalls)
 		}
@@ -444,6 +444,178 @@ func TestUpdateVibeappConfigApply(t *testing.T) {
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("output = %q, want %q", out.String(), want)
 				}
+			}
+		})
+	}
+}
+
+func TestUpdateVibeappConfigJSON(t *testing.T) {
+	tests := []struct {
+		name       string
+		live       bool
+		apply      bool
+		noFollow   bool
+		wait       bool
+		preview    bool
+		status     string
+		wantErr    string
+		wantPuts   int
+		wantDeploy int
+		wantFollow int
+	}{
+		{name: "saved live config", live: true, wantPuts: 1},
+		{name: "saved config without live version", wantPuts: 1},
+		{name: "apply no follow", live: true, apply: true, noFollow: true, wantPuts: 1, wantDeploy: 1},
+		{name: "apply success", live: true, apply: true, wait: true, status: "SUCCESS", wantPuts: 1, wantDeploy: 1, wantFollow: 1},
+		{name: "apply failure", live: true, apply: true, status: "FAILED", wantErr: "deployment new-deployment failed", wantPuts: 1, wantDeploy: 1, wantFollow: 1},
+		{name: "apply without live version", apply: true, wantErr: "no live version", wantPuts: 1},
+		{name: "apply preview", live: true, apply: true, preview: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			base := spacePath("space") + "/apps/app"
+			puts, versions, deploys, follows := 0, 0, 0, 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == base+"/workloads":
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": []any{map[string]any{"id": "workload"}}})
+				case r.Method == http.MethodGet && r.URL.Path == base+"/workloads/workload/config/production":
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{
+						"env": "production", "revision": 1, "appConfigs": map[string]any{"hpa": map[string]any{"enabled": true}},
+						"runtimeConfigs": map[string]any{"KEEP": "stored"}, "runtimeSecrets": map[string]any{"TOKEN": "project_secret"},
+					})
+				case r.Method == http.MethodPut && r.URL.Path == base+"/workloads/workload/config/production":
+					puts++
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{
+						"env": "production", "revision": 2, "appConfigs": map[string]any{"replicas": 2},
+						"runtimeConfigs": map[string]any{"A": "b", "KEEP": "stored"}, "runtimeSecrets": map[string]any{"TOKEN": "project_secret"},
+						"secretValue": "must-not-be-printed",
+					})
+				case r.Method == http.MethodGet && r.URL.Path == base+"/versions":
+					versions++
+					content := []any{}
+					if test.live {
+						content = append(content, map[string]any{"id": "live-version", "live": true})
+					}
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": content})
+				case r.Method == http.MethodPost && r.URL.Path == base+"/deployments":
+					deploys++
+					var body map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["workloadVersionId"] != "live-version" {
+						t.Errorf("deployment body=%v err=%v", body, err)
+					}
+					writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "new-deployment"})
+				case r.Method == http.MethodGet && r.URL.Path == base+"/deployments/new-deployment/status":
+					follows++
+					response := map[string]any{"status": test.status, "stages": []any{map[string]any{"key": "PUBLISH", "status": test.status}}}
+					switch test.status {
+					case "SUCCESS":
+						response["productionUrl"] = "https://app.example.invalid"
+					case "FAILED":
+						response["failure"] = map[string]any{"shortSummary": "publish failed"}
+					}
+					writeDeployTestJSON(t, w, http.StatusOK, response)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
+				}
+			}))
+			t.Cleanup(server.Close)
+			ctx := deployTestContext(server.URL)
+			ctx.Id = "app"
+			ctx.FlagValues["env"] = "production"
+			ctx.FlagValues["env-var"] = []string{"A=b"}
+			ctx.FlagValues["apply"] = test.apply
+			ctx.FlagValues["no-follow"] = test.noFollow
+			ctx.FlagValues["wait"] = test.wait
+			ctx.FormatFlags.Format = "json"
+			var out bytes.Buffer
+			if test.preview {
+				ctx.RequestPreview = &bytes.Buffer{}
+			}
+			err := updateVibeappConfig(ctx, &out)
+			if test.preview {
+				if !errors.Is(err, client.ErrRequestPreviewed) || out.Len() != 0 {
+					t.Fatalf("preview error=%v output=%q", err, out.String())
+				}
+			} else {
+				if test.wantErr == "" && err != nil {
+					t.Fatalf("update: %v; output=%s", err, out.String())
+				}
+				if test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+					t.Fatalf("error=%v, want %q", err, test.wantErr)
+				}
+				result := decodeDeployTestJSON(t, out.String())
+				requireDeployTestJSONString(t, result, "appId", "app")
+				requireDeployTestJSONString(t, result, "env", "production")
+				if result["revision"] != float64(2) || result["applyRequested"] != test.apply {
+					t.Errorf("revision=%#v applyRequested=%#v", result["revision"], result["applyRequested"])
+				}
+				appConfigs, ok := result["appConfigs"].(map[string]any)
+				if !ok || appConfigs["replicas"] != float64(2) {
+					t.Errorf("appConfigs=%#v", result["appConfigs"])
+				}
+				runtimeConfigs, ok := result["runtimeConfigs"].(map[string]any)
+				if !ok || runtimeConfigs["A"] != "b" || runtimeConfigs["KEEP"] != "stored" {
+					t.Errorf("runtimeConfigs=%#v", result["runtimeConfigs"])
+				}
+				runtimeSecrets, ok := result["runtimeSecrets"].(map[string]any)
+				if !ok || runtimeSecrets["TOKEN"] != "project_secret" || strings.Contains(out.String(), "must-not-be-printed") || strings.Contains(out.String(), "secretValue") {
+					t.Errorf("runtimeSecrets=%#v output=%s", result["runtimeSecrets"], out.String())
+				}
+				wantApplyCommand := "harness execute vibeapp:deploy app"
+				if test.live {
+					wantApplyCommand = "harness execute vibeapp_version:deploy app/live-version"
+					requireDeployTestJSONString(t, result, "liveVersionId", "live-version")
+				}
+				requireDeployTestJSONString(t, result, "applyCommand", wantApplyCommand)
+				message, _ := result["message"].(string)
+				if test.apply && test.live {
+					if !strings.Contains(message, "applying saved config") {
+						t.Errorf("message=%q", message)
+					}
+				} else if !strings.Contains(message, "not applied yet") {
+					t.Errorf("message=%q", message)
+				}
+				deployment, hasDeployment := result["deployment"].(map[string]any)
+				if test.apply && test.live {
+					if !hasDeployment {
+						t.Fatalf("deployment missing: %s", out.String())
+					}
+					for key, want := range map[string]string{"owner": "deployment", "appId": "app", "runId": "new-deployment"} {
+						requireDeployTestJSONString(t, deployment, key, want)
+					}
+					if deployment["started"] != true || deployment["existingRun"] != false {
+						t.Errorf("deployment start markers=%#v", deployment)
+					}
+					if test.noFollow {
+						requireDeployTestJSONString(t, deployment, "followCommand", "harness get vibeapp_deployment:log app/new-deployment --follow")
+						requireDeployTestJSONString(t, deployment, "status", "")
+					} else {
+						requireDeployTestJSONString(t, deployment, "status", test.status)
+						if stages, ok := deployment["stages"].([]any); !ok || len(stages) != 1 {
+							t.Errorf("deployment stages=%#v", deployment["stages"])
+						}
+					}
+					if test.status == "SUCCESS" {
+						requireDeployTestJSONString(t, deployment, "productionUrl", "https://app.example.invalid")
+					}
+					if test.status == "FAILED" {
+						failure, ok := deployment["failure"].(map[string]any)
+						if !ok || failure["shortSummary"] != "publish failed" {
+							t.Errorf("deployment failure=%#v", deployment["failure"])
+						}
+					}
+				} else if hasDeployment {
+					t.Errorf("unexpected deployment=%#v", deployment)
+				}
+			}
+			wantVersions := 1
+			if test.preview {
+				wantVersions = 0
+			}
+			if puts != test.wantPuts || versions != wantVersions || deploys != test.wantDeploy || follows != test.wantFollow {
+				t.Fatalf("PUT=%d versions=%d deploys=%d follows=%d", puts, versions, deploys, follows)
 			}
 		})
 	}
