@@ -859,22 +859,22 @@ commands:
           expr: it.auditId
         - id: applications
           label: Apps
-          expr: it.summary.applications ?? "-"
+          expr: it.summary?.applications ?? "-"
         - id: clusters
           label: Clusters
-          expr: it.summary.clusters ?? "-"
+          expr: it.summary?.clusters ?? "-"
         - id: repositories
           label: Repos
-          expr: it.summary.repositories ?? "-"
+          expr: it.summary?.repositories ?? "-"
         - id: services
           label: Services
-          expr: it.summary.services ?? "-"
+          expr: it.summary?.services ?? "-"
         - id: environments
           label: Environments
-          expr: it.summary.environments ?? "-"
+          expr: it.summary?.environments ?? "-"
         - id: cluster_links
           label: Cluster Links
-          expr: it.summary.clusterLinks ?? "-"
+          expr: it.summary?.clusterLinks ?? "-"
       columns: [import_request_id, performed_by, time, applications, clusters, repositories, services, environments, cluster_links, audit_id]
 
   - command: list gitops_application

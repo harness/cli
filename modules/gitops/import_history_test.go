@@ -2,8 +2,10 @@ package gitops
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -175,9 +177,14 @@ func TestImportHistoryFetch(t *testing.T) {
 		return importHistoryFetch(ctx, ep, 0, 20, nil)
 	}
 
-	page, err := fetch(false)
+	var page *cmdctx.PageResult
+	var err error
+	warning := captureStderr(t, func() { page, err = fetch(false) })
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(warning, "Could not load the summary of 2 of 18 imports") || strings.Count(warning, "\n") != 1 {
+		t.Errorf("warning = %q, want one line counting the 403 and the unparseable YAML but not the empty one", warning)
 	}
 	if len(page.Items) != len(content) {
 		t.Fatalf("got %d items, want %d", len(page.Items), len(content))
@@ -209,10 +216,78 @@ func TestImportHistoryFetch(t *testing.T) {
 	}
 
 	yamlCalls.Store(0)
-	if _, err := fetch(true); err != nil {
-		t.Fatal(err)
+	if warning := captureStderr(t, func() {
+		if _, err := fetch(true); err != nil {
+			t.Error(err)
+		}
+	}); warning != "" {
+		t.Errorf("--count printed %q, want nothing", warning)
 	}
 	if yamlCalls.Load() != 0 {
 		t.Errorf("--count made %d audit yaml requests, want 0", yamlCalls.Load())
+	}
+}
+
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	defer func() { os.Stderr = orig }()
+	fn()
+	w.Close()
+	out, _ := io.ReadAll(r)
+	return string(out)
+}
+
+func TestImportHistorySummaryColumns(t *testing.T) {
+	data, err := spec.Read("gitops.spec.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Commands []spec.CommandSpec `yaml:"commands"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var columns []spec.FieldDef
+	for _, c := range doc.Commands {
+		if c.Command == "list gitops_agent:import_history" {
+			columns = c.Endpoint.FieldsExtra
+		}
+	}
+	exprByID := map[string]string{}
+	for _, f := range columns {
+		exprByID[f.ID] = f.Expr
+	}
+	summaryColumns := []string{"applications", "clusters", "repositories", "services", "environments", "cluster_links"}
+
+	for name, row := range map[string]map[string]any{
+		"row whose summary could not be loaded": {"auditId": "a1"},
+		"row with an empty summary":             {"summary": map[string]any{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, id := range summaryColumns {
+				env := exprenv.BaseFuncs(false)
+				env["it"] = row
+				got, err := exprenv.EvalExprAnyErr(env, exprByID[id])
+				if err != nil || got != "-" {
+					t.Errorf("%s = %v, %v; want \"-\"", id, got, err)
+				}
+			}
+		})
+	}
+
+	env := exprenv.BaseFuncs(false)
+	env["it"] = map[string]any{"summary": map[string]any{"applications": 7, "clusterLinks": "2 success"}}
+	if got, err := exprenv.EvalExprAnyErr(env, exprByID["applications"]); err != nil || got != 7 {
+		t.Errorf("applications = %v, %v; want 7", got, err)
+	}
+	if got, err := exprenv.EvalExprAnyErr(env, exprByID["cluster_links"]); err != nil || got != "2 success" {
+		t.Errorf("cluster_links = %v, %v; want \"2 success\"", got, err)
 	}
 }
