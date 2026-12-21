@@ -6,6 +6,7 @@ package vibeapps
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -74,6 +75,9 @@ func runGitCommand(cc *cmdctx.Ctx, credURL string, args ...string) error {
 
 	cmd := exec.CommandContext(cc.Context, "git", args...)
 	cmd.Stdout = os.Stdout
+	if cc.FormatFlags.Format == "json" {
+		cmd.Stdout = os.Stderr
+	}
 	cmd.Stderr = os.Stderr
 	cmd.Env = env
 	if err := cmd.Run(); err != nil {
@@ -175,7 +179,16 @@ func parseHarnessCodePage(rawURL string) (repoID, orgID, projectID string, ok bo
 	return "", "", "", false, nil
 }
 
+type pullVibeappResult struct {
+	AppID             string `json:"appId"`
+	Repository        string `json:"repository"`
+	Destination       string `json:"destination"`
+	LinkFile          string `json:"linkFile"`
+	NextDeployCommand string `json:"nextDeployCommand"`
+}
+
 type pullVibeappOptions struct {
+	out      io.Writer
 	fetchApp func(*cmdctx.Ctx, string) (*vibeappDetail, error)
 	clone    func(*cmdctx.Ctx, string, string, []string) error
 }
@@ -190,6 +203,9 @@ func pullVibeappWorkflow(ctx *cmdctx.Ctx) error {
 }
 
 func pullVibeapp(ctx *cmdctx.Ctx, opts pullVibeappOptions) error {
+	if opts.out == nil {
+		opts.out = os.Stdout
+	}
 	if opts.fetchApp == nil {
 		opts.fetchApp = vibeappForPull
 	}
@@ -234,8 +250,14 @@ func pullVibeapp(ctx *cmdctx.Ctx, opts pullVibeappOptions) error {
 	if err := writeVibeappLink(destDir, cmdctx.GetString(ctx.FlagValues, "space"), app.ID, app.Source.ID); err != nil {
 		return cleanupVibeappPullFailure(destDir, destinationExisted, err)
 	}
-	fmt.Printf("Cloned %s into %s\n", repoURL, destDir)
-	fmt.Printf("Wrote %s. Run 'harness execute vibeapp:deploy' from this directory to update the app.\n", vibeappLinkFile)
+	if ctx.FormatFlags.Format == "json" {
+		return writeVibeJSON(opts.out, &pullVibeappResult{
+			AppID: app.ID, Repository: repoURL, Destination: destDir, LinkFile: filepath.Join(destDir, vibeappLinkFile),
+			NextDeployCommand: "harness execute vibeapp:deploy",
+		})
+	}
+	fmt.Fprintf(opts.out, "Cloned %s into %s\n", repoURL, destDir)
+	fmt.Fprintf(opts.out, "Wrote %s. Run 'harness execute vibeapp:deploy' from this directory to update the app.\n", vibeappLinkFile)
 	return nil
 }
 

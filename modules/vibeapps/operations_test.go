@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -578,46 +577,22 @@ func TestSubdomainErrorHint(t *testing.T) {
 	}
 }
 
-func captureVibeStdout(t *testing.T, fn func() error) (string, error) {
-	t.Helper()
-	original := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("os.Pipe: %v", err)
-	}
-	os.Stdout = w
-	defer func() { os.Stdout = original }()
-	callErr := fn()
-	os.Stdout = original
-	if err := w.Close(); err != nil {
-		t.Fatalf("close stdout writer: %v", err)
-	}
-	output, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("read stdout: %v", err)
-	}
-	if err := r.Close(); err != nil {
-		t.Fatalf("close stdout reader: %v", err)
-	}
-	return string(output), callErr
-}
-
 func TestPullVibeappSuccessMessage(t *testing.T) {
 	const repositoryURL = "https://git.example.test/repository.git"
 	app := decodePullTestApp(t, fmt.Sprintf(`{"id":"app","repositoryUrl":null,"source":{"id":"source","repositoryUrl":%q,"origin":"git"}}`, repositoryURL))
 	dest := filepath.Join(t.TempDir(), "clone")
-	output, err := captureVibeStdout(t, func() error {
-		return pullVibeapp(pullTestContext(dest, "https://api.example.test"), pullVibeappOptions{
-			fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
-			clone:    func(_ *cmdctx.Ctx, _, _ string, _ []string) error { return os.MkdirAll(dest, 0o755) },
-		})
+	var out bytes.Buffer
+	err := pullVibeapp(pullTestContext(dest, "https://api.example.test"), pullVibeappOptions{
+		out:      &out,
+		fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
+		clone:    func(_ *cmdctx.Ctx, _, _ string, _ []string) error { return os.MkdirAll(dest, 0o755) },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Cloned " + repositoryURL + " into " + dest, "Wrote " + vibeappLinkFile, "execute vibeapp:deploy"} {
-		if !strings.Contains(output, want) {
-			t.Errorf("pull output %q missing %q", output, want)
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("pull output %q missing %q", out.String(), want)
 		}
 	}
 }
@@ -829,5 +804,335 @@ func TestPullVibeappFailureCleanup(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func runVibeDeploymentOperationForTest(ctx *cmdctx.Ctx, operation string, out, errOut *bytes.Buffer) error {
+	switch operation {
+	case "redeploy", "redeploy-existing":
+		return redeployVibeappWithWriters(ctx, out, errOut)
+	case "rollback":
+		return rollbackVibeappWithWriters(ctx, out, errOut)
+	case "version-deploy":
+		return deployVibeappVersionWithWriters(ctx, out, errOut)
+	default:
+		panic("unknown test operation " + operation)
+	}
+}
+
+func TestVibeDeploymentOperationsJSON(t *testing.T) {
+	for _, operation := range []string{"redeploy", "redeploy-existing", "rollback", "version-deploy"} {
+		for _, mode := range []string{"no-follow", "SUCCESS", "WAITING", "FAILED"} {
+			t.Run(operation+"/"+mode, func(t *testing.T) {
+				owner := vibeRunDeployment
+				started := true
+				if operation == "redeploy-existing" {
+					owner = vibeRunOnboarding
+					started = false
+				}
+				base := spacePath("space") + "/apps/app"
+				statusPath := vibeRunPath("space", "app", owner, "run") + "/status"
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case base + "/versions":
+						if operation != "redeploy" && operation != "redeploy-existing" {
+							t.Errorf("unexpected versions request for %s", operation)
+						}
+						response := map[string]any{"started": true, "deploymentId": "run"}
+						if operation == "redeploy-existing" {
+							response = map[string]any{"started": false, "version": map[string]any{"onboardingId": "run"}}
+						}
+						writeDeployTestJSON(t, w, http.StatusAccepted, response)
+					case base + "/deployments/rollback":
+						if operation != "rollback" {
+							t.Errorf("unexpected rollback request for %s", operation)
+						}
+						writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "run"})
+					case base + "/deployments":
+						if operation != "version-deploy" {
+							t.Errorf("unexpected deployment request for %s", operation)
+						}
+						var body map[string]any
+						if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["workloadVersionId"] != "version" {
+							t.Errorf("version deployment body=%v err=%v", body, err)
+						}
+						writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "run"})
+					case statusPath:
+						stageKey := "PUBLISH"
+						if mode == "WAITING" {
+							stageKey = "PUBLISH_GATE"
+						}
+						response := map[string]any{
+							"status": mode, "stages": []any{map[string]any{"key": stageKey, "status": mode}},
+						}
+						switch mode {
+						case "FAILED":
+							response["failure"] = map[string]any{"shortSummary": "publish failed", "suggestedFix": "fix it"}
+						case "SUCCESS":
+							response["productionUrl"] = "https://example.invalid/production"
+						}
+						writeDeployTestJSON(t, w, http.StatusOK, response)
+					default:
+						t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+						writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
+					}
+				}))
+				t.Cleanup(server.Close)
+				ctx := deployTestContext(server.URL)
+				ctx.Id = "app"
+				if operation == "version-deploy" {
+					ctx.Id = "app/version"
+					ctx.Ids = map[string]string{"app": "app", "version": "version"}
+				}
+				ctx.FlagValues["space"] = "space"
+				ctx.FlagValues["no-follow"] = mode == "no-follow"
+				ctx.FormatFlags.Format = "json"
+				var out, errOut bytes.Buffer
+				err := runVibeDeploymentOperationForTest(ctx, operation, &out, &errOut)
+				if (err != nil) != (mode == "FAILED") {
+					t.Fatalf("error=%v, mode=%s, output=%s", err, mode, out.String())
+				}
+				result := decodeDeployTestJSON(t, out.String())
+				for key, want := range map[string]string{"owner": string(owner), "appId": "app", "runId": "run"} {
+					requireDeployTestJSONString(t, result, key, want)
+				}
+				if result["started"] != started || result["existingRun"] != !started {
+					t.Errorf("start markers = started %#v existingRun %#v", result["started"], result["existingRun"])
+				}
+				if mode == "no-follow" {
+					requireDeployTestJSONString(t, result, "followCommand", vibeResumeCommand(owner, "app", "run"))
+					requireDeployTestJSONString(t, result, "status", "")
+				} else {
+					requireDeployTestJSONString(t, result, "status", mode)
+					if stages, ok := result["stages"].([]any); !ok || len(stages) != 1 {
+						t.Errorf("stages = %#v", result["stages"])
+					}
+				}
+				if mode == "WAITING" {
+					requireDeployTestJSONString(t, result, "waitingGate", "publish")
+					if commands, ok := result["nextCommands"].([]any); !ok || len(commands) != 2 {
+						t.Errorf("nextCommands = %#v", result["nextCommands"])
+					}
+				}
+				if mode == "FAILED" {
+					failure, ok := result["failure"].(map[string]any)
+					if !ok || failure["shortSummary"] != "publish failed" || failure["suggestedFix"] != "fix it" {
+						t.Errorf("failure = %#v", result["failure"])
+					}
+				}
+				if mode == "SUCCESS" {
+					requireDeployTestJSONString(t, result, "productionUrl", "https://example.invalid/production")
+				}
+				if errOut.Len() != 0 {
+					t.Errorf("unexpected stderr: %s", errOut.String())
+				}
+			})
+		}
+	}
+}
+
+func TestVibeDeploymentOperationsNoFollowText(t *testing.T) {
+	for _, operation := range []string{"redeploy", "redeploy-existing", "rollback", "version-deploy"} {
+		t.Run(operation, func(t *testing.T) {
+			base := spacePath("space") + "/apps/app"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case base + "/versions":
+					response := map[string]any{"started": true, "deploymentId": "run"}
+					if operation == "redeploy-existing" {
+						response = map[string]any{"started": false, "version": map[string]any{"onboardingId": "run"}}
+					}
+					writeDeployTestJSON(t, w, http.StatusAccepted, response)
+				case base + "/deployments/rollback", base + "/deployments":
+					writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "run"})
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+			}))
+			t.Cleanup(server.Close)
+			ctx := deployTestContext(server.URL)
+			ctx.Id = "app"
+			if operation == "version-deploy" {
+				ctx.Id = "app/version"
+				ctx.Ids = map[string]string{"app": "app", "version": "version"}
+			}
+			ctx.FlagValues["space"] = "space"
+			ctx.FlagValues["no-follow"] = true
+			var out, errOut bytes.Buffer
+			if err := runVibeDeploymentOperationForTest(ctx, operation, &out, &errOut); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), "run") || !strings.Contains(out.String(), "To follow:\nharness get vibeapp_") {
+				t.Errorf("text output changed: %q", out.String())
+			}
+		})
+	}
+}
+
+func runVibeAppOperationForTest(ctx *cmdctx.Ctx, operation string, out, errOut *bytes.Buffer) error {
+	switch operation {
+	case "pause":
+		return pauseVibeappWithWriters(ctx, out, errOut)
+	case "resume":
+		return resumeVibeappWithWriters(ctx, out, errOut)
+	case "scale":
+		return scaleVibeappWithWriters(ctx, out, errOut)
+	case "subdomain":
+		return updateVibeappSubdomainWithWriters(ctx, out, errOut)
+	default:
+		panic("unknown test operation " + operation)
+	}
+}
+
+func TestVibeAppWorkflowOperationsJSON(t *testing.T) {
+	tests := []struct {
+		operation string
+		noFollow  bool
+		status    string
+		wantErr   string
+	}{
+		{operation: "pause", noFollow: true},
+		{operation: "resume", noFollow: true},
+		{operation: "scale", noFollow: true},
+		{operation: "subdomain", noFollow: true},
+		{operation: "pause", status: "SUCCESS"},
+		{operation: "resume", status: "FAILED", wantErr: "workflow workflow failed"},
+		{operation: "scale", status: "CANCELED", wantErr: `unknown workflow workflow status "CANCELED"`},
+		{operation: "subdomain", status: "SUCCESS"},
+	}
+	for _, test := range tests {
+		name := test.operation + "/" + test.status
+		if test.noFollow {
+			name = test.operation + "/no-follow"
+		}
+		t.Run(name, func(t *testing.T) {
+			base := spacePath("space") + "/apps/app"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case base + "/" + test.operation:
+					if test.operation == "subdomain" && r.Method != http.MethodPatch {
+						t.Errorf("subdomain method = %s", r.Method)
+					}
+					if test.operation != "subdomain" && r.Method != http.MethodPost {
+						t.Errorf("%s method = %s", test.operation, r.Method)
+					}
+					writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "workflow"})
+				case vibeWorkflowPath("space", "workflow"):
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{
+						"status": test.status, "stages": []any{map[string]any{"key": test.operation, "state": test.status}},
+					})
+				case base:
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{
+						"id": "app", "previewUrl": "https://new-label-preview.example.invalid", "productionUrl": "https://new-label-production.example.invalid",
+					})
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
+				}
+			}))
+			t.Cleanup(server.Close)
+			ctx := deployTestContext(server.URL)
+			ctx.Id = "app"
+			ctx.FlagValues["space"] = "space"
+			ctx.FlagValues["no-follow"] = test.noFollow
+			ctx.FlagValues["size"] = "LARGE"
+			ctx.FlagValues["subdomain"] = "new-label"
+			ctx.FormatFlags.Format = "json"
+			var out, errOut bytes.Buffer
+			err := runVibeAppOperationForTest(ctx, test.operation, &out, &errOut)
+			if test.wantErr == "" && err != nil {
+				t.Fatalf("operation: %v; output=%s", err, out.String())
+			}
+			if test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+				t.Fatalf("error = %v, want %q", err, test.wantErr)
+			}
+			result := decodeDeployTestJSON(t, out.String())
+			for key, want := range map[string]string{"operation": test.operation, "appId": "app", "runId": "workflow"} {
+				requireDeployTestJSONString(t, result, key, want)
+			}
+			if test.noFollow {
+				requireDeployTestJSONString(t, result, "checkCommand", "harness get vibeapp app --space space")
+				requireDeployTestJSONString(t, result, "workflowStatusPath", vibeWorkflowPath("space", "workflow"))
+				requireDeployTestJSONString(t, result, "status", "")
+			} else {
+				requireDeployTestJSONString(t, result, "status", test.status)
+				if stages, ok := result["stages"].([]any); !ok || len(stages) != 1 {
+					t.Errorf("stages = %#v", result["stages"])
+				}
+			}
+			if test.operation == "subdomain" && !test.noFollow {
+				requireDeployTestJSONString(t, result, "previewUrl", "https://new-label-preview.example.invalid")
+				requireDeployTestJSONString(t, result, "productionUrl", "https://new-label-production.example.invalid")
+			}
+		})
+	}
+}
+
+func TestVibeAppWorkflowOperationsNoFollowText(t *testing.T) {
+	for _, operation := range []string{"pause", "resume", "scale", "subdomain"} {
+		t.Run(operation, func(t *testing.T) {
+			base := spacePath("space") + "/apps/app"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != base+"/"+operation {
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+				writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "workflow"})
+			}))
+			t.Cleanup(server.Close)
+			ctx := deployTestContext(server.URL)
+			ctx.Id = "app"
+			ctx.FlagValues["space"] = "space"
+			ctx.FlagValues["no-follow"] = true
+			ctx.FlagValues["size"] = "SMALL"
+			ctx.FlagValues["subdomain"] = "new-label"
+			var out, errOut bytes.Buffer
+			if err := runVibeAppOperationForTest(ctx, operation, &out, &errOut); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{operation + " workflow started: workflow", "Check workflow workflow with GET", "harness get vibeapp app --space space"} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("text output %q missing %q", out.String(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestPullVibeappJSON(t *testing.T) {
+	const repositoryURL = "https://git.example.test/repository.git"
+	app := decodePullTestApp(t, fmt.Sprintf(`{"id":"app","repositoryUrl":null,"source":{"id":"source","repositoryUrl":%q,"origin":"git"}}`, repositoryURL))
+	dest := filepath.Join(t.TempDir(), "clone")
+	ctx := pullTestContext(dest, "https://api.example.test")
+	ctx.FormatFlags.Format = "json"
+	var out bytes.Buffer
+	err := pullVibeapp(ctx, pullVibeappOptions{
+		out:      &out,
+		fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
+		clone:    func(_ *cmdctx.Ctx, _, _ string, _ []string) error { return os.MkdirAll(dest, 0o755) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := decodeDeployTestJSON(t, out.String())
+	for key, want := range map[string]string{
+		"appId": "app", "repository": repositoryURL, "destination": dest,
+		"linkFile": filepath.Join(dest, vibeappLinkFile), "nextDeployCommand": "harness execute vibeapp:deploy",
+	} {
+		requireDeployTestJSONString(t, result, key, want)
+	}
+	if _, err := os.Stat(filepath.Join(dest, vibeappLinkFile)); err != nil {
+		t.Fatalf("link file: %v", err)
+	}
+
+	nonempty := t.TempDir()
+	if err := os.WriteFile(filepath.Join(nonempty, "keep"), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx = pullTestContext(nonempty, "https://api.example.test")
+	ctx.FormatFlags.Format = "json"
+	out.Reset()
+	err = pullVibeapp(ctx, pullVibeappOptions{out: &out, fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil }})
+	if err == nil || !strings.Contains(err.Error(), "already exists and is not empty") || out.Len() != 0 {
+		t.Fatalf("pull error = %v, output = %q", err, out.String())
 	}
 }
