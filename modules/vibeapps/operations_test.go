@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -569,6 +570,58 @@ func pullTestContext(dest, apiURL string) *cmdctx.Ctx {
 	return ctx
 }
 
+func TestSubdomainErrorHint(t *testing.T) {
+	err := decodeVibeError(&client.APIError{Status: http.StatusBadRequest, URL: "https://api.example.test/apps/app/subdomain",
+		Body: []byte(`{"code":"invalid_request","message":"The request is invalid.","requestId":"req"}`)})
+	if err == nil || !strings.Contains(err.Error(), "lowercase DNS label") || !strings.Contains(err.Error(), "26 characters") {
+		t.Fatalf("subdomain error = %v, want DNS-label hint", err)
+	}
+}
+
+func captureVibeStdout(t *testing.T, fn func() error) (string, error) {
+	t.Helper()
+	original := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = original }()
+	callErr := fn()
+	os.Stdout = original
+	if err := w.Close(); err != nil {
+		t.Fatalf("close stdout writer: %v", err)
+	}
+	output, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read stdout: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("close stdout reader: %v", err)
+	}
+	return string(output), callErr
+}
+
+func TestPullVibeappSuccessMessage(t *testing.T) {
+	const repositoryURL = "https://git.example.test/repository.git"
+	app := decodePullTestApp(t, fmt.Sprintf(`{"id":"app","repositoryUrl":null,"source":{"id":"source","repositoryUrl":%q,"origin":"git"}}`, repositoryURL))
+	dest := filepath.Join(t.TempDir(), "clone")
+	output, err := captureVibeStdout(t, func() error {
+		return pullVibeapp(pullTestContext(dest, "https://api.example.test"), pullVibeappOptions{
+			fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
+			clone:    func(_ *cmdctx.Ctx, _, _ string, _ []string) error { return os.MkdirAll(dest, 0o755) },
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Cloned " + repositoryURL + " into " + dest, "Wrote " + vibeappLinkFile, "execute vibeapp:deploy"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("pull output %q missing %q", output, want)
+		}
+	}
+}
+
 func TestPullVibeapp(t *testing.T) {
 	t.Run("empty repository URLs", func(t *testing.T) {
 		app := decodePullTestApp(t, `{"id":"app","source":{"id":"source","origin":"zip"}}`)
@@ -703,7 +756,7 @@ func TestPullVibeapp(t *testing.T) {
 			},
 		})
 		data, readErr := os.ReadFile(keep)
-		if err == nil || !strings.Contains(err.Error(), "already exists and is not empty") || cloned || readErr != nil || string(data) != "data" {
+		if err == nil || !strings.Contains(err.Error(), "already exists and is not empty") || !strings.Contains(err.Error(), "choose a new or empty directory") || cloned || readErr != nil || string(data) != "data" {
 			t.Fatalf("cloned=%v err=%v kept=%q readErr=%v", cloned, err, data, readErr)
 		}
 	})

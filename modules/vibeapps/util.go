@@ -189,6 +189,9 @@ func decodeVibeError(err error) error {
 		return err
 	}
 	apiErr.Hint = apiErrorHints[apiErr.Code]
+	if clientErr.Status == http.StatusBadRequest && apiErr.Code == "invalid_request" && strings.Contains(clientErr.URL, "/subdomain") {
+		apiErr.Hint = "use a lowercase DNS label starting with a letter, at most 26 characters, with only letters, digits, and hyphens"
+	}
 	if clientErr.Status == http.StatusForbidden && strings.Contains(clientErr.URL, "/security-approvals") {
 		apiErr.Hint = "security gate decisions require the core_account_edit permission"
 	}

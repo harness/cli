@@ -234,6 +234,8 @@ func pullVibeapp(ctx *cmdctx.Ctx, opts pullVibeappOptions) error {
 	if err := writeVibeappLink(destDir, cmdctx.GetString(ctx.FlagValues, "space"), app.ID, app.Source.ID); err != nil {
 		return cleanupVibeappPullFailure(destDir, destinationExisted, err)
 	}
+	fmt.Printf("Cloned %s into %s\n", repoURL, destDir)
+	fmt.Printf("Wrote %s. Run 'harness execute vibeapp:deploy' from this directory to update the app.\n", vibeappLinkFile)
 	return nil
 }
 
@@ -253,7 +255,7 @@ func checkVibeappPullDestination(destDir string) (bool, error) {
 		return false, fmt.Errorf("reading destination %s: %w", destDir, err)
 	}
 	if len(entries) > 0 {
-		return false, fmt.Errorf("destination %s already exists and is not empty", destDir)
+		return false, fmt.Errorf("destination %s already exists and is not empty; choose a new or empty directory, or remove its contents first", destDir)
 	}
 	return true, nil
 }
