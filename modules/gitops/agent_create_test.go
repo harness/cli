@@ -19,8 +19,9 @@ import (
 
 type endpointResolver struct {
 	noopResolver
-	cmd *spec.CommandSpec
-	run func(*cmdctx.Ctx) (any, error)
+	cmd        *spec.CommandSpec
+	run        func(*cmdctx.Ctx) (any, error)
+	onEndpoint func(*spec.EndpointSpec)
 }
 
 func (r endpointResolver) GetSpec(verb, _ string) *spec.CommandSpec {
@@ -31,7 +32,10 @@ func (r endpointResolver) GetSpec(verb, _ string) *spec.CommandSpec {
 	}
 	return r.cmd
 }
-func (r endpointResolver) RunEndpoint(ctx *cmdctx.Ctx, _ *spec.EndpointSpec) (any, error) {
+func (r endpointResolver) RunEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) (any, error) {
+	if r.onEndpoint != nil {
+		r.onEndpoint(ep)
+	}
 	return r.run(ctx)
 }
 

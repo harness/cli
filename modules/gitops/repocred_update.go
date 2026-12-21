@@ -26,6 +26,9 @@ func runFileOrMutationUpdate(ctx *cmdctx.Ctx, noun string) error {
 	if useFile && (len(ctx.SetArgs) > 0 || len(ctx.DelArgs) > 0) {
 		return errors.New("-f cannot be combined with --set or --del: the file replaces the whole resource")
 	}
+	if !useFile && len(ctx.SetArgs) == 0 && len(ctx.DelArgs) == 0 && len(ctx.MutationFlags) == 0 {
+		return errors.New("nothing to update: give a field to change (--set/--del) or -f")
+	}
 	cs := ctx.Resolver.GetSpec("update", noun)
 	if cs == nil || cs.Endpoint == nil {
 		return errors.New("no spec found for update " + noun)
