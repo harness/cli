@@ -35,7 +35,7 @@ Metric selections go in the candidate file's `metrics` list. Each selection has 
 
 Cases preserve D2 JSON shapes for `input`, `expected`, `expected_output`, and `precomputed_output`: each may be a scalar, list, object, or null. They can also carry `context`, `expected_tools`, `expected_tool_calls`, `tags`, and `metadata`; these are preserved in JSONL. Use `cases` instead of `input_text`/`expected` when a metric needs these fields or there is more than one case. A dataset field is useful only if the runner maps it to the SDK field the metric reads; check that mapping before recommending trace, conversation, or telemetry metrics.
 
-Example candidate file, illustrating the `onboarding/v1` shape only. Replace the example endpoint with the confirmed agent URL; the example is not a default agent, endpoint, case, or metric recommendation:
+Example candidate file, illustrating the `onboarding/v1` shape only. Replace the example endpoint with the confirmed agent URL and the placeholder metric kind, threshold, and options with the confirmed selection. The example is not a default agent, endpoint, or case; its metric placeholder is shape only, not a recommendation:
 
 ```json
 {
@@ -58,7 +58,7 @@ Example candidate file, illustrating the `onboarding/v1` shape only. Replace the
   "suite": {"identifier": "support-suite", "name": "Support", "pass_strategy": "all_must_pass", "evals": ["support-eval"]},
   "cases": [{"id": "case-1", "input": {"text": "hello"}, "expected": "ok"}],
   "metrics": [
-    {"kind": "contains", "threshold": 1.0, "options": {"case_sensitive": false}}
+    {"kind": "<metric-kind-from-catalog>", "threshold": 0.5, "options": {}}
   ]
 }
 ```
@@ -96,7 +96,9 @@ Show provider setup only for the metrics the user chooses. LLM metrics require a
 
 Scan the repository yourself. Any framework counts. A route, a chat handler, an agent class, a prompt call, or a server that returns model output is enough to present a candidate. Do not write files in this stage.
 
-Present what you found: agent purpose, endpoint, method, port, request field, response path, and auth header name. Cite source paths for the contract, prompts, tools, tests, and sample cases. Identify output shape, whether wording varies, available reference answers, retrieval context, tool traces, conversation history, and telemetry. Mark missing information explicitly. If several agents or routes are plausible, list them and ask the user to pick. Do not pick one by file order, use a fixed agent identifier, or fabricate reference answers.
+Treat existing evals as the specification, not merely a source of input rows. Read existing test sets, grader or evaluator code, judge prompts, response mappings, and measurements before proposing cases or metrics. Preserve each row's grading intent: a multi-fact row's reference must name every fact required by that row, and a refusal row needs a reference describing the expected refusal and any prohibited disclosure. Never leave `expected` null when a selected metric requires it. Do not collapse several facts into one substring or replace the repository's rules with a generic metric. Reuse the repository's judge wording in the selected judge's supported criteria or rubric configuration instead of rebuilding it from memory. Map every response field and measurement the runner supports, and identify the rest as unsupported rather than silently dropping them.
+
+Present what you found: agent purpose, endpoint, method, port, request field, response path, and auth header name. Cite source paths for the contract, prompts, tools, tests, sample cases, and any existing grading logic. Identify output shape, whether wording varies, available reference answers, retrieval context, tool traces, conversation history, and telemetry. Mark missing information explicitly. If several agents or routes are plausible, list them and ask the user to pick. Do not pick one by file order, use a fixed agent identifier, or fabricate reference answers.
 
 If nothing is found, say so, then ask one question at a time:
 
@@ -114,7 +116,7 @@ Checkpoint: Use this endpoint, pick another candidate, or set one up?
 
 Before proposing files, run `ai-evals onboard-metrics`. Inspect the complete returned catalog, not just the first entries or a remembered shortlist. Summarize available categories and how many entries are supported by onboarding. Entries marked unsupported remain visible, but explain their limitation rather than recommending them as runnable.
 
-Match catalog descriptions and options against the confirmed agent's purpose and observed data. Where a description is insufficient, read the selected metric's SDK implementation identified by `implementation` using the pinned runner's installed SDK; do not import repository code or install another SDK. Check required case fields and whether this runner actually supplies them. Check `execution_scope`: dataset-level and repeated-run metrics need the appropriate dataset or run grouping, not a single ordinary sample. Do not confuse constructor options with dataset fields or assume `metadata` populates arbitrary runtime fields. Embedding-catalog entries are marked unsupported because `AgentEvaluationConfiguration` has no embedding metric type.
+Match catalog descriptions and options against the confirmed agent's purpose and observed data. For every candidate metric, read its `eval_inputs` and `measure()` implementation in the pinned runner's installed SDK, identified by `implementation`; a catalog description alone is insufficient. Do not import repository code or install another SDK. Confirm which case fields the metric reads, what it returns when those fields are missing or null, and whether this runner actually supplies them. Check those inputs and return behavior against every proposed row, including missing, null, empty, or shared fields; one shared `expected` value can suit one metric and be wrong for another. Check `execution_scope`: dataset-level and repeated-run metrics need the appropriate dataset or run grouping, not a single ordinary sample. Do not confuse constructor options with dataset fields or assume `metadata` populates arbitrary runtime fields. Embedding-catalog entries are marked unsupported because `AgentEvaluationConfiguration` has no embedding metric type.
 
 Recommend a small, complementary set, with a table containing the exact SDK kind, why it fits this agent (with repository evidence), required case fields, required options, proposed threshold and rationale, and LLM/embedding cost/setup needs. Use SDK thresholds as starting points, not calibrated promises; preserve an explicit user threshold, including zero. Offer other relevant alternatives and let the user choose metrics not on the shortlist.
 
@@ -137,6 +139,8 @@ Configure local and hosted LLM judging explicitly; one field does not serve both
 ## Stage 2. Stage files
 
 After the user confirms the agent and metrics, show the selected root (`<repository>/.harness/evals`), the proposed files, and sample cases before writing anything. Show the chosen agent identifier, method, full endpoint, request fields, response path, auth header name or none, dataset rows with the fields the metrics need, and every selected metric's kind, options, threshold, score name, local provider/model settings, and any hosted `llm_config` connector/model. Explain what each score measures. Reuse real cases from the repository where suitable, with source paths. Otherwise propose realistic cases for user review and identify missing references; do not present an invented expected answer as ground truth. Only metrics that do not require a reference can run meaningfully without one.
+
+Before writing files, list every existing grading rule or measurement that cannot be represented, with the reason and the closest supported alternative. Include tool match, no-tool-calls on refusals, tokens, and steps when their response fields or measurements cannot be mapped; do not silently omit them or claim equivalent scoring. Confirm this limitation report and the proposed cases with the user.
 
 Checkpoint: Write these files? Selected root: `<repository>/.harness/evals`.
 

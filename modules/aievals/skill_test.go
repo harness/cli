@@ -33,6 +33,48 @@ func TestSetupWorkflowPlacesSkill(t *testing.T) {
 	}
 }
 
+func TestSkillExampleIsFormatOnlyWithoutMetricSteering(t *testing.T) {
+	text := SkillText()
+	_, example, ok := strings.Cut(text, "Example candidate file, illustrating the `onboarding/v1` shape only.")
+	if !ok {
+		t.Fatal("skill is missing its format-only candidate example")
+	}
+	example, _, ok = strings.Cut(example, "\n```\n")
+	if !ok {
+		t.Fatal("candidate example is not a closed code block")
+	}
+	for _, want := range []string{
+		"shape only, not a recommendation",
+		`"kind": "<metric-kind-from-catalog>"`,
+	} {
+		if !strings.Contains(example, want) {
+			t.Errorf("candidate example is missing format-only marker: %s", want)
+		}
+	}
+	if strings.Contains(example, `"kind": "contains"`) {
+		t.Error("format-only candidate example still recommends the contains metric")
+	}
+}
+
+func TestSkillPreservesExistingEvalGradingIntent(t *testing.T) {
+	text := SkillText()
+	for _, want := range []string{
+		"Treat existing evals as the specification",
+		"judge prompts, response mappings, and measurements",
+		"every fact required by that row",
+		"Never leave `expected` null when a selected metric requires it",
+		"Reuse the repository's judge wording",
+		"For every candidate metric, read its `eval_inputs` and `measure()` implementation",
+		"against every proposed row, including missing, null, empty, or shared fields",
+		"Before writing files, list every existing grading rule or measurement that cannot be represented",
+		"tool match, no-tool-calls on refusals, tokens, and steps",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("embedded skill is missing existing-eval grading guidance: %s", want)
+		}
+	}
+}
+
 func TestSkillDocumentsExplicitApplicationEnvironmentOnly(t *testing.T) {
 	text := SkillText()
 	for _, want := range []string{
