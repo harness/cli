@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -117,7 +118,7 @@ type metricHistoryRow struct {
 }
 
 func getGitopsMetricsReport(ctx *cmdctx.Ctx) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	opts, err := parseMetricsReportOptions(ctx, now)
 	if err != nil {
 		return err
@@ -348,8 +349,8 @@ func downsampleMetricValues(values []float64, limit int) []float64 {
 	}
 	sampled := make([]float64, limit)
 	for i := range limit {
-		end := (i + 1) * len(values) / limit
-		sampled[i] = values[end-1]
+		bucket := values[i*len(values)/limit : (i+1)*len(values)/limit]
+		sampled[i] = slices.Max(bucket)
 	}
 	return sampled
 }
@@ -469,7 +470,7 @@ func formatMetricValue(value float64, unit string) string {
 		}
 		return fmt.Sprintf("%.1f ms", value)
 	default:
-		return strconv.FormatFloat(value, 'g', -1, 64)
+		return strconv.FormatFloat(math.Round(value*100)/100, 'f', -1, 64)
 	}
 }
 

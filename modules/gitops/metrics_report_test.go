@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +157,11 @@ func TestMetricTrendAndFormatting(t *testing.T) {
 	if len(trend) != 24 || trend[len(trend)-1] != 99 {
 		t.Fatalf("downsampling lost the latest sample: %#v", trend)
 	}
+	spiky := make([]float64, 100)
+	spiky[10] = 50
+	if trend := downsampleMetricValues(spiky, 24); slices.Max(trend) != 50 {
+		t.Errorf("downsampling dropped a spike that MAX reports: %#v", trend)
+	}
 	if got := metricSparkline([]float64{2, 2}); got != "▁▁" {
 		t.Errorf("flat sparkline = %q", got)
 	}
@@ -168,10 +174,15 @@ func TestMetricTrendAndFormatting(t *testing.T) {
 		want  string
 	}{
 		{1.25, "percent", "1.2%"},
+		{512, "bytes", "512 B"},
 		{1024, "bytes", "1.0 KiB"},
+		{2 << 50, "bytes", "2048.0 TiB"},
 		{1500, "milliseconds", "1.50 s"},
 		{12.5, "milliseconds", "12.5 ms"},
 		{0, "raw", "0"},
+		{3, "raw", "3"},
+		{1.0 / 3, "raw", "0.33"},
+		{1234567, "raw", "1234567"},
 	} {
 		if got := formatMetricValue(tt.value, tt.unit); got != tt.want {
 			t.Errorf("formatMetricValue(%v, %q) = %q, want %q", tt.value, tt.unit, got, tt.want)
@@ -212,6 +223,29 @@ func TestRenderMetricsReportEmptySections(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRenderMetricsReportLiveColumns(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	fresh, old, started := now.Add(-30*time.Second), now.Add(-5*time.Minute), now.Add(-time.Hour)
+	value, p50, p95, p99 := 1.5, 1.0, 2.0, 3.0
+	report := metricsReport{GeneratedAt: now, Live: []metricLiveRow{
+		{Source: "gitops-agent", Metric: "cpu_percent", Unit: "percent", Value: &value, ReceivedAt: &fresh},
+		{Source: "gitops-agent", Metric: "reconciler_duration", Unit: "milliseconds", P50: &p50, P95: &p95, P99: &p99,
+			ReceivedAt: &old, ReporterStartedAt: &started, Stale: true},
+	}}
+	var out bytes.Buffer
+	if err := renderMetricsReport(&out, report, false); err != nil {
+		t.Fatal(err)
+	}
+	for metric, want := range map[string]string{
+		"cpu_percent":         "gitops-agent cpu_percent 1.5% - - - 30s ago - -",
+		"reconciler_duration": "gitops-agent reconciler_duration - 1.0 ms 2.0 ms 3.0 ms 5m0s ago 1h0m0s ago STALE",
+	} {
+		if got := strings.Join(strings.Fields(lineContaining(out.String(), metric)), " "); got != want {
+			t.Errorf("%s row = %q, want %q", metric, got, want)
+		}
 	}
 }
 
@@ -372,6 +406,9 @@ func TestGetGitopsMetricsReport(t *testing.T) {
 			maps.Copy(flags, rangeFlags)
 			maps.Copy(flags, tc.flags)
 			ctx := newAgentCtx(flags, srv.URL)
+			local := time.Local
+			time.Local = time.FixedZone("IST", 5*3600+1800)
+			t.Cleanup(func() { time.Local = local })
 			ctx.FormatFlags = cmdctx.FormatFlags{Format: "json", OutFile: filepath.Join(t.TempDir(), "out.json")}
 
 			err := getGitopsMetricsReport(ctx)
@@ -398,6 +435,15 @@ func TestGetGitopsMetricsReport(t *testing.T) {
 			out, readErr := os.ReadFile(ctx.FormatFlags.OutFile)
 			if readErr != nil {
 				t.Fatal(readErr)
+			}
+			var times struct{ StartTime, EndTime, GeneratedAt string }
+			if err := json.Unmarshal(out, &times); err != nil {
+				t.Fatal(err)
+			}
+			for _, ts := range []string{times.StartTime, times.EndTime, times.GeneratedAt} {
+				if !strings.HasSuffix(ts, "Z") {
+					t.Errorf("report times must be UTC, got %q", ts)
+				}
 			}
 			compact := strings.Join(strings.Fields(string(out)), "")
 			for _, want := range tc.wantOutput {

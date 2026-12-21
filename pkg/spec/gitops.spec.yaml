@@ -1912,7 +1912,7 @@ commands:
         is_multi: true
         comma_separated: true
       - name: quantile
-        description: "Histogram quantile: p50, p95, p99 or all"
+        description: "Quantile for duration (histogram) metrics: p50, p95, p99 or all. Gauges such as CPU and memory have none"
         default: p99
         completion_values: [p50, p95, p99, all]
       - name: dr-id
