@@ -5,9 +5,10 @@ import (
 	"reflect"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/harness/cli/v3/pkg/exprenv"
 	"github.com/harness/cli/v3/pkg/spec"
-	"go.yaml.in/yaml/v3"
 )
 
 func TestListApplicationFilterBody(t *testing.T) {

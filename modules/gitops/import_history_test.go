@@ -13,10 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/exprenv"
 	"github.com/harness/cli/v3/pkg/spec"
-	"go.yaml.in/yaml/v3"
 )
 
 func TestImportHistoryAuditFilter(t *testing.T) {

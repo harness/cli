@@ -380,7 +380,7 @@ func TestExecuteAgentInstall_apply(t *testing.T) {
 		}
 		return &calls
 	}
-	run := func(t *testing.T, method string) (error, int, string) {
+	run := func(t *testing.T, method string) (int, string, error) {
 		var posts int
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -394,12 +394,13 @@ func TestExecuteAgentInstall_apply(t *testing.T) {
 		t.Cleanup(srv.Close)
 		out := filepath.Join(t.TempDir(), "out.yaml")
 		flags := map[string]any{"output_file": out, "method": method, "apply": true}
-		return executeAgentInstall(newAgentCtx(flags, srv.URL)), posts, out
+		err := executeAgentInstall(newAgentCtx(flags, srv.URL))
+		return posts, out, err
 	}
 
 	t.Run("helm is rejected before any request", func(t *testing.T) {
 		calls := stubKubectl(t, nil)
-		err, posts, _ := run(t, "helm")
+		posts, _, err := run(t, "helm")
 		if err == nil || !strings.Contains(err.Error(), "--apply supports") {
 			t.Fatalf("error = %v", err)
 		}
@@ -410,7 +411,7 @@ func TestExecuteAgentInstall_apply(t *testing.T) {
 
 	t.Run("yaml reads the context then applies the file", func(t *testing.T) {
 		calls := stubKubectl(t, nil)
-		err, _, out := run(t, "yaml")
+		_, out, err := run(t, "yaml")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -422,7 +423,7 @@ func TestExecuteAgentInstall_apply(t *testing.T) {
 
 	t.Run("kubectl failure names the kept file", func(t *testing.T) {
 		stubKubectl(t, errors.New("boom"))
-		err, _, out := run(t, "operator")
+		_, out, err := run(t, "operator")
 		if err == nil || !strings.Contains(err.Error(), out) {
 			t.Fatalf("error = %v, want it to mention %s", err, out)
 		}
