@@ -259,6 +259,7 @@ commands:
       no_account_id: true
       item_expr: it
       yaml_pick_expr: it
+      text_formatter: vibespace_detail
 
   # ── vibeapp ───────────────────────────────────────────────────────────────────
 
@@ -327,6 +328,7 @@ commands:
       no_account_id: true
       item_expr: it
       yaml_pick_expr: it
+      text_formatter: vibeapp_detail
 
   - command: get vibeapp:summary
     verb: get
