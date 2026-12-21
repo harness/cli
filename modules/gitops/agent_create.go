@@ -69,6 +69,9 @@ func validateAgentCreateInput(ctx *cmdctx.Ctx) error {
 	if cmdctx.GetBool(ctx.FlagValues, "no-install") && cmdctx.GetString(ctx.FlagValues, "install") != "" {
 		return errors.New("--install and --no-install cannot be combined")
 	}
+	if cmdctx.GetBool(ctx.FlagValues, "apply") && cmdctx.GetBool(ctx.FlagValues, "no-install") {
+		return errors.New("--apply and --no-install cannot be combined")
+	}
 	if m := cmdctx.GetString(ctx.FlagValues, "install"); m != "" {
 		if _, ok := installRoutes[m]; !ok {
 			return fmt.Errorf("invalid --install %q: must be one of %s", m, strings.Join(installMethodNames, ", "))

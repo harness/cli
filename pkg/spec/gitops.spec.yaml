@@ -618,7 +618,7 @@ commands:
         drIdentifier: 'flags["dr-id"]'
       item_expr: it
       yaml_pick_expr: it
-      fields_subset: [identifier, name, type, scope, health, connected, repo_server, app_controller, appset_controller, redis, namespace, apps, version, upgrade_available, description, prefixed_identifier, last_heartbeat, org_id, project_id, created, updated]
+      fields_subset: [identifier, name, type, scope, health, connected, repo_server, app_controller, appset_controller, redis, namespace, apps, version, upgrade_available, description, tags, prefixed_identifier, last_heartbeat, org_id, project_id, created, updated]
 
   - command: create gitops_agent
     verb: create
@@ -670,8 +670,8 @@ commands:
         disasterRecoveryNode.name: 'ctx.setArgs.dr_id != "" ? ctx.setArgs.dr_id : nil'
       create_body_wrap: ""
       item_expr: it
-      text_header: "\nCreated gitops agent {{it.identifier}} (not yet installed in a cluster)\n"
-      text_footer: "\nPrivate key (shown once, save it now):\n{{it.credentials.privateKey}}\n\nInstall it later with: harness execute gitops_agent:install {{it.identifier}}\n"
+      text_header: "\nCreated gitops agent {{it.identifier}}\n"
+      text_footer: "\nPrivate key (shown once, save it now):\n{{it.credentials.privateKey}}\n\nTo install separately: harness execute gitops_agent:install {{it.identifier}}\n"
 
   - command: update gitops_agent
     verb: update

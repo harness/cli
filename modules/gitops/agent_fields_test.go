@@ -27,6 +27,8 @@ func TestAgentFieldTypes(t *testing.T) {
 		{"openshift del", mutateOpenshift, cmdctx.FieldMutation{Kind: cmdctx.MutationDelete, Key: "openshift"}, nil, true},
 		{"dr_type lowercase", mutateDRType, set("dr_type", "secondary"), "SECONDARY", false},
 		{"dr_type invalid", mutateDRType, set("dr_type", "backup"), nil, true},
+		{"dr_type del", mutateDRType, cmdctx.FieldMutation{Kind: cmdctx.MutationDelete, Key: "dr_type"}, nil, true},
+		{"dr_type primary", mutateDRType, set("dr_type", "PRIMARY"), "PRIMARY", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
