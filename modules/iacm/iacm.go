@@ -10,4 +10,11 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow(executeWorkspaceHandlerID, executeWorkspaceHandler)
 	reg.RegisterWorkflow(executeWorkspaceSynthHandlerID, executeWorkspaceSynthHandler)
 	reg.RegisterWorkflow(executeWorkspaceDiffHandlerID, executeWorkspaceDiffHandler)
+	reg.RegisterWorkflow(updateStateMoveHandlerID, updateStateMoveHandler)
+	reg.RegisterWorkflow(updateStateReplaceProviderHandlerID, updateStateReplaceProviderHandler)
+	reg.RegisterWorkflow(deleteStateHandlerID, deleteStateHandler)
+	reg.RegisterWorkflow(createStateHandlerID, createStateHandler)
+	reg.RegisterWorkflow(getStateHandlerID, getStateHandler)
+	reg.RegisterItemFn(getStateItemFnID, getStateItemFn)
+	reg.RegisterFetchFn(listStateFetchFnID, listStateFetchFn)
 }

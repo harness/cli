@@ -4,7 +4,7 @@ module_desc: Infrastructure as Code Management (workspaces, resources)
 help_text: |
   ## Infrastructure as Code Management (iacm)
 
-  Harness IACM manages Terraform and OpenTofu infrastructure lifecycles. It tracks
+  Harness IACM manages Terraform, OpenTofu and AWS CDK infrastructure lifecycles. It tracks
   workspace state, runs plans and applies, and provides drift detection and cost
   estimation across your infrastructure.
 
@@ -14,6 +14,15 @@ help_text: |
   backend, variables, and state. Workspaces run operations (plan, apply, destroy)
   which produce execution logs and state snapshots.
 
+  ### State operations
+
+  The state commands take `--workspace <id>`. When that
+  flag is omitted, the command reads `.harness/workspace.yaml` in the current
+  directory (`workspace_id`, and optional `org_id` / `project_id`).
+
+  `list state` and `get state` read the workspace resources inventory. Mutations run through the
+  workspace state pipeline: `delete state` (state rm), `create state` (import),
+  `execute state:move` (state mv), and `execute state:replace_provider` (state replace-provider).
   `execute workspace` runs a remote plan. For awscdk workspaces,
   `execute workspace:synth` and `execute workspace:diff` run the remote CDK
   synth and diff.
@@ -143,6 +152,24 @@ nouns:
         expr: epochMs(it.created)
       - id: updated
         expr: epochMs(it.updated)
+
+  - noun: state
+    short_desc: A resource tracked in an IACM workspace's Terraform/OpenTofu state.
+    noun_aliases: [states]
+    fields:
+      - id: address
+        expr: it.address
+      - id: type
+        expr: it.type
+      - id: provider
+        expr: it.provider
+      - id: module
+        expr: it.module
+      - id: mode
+        expr: it.mode
+      - id: attributes
+        expr: toJSON(it.attributes)
+        field_type: multiline_text
 
   - noun: provider
     short_desc: An IACM Terraform provider from the provider registry.
@@ -315,6 +342,186 @@ commands:
     flags:
       - name: force
         description: "Skip confirmation prompt"
+        is_bool: true
+
+  # ── state ─────────────────────────────────────────────────────────────────────
+  - command: list state
+    verb: list
+    noun: state
+    short: List resources in a workspace's current Terraform/OpenTofu state
+    long: |
+      Lists resources from the workspace resource inventory. When the resources
+      table is enabled, that is the table updated after apply and state
+      operations. Otherwise the server reads the stored state snapshot.
+      No pipeline runs.
+
+      Pass --workspace, or omit it to read .harness/workspace.yaml.
+    no_auth: true
+    handler_type: endpoint
+    flags:
+      - name: workspace
+        description: Workspace identifier. Read from .harness/workspace.yaml when omitted.
+        completion_noun: workspace
+      - name: search
+        description: Filter resources whose address contains this substring
+    endpoint:
+      fetch_fn: list_state_fetch
+      items_expr: it
+      get_id_expr: it["address"]
+      paging:
+        paging_strategy: flat_list
+      columns: [address, type, provider, module, mode]
+
+  - command: get state
+    verb: get
+    noun: state
+    short: "Show one resource from a workspace's current state: harness get state <address> --workspace <id>"
+    long: |
+      Shows a single resource from the workspace resource inventory, with
+      sensitive attribute values masked. When the resources table is enabled,
+      that is the table updated after apply and state operations. Otherwise
+      the server reads the stored state snapshot. No pipeline runs.
+      Pass --workspace, or omit it to read .harness/workspace.yaml.
+    id_label: "<address>"
+    id_allow_slash: true
+    no_auth: true
+    handler_type: workflow
+    workflow_id: get_state
+    item_fn: get_state_item
+    flags:
+      - name: workspace
+        description: Workspace identifier. Read from .harness/workspace.yaml when omitted.
+        completion_noun: workspace
+
+  - command: execute state:move
+    verb: execute
+    noun: state
+    noun_variant: move
+    short: "Move a resource to a new address in a workspace's state: harness execute state:move --workspace <id> --source <addr> --destination <addr>"
+    long: |
+      Runs 'state mv' on an IACM workspace through its "state" default pipeline
+      (workspace override, then project default, then an auto-generated one).
+
+      Pass --workspace, or omit it to read .harness/workspace.yaml.
+    no_id: true
+    no_auth: true
+    handler_type: workflow
+    workflow_id: update_state_move
+    flags:
+      - name: workspace
+        description: Workspace identifier. Read from .harness/workspace.yaml when omitted.
+        completion_noun: workspace
+      - name: source
+        description: Current resource address
+        required: true
+      - name: destination
+        description: New resource address
+        required: true
+      - name: force
+        description: Skip confirmation prompt
+        is_bool: true
+      - name: follow
+        description: Stream the pipeline logs live; exits when the execution reaches a terminal state
+        is_bool: true
+      - name: ui
+        description: Open the interactive log viewer for the run (requires a TTY)
+        is_bool: true
+
+  - command: execute state:replace_provider
+    verb: execute
+    noun: state
+    noun_variant: replace_provider
+    short: "Replace a provider across a workspace's state: harness execute state:replace_provider --workspace <id> --from <provider> --to <provider>"
+    long: |
+      Runs 'state replace-provider' on an IACM workspace through its "state"
+      default pipeline.
+
+      Pass --workspace, or omit it to read .harness/workspace.yaml.
+    no_id: true
+    no_auth: true
+    handler_type: workflow
+    workflow_id: update_state_replace_provider
+    flags:
+      - name: workspace
+        description: Workspace identifier. Read from .harness/workspace.yaml when omitted.
+        completion_noun: workspace
+      - name: from
+        description: "Current provider source, e.g. registry.terraform.io/hashicorp/aws"
+        required: true
+      - name: to
+        description: "New provider source, e.g. registry.opentofu.org/hashicorp/aws"
+        required: true
+      - name: force
+        description: Skip confirmation prompt
+        is_bool: true
+      - name: follow
+        description: Stream the pipeline logs live; exits when the execution reaches a terminal state
+        is_bool: true
+      - name: ui
+        description: Open the interactive log viewer for the run (requires a TTY)
+        is_bool: true
+
+  - command: delete state
+    verb: delete
+    noun: state
+    short: "Remove one or more resources from a workspace's state: harness delete state --workspace <id> --address <addr> [--address ...]"
+    long: |
+      Runs 'state rm' on an IACM workspace through its "state" default pipeline.
+      The resource is untracked from state only - it is not destroyed in the
+      cloud provider.
+
+      Pass --workspace, or omit it to read .harness/workspace.yaml.
+    no_id: true
+    no_auth: true
+    handler_type: workflow
+    workflow_id: delete_state
+    flags:
+      - name: workspace
+        description: Workspace identifier. Read from .harness/workspace.yaml when omitted.
+        completion_noun: workspace
+      - name: address
+        description: "Resource address to remove (can be specified multiple times)"
+        is_multi: true
+        required: true
+      - name: force
+        description: Skip confirmation prompt
+        is_bool: true
+      - name: follow
+        description: Stream the pipeline logs live; exits when the execution reaches a terminal state
+        is_bool: true
+      - name: ui
+        description: Open the interactive log viewer for the run (requires a TTY)
+        is_bool: true
+
+  - command: create state
+    verb: create
+    noun: state
+    short: "Import an existing cloud resource into a workspace's state: harness create state --workspace <id> --address <addr> --resource-id <id>"
+    long: |
+      Runs 'terraform import' on an IACM workspace through its "state" default
+      pipeline. The resource must already be declared in the workspace's
+      configuration at <address>.
+
+      Pass --workspace, or omit it to read .harness/workspace.yaml.
+    no_id: true
+    no_auth: true
+    handler_type: workflow
+    workflow_id: create_state
+    flags:
+      - name: workspace
+        description: Workspace identifier. Read from .harness/workspace.yaml when omitted.
+        completion_noun: workspace
+      - name: address
+        description: Resource address to import into, e.g. aws_instance.web
+        required: true
+      - name: resource-id
+        description: Cloud provider identifier of the resource to import
+        required: true
+      - name: force
+        description: Skip confirmation prompt
+        is_bool: true
+      - name: follow
+        description: Stream the pipeline logs live; exits when the execution reaches a terminal state
         is_bool: true
       - name: ui
         description: Open the interactive log viewer for the run (requires a TTY)
