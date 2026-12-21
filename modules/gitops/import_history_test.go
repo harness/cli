@@ -1,9 +1,17 @@
 package gitops
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/exprenv"
 	"github.com/harness/cli/v3/pkg/spec"
 	"go.yaml.in/yaml/v3"
@@ -105,5 +113,106 @@ reconcileAppResponse:
 	}
 	if _, err := importSummary("applicationCount: [1"); err == nil {
 		t.Fatal("expected a parse error")
+	}
+}
+
+func TestImportHistoryFetch(t *testing.T) {
+	const rows = 12
+	var content []string
+	for i := range rows {
+		content = append(content, fmt.Sprintf(`{"auditId":"ok%d"}`, i))
+	}
+	content = append(content, `{"auditId":"fails"}`, `{"auditId":"no-yaml"}`, `{"auditId":"bad-yaml"}`, `{"auditId":""}`, `{"other":1}`, `"not-a-row"`)
+	listBody := `{"data":{"totalItems":99,"content":[` + strings.Join(content, ",") + `]}}`
+
+	var inFlight, maxInFlight, yamlCalls atomic.Int32
+	var mu sync.Mutex
+	askedFor := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != importHistoryYamlPath {
+			w.Write([]byte(listBody))
+			return
+		}
+		yamlCalls.Add(1)
+		now := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := maxInFlight.Load()
+			if now <= prev || maxInFlight.CompareAndSwap(prev, now) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		id := r.URL.Query().Get(importHistoryAuditIDQuery)
+		mu.Lock()
+		askedFor[id] = true
+		mu.Unlock()
+		switch id {
+		case "fails":
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"message":"no audit access"}`))
+		case "no-yaml":
+			w.Write([]byte(`{"data":{"newYaml":""}}`))
+		case "bad-yaml":
+			w.Write(jsonOf(map[string]any{"data": map[string]any{"newYaml": "applicationCount: [oops"}}))
+		default:
+			w.Write(jsonOf(map[string]any{"data": map[string]any{"newYaml": "applicationCount: 3\nclusterCount: 1\n"}}))
+		}
+	}))
+	defer srv.Close()
+
+	ep := &spec.EndpointSpec{
+		Method: "POST", Path: "/audit/api/audits/list", ItemsExpr: "it.data.content",
+		Paging: &spec.PagingSpec{
+			PagingStrategy: spec.PagingStrategyPageIndex, PageIndexParam: "pageIndex", PageSizeParam: "pageSize",
+			PageSizeDefault: 20, PageSizeMax: 100, TotalExpr: "it.data.totalItems", Countable: true,
+		},
+	}
+	fetch := func(count bool) (*cmdctx.PageResult, error) {
+		ctx := newAgentCtx(map[string]any{}, srv.URL)
+		ctx.PagingFlags.Count = count
+		return importHistoryFetch(ctx, ep, 0, 20, nil)
+	}
+
+	page, err := fetch(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != len(content) {
+		t.Fatalf("got %d items, want %d", len(page.Items), len(content))
+	}
+	for i, item := range page.Items {
+		row, isRow := item.(map[string]any)
+		if !isRow {
+			continue
+		}
+		id, _ := row["auditId"].(string)
+		summary, has := row["summary"].(map[string]any)
+		switch {
+		case strings.HasPrefix(id, "ok"):
+			if !has || summary["applications"] != 3 || summary["clusters"] != 1 {
+				t.Errorf("row %d (%s) summary = %v, want applications 3 and clusters 1", i, id, row["summary"])
+			}
+		case has:
+			t.Errorf("row %d (%q) must have no summary, got %v", i, id, summary)
+		}
+	}
+	if got, want := int(yamlCalls.Load()), rows+3; got != want {
+		t.Errorf("audit yaml requests = %d, want %d (rows without an audit id or not a map are skipped)", got, want)
+	}
+	if askedFor[""] {
+		t.Error("a row without an audit id must not be looked up")
+	}
+	if max := maxInFlight.Load(); max < 2 || max > importHistoryConcurrency {
+		t.Errorf("max concurrent audit requests = %d, want between 2 and %d", max, importHistoryConcurrency)
+	}
+
+	yamlCalls.Store(0)
+	if _, err := fetch(true); err != nil {
+		t.Fatal(err)
+	}
+	if yamlCalls.Load() != 0 {
+		t.Errorf("--count made %d audit yaml requests, want 0", yamlCalls.Load())
 	}
 }

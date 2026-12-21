@@ -382,6 +382,9 @@ func TestGetGitopsMetricsReport(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			local := time.Local
+			time.Local = time.FixedZone("IST", 5*3600+1800)
+			t.Cleanup(func() { time.Local = local })
 			var paths []string
 			queries := map[string]url.Values{}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -406,9 +409,6 @@ func TestGetGitopsMetricsReport(t *testing.T) {
 			maps.Copy(flags, rangeFlags)
 			maps.Copy(flags, tc.flags)
 			ctx := newAgentCtx(flags, srv.URL)
-			local := time.Local
-			time.Local = time.FixedZone("IST", 5*3600+1800)
-			t.Cleanup(func() { time.Local = local })
 			ctx.FormatFlags = cmdctx.FormatFlags{Format: "json", OutFile: filepath.Join(t.TempDir(), "out.json")}
 
 			err := getGitopsMetricsReport(ctx)
