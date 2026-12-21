@@ -60,6 +60,14 @@ func TestMetricsReportRange(t *testing.T) {
 		{name: "conflicting", flags: map[string]any{"last": "1h", "start-time": "2026-12-17T01:00:00Z", "end-time": "2026-12-17T02:00:00Z"}, wantErr: "cannot be combined"},
 		{name: "incomplete explicit", flags: map[string]any{"start-time": "2026-12-17T01:00:00Z"}, wantErr: "given together"},
 		{name: "inverted explicit", flags: map[string]any{"start-time": "2026-12-17T02:00:00Z", "end-time": "2026-12-17T01:00:00Z"}, wantErr: "after"},
+		{name: "only end-time", flags: map[string]any{"end-time": "2026-12-17T02:00:00Z"}, wantErr: "given together"},
+		{name: "bad start format", flags: map[string]any{"start-time": "2026-12-17", "end-time": "2026-12-17T02:00:00Z"}, wantErr: "RFC3339"},
+		{name: "bad end format", flags: map[string]any{"start-time": "2026-12-17T01:00:00Z", "end-time": "tomorrow"}, wantErr: "RFC3339"},
+		{name: "explicit exactly 14 days", flags: map[string]any{"start-time": "2026-12-01T00:00:00Z", "end-time": "2026-12-15T00:00:00Z"}, wantStart: "2026-12-01T00:00:00Z", wantEnd: "2026-12-15T00:00:00Z"},
+		{name: "explicit over 14 days", flags: map[string]any{"start-time": "2026-12-01T00:00:00Z", "end-time": "2026-12-15T00:00:01Z"}, wantErr: "14 days"},
+		{name: "explicit empty range", flags: map[string]any{"start-time": "2026-12-17T01:00:00Z", "end-time": "2026-12-17T01:00:00Z"}, wantStart: "2026-12-17T01:00:00Z", wantEnd: "2026-12-17T01:00:00Z"},
+		{name: "explicit with offset is returned in UTC", flags: map[string]any{"start-time": "2026-12-17T06:30:00+05:30", "end-time": "2026-12-17T08:30:00+05:30"}, wantStart: "2026-12-17T01:00:00Z", wantEnd: "2026-12-17T03:00:00Z"},
+		{name: "fractional last", flags: map[string]any{"last": "90m"}, wantStart: "2026-12-17T10:30:00Z", wantEnd: "2026-12-17T12:00:00Z"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -73,6 +81,9 @@ func TestMetricsReportRange(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if start.Location() != time.UTC || end.Location() != time.UTC {
+				t.Errorf("range must be in UTC, got %s and %s", start.Location(), end.Location())
 			}
 			if got := start.Format(time.RFC3339); got != tt.wantStart {
 				t.Errorf("start = %s, want %s", got, tt.wantStart)

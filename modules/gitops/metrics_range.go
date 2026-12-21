@@ -66,7 +66,7 @@ func metricsReportRange(ctx *cmdctx.Ctx, now time.Time) (time.Time, time.Time, e
 		}
 		d, err := time.ParseDuration(last)
 		if err != nil || d <= 0 {
-			return time.Time{}, time.Time{}, fmt.Errorf("--last %q must be a positive duration, e.g. 30m or 24h", last)
+			return time.Time{}, time.Time{}, fmt.Errorf("--last %q must be a positive duration in minutes or hours, e.g. 30m, 24h or 168h for 7 days", last)
 		}
 		if d > metricsMaxRange {
 			return time.Time{}, time.Time{}, fmt.Errorf("--last is over 14 days (the metrics retention window); use a shorter range")
@@ -87,5 +87,5 @@ func metricsReportRange(ctx *cmdctx.Ctx, now time.Time) (time.Time, time.Time, e
 	if err := validateMetricsRange(start, end); err != nil {
 		return time.Time{}, time.Time{}, err
 	}
-	return start, end, nil
+	return start.UTC(), end.UTC(), nil
 }
