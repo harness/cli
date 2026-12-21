@@ -5,16 +5,11 @@ package waituntil
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"time"
 
 	covclient "github.com/harness/cli/v3/modules/ci/coverage/client"
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
-	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/hlog"
 )
@@ -34,60 +29,6 @@ type waitUntilFlags struct {
 	patchGte    float64
 	timeout     string
 	interval    string
-}
-
-type patchSummary struct {
-	Lines    int64   `json:"lines"`
-	Hits     int64   `json:"hits"`
-	Coverage float64 `json:"coverage"`
-}
-
-type reportSummary struct {
-	Lines        int64         `json:"lines"`
-	Hits         int64         `json:"hits"`
-	Coverage     float64       `json:"coverage"`
-	ReportCount  int           `json:"report_count"`
-	Patch        *patchSummary `json:"patch"`
-	PatchCounted bool          `json:"patch_counted,omitempty"`
-}
-
-type statusResponse struct {
-	State   string         `json:"state"`
-	Summary *reportSummary `json:"summary"`
-}
-
-type treeResponse struct {
-	Summary *reportSummary `json:"summary"`
-}
-
-// hTTPError carries the status code of a non-2xx coverage-service
-// response, so the polling loop can tell a 404 (fall back to the tree
-// endpoint) from any other 4xx (fail fast, do not keep polling).
-type hTTPError struct {
-	StatusCode int
-	Body       string
-}
-
-func (e *hTTPError) Error() string {
-	return fmt.Sprintf("HTTP %d: %s", e.StatusCode, e.Body)
-}
-
-func (e *hTTPError) IsNotFound() bool {
-	return e.StatusCode == http.StatusNotFound
-}
-
-// IsClientError reports a 4xx that polling should not retry. 429 is excluded so
-// a rate limit is retried by the poll loop instead of failing the step.
-func (e *hTTPError) IsClientError() bool {
-	return e.StatusCode >= 400 && e.StatusCode < 500 && e.StatusCode != http.StatusTooManyRequests
-}
-
-func statusPath(accountID, executionID string) string {
-	return fmt.Sprintf(covclient.APIPrefix+"/accounts/%s/executions/%s/status", accountID, executionID)
-}
-
-func treePath(accountID, executionID string) string {
-	return fmt.Sprintf(covclient.APIPrefix+"/accounts/%s/executions/%s/tree/", accountID, executionID)
 }
 
 // waitUntil polls the coverage service until all reports for the
@@ -139,7 +80,7 @@ func waitUntil(ctx *cmdctx.Ctx, f waitUntilFlags) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	var lastSummary *reportSummary
+	var lastSummary *covclient.ReportSummary
 	for {
 		select {
 		case <-timeoutContext.Done():
@@ -150,8 +91,7 @@ func waitUntil(ctx *cmdctx.Ctx, f waitUntilFlags) error {
 		case <-ticker.C:
 			summary, complete, err := getSummary(&waitCtx, f, accountID, executionID)
 			if err != nil {
-				var httpErr *hTTPError
-				if errors.As(err, &httpErr) && httpErr.IsClientError() {
+				if covclient.IsClientError(err) {
 					return err
 				}
 				hlog.Warn("failed to get coverage, retrying", "err", err)
@@ -197,18 +137,15 @@ func parseWaitDuration(raw string, def time.Duration, flagName string) (time.Dur
 // use (the tree endpoint computes patch coverage, status does not always).
 func getSummary(
 	ctx *cmdctx.Ctx, f waitUntilFlags, accountID, executionID string,
-) (*reportSummary, bool, error) {
-	statusResp, err := fetchStatus(ctx, accountID, executionID)
+) (*covclient.ReportSummary, bool, error) {
+	statusResp, err := covclient.ExecutionStatus(ctx, accountID, executionID)
 	if err == nil {
-		if statusResp == nil {
-			return nil, false, nil
-		}
-		complete := statusResp.State == "complete"
+		complete := statusResp.IsComplete()
 		summary := statusResp.Summary
 		patchRequired := f.patchGt > 0 || f.patchGte > 0
 		if patchRequired && summary != nil && summary.Patch == nil {
 			hlog.Debug("status endpoint returned no patch data, falling back to tree endpoint")
-			treeSummary, treeErr := fetchTree(ctx, accountID, executionID)
+			treeSummary, treeErr := covclient.ExecutionTree(ctx, accountID, executionID)
 			if treeErr != nil {
 				return nil, complete, fmt.Errorf("tree endpoint failed: %w", treeErr)
 			}
@@ -217,10 +154,9 @@ func getSummary(
 		return summary, complete, nil
 	}
 
-	var httpErr *hTTPError
-	if errors.As(err, &httpErr) && httpErr.IsNotFound() {
+	if covclient.IsNotFound(err) {
 		hlog.Debug("status endpoint not available, falling back to tree endpoint")
-		summary, treeErr := fetchTree(ctx, accountID, executionID)
+		summary, treeErr := covclient.ExecutionTree(ctx, accountID, executionID)
 		if treeErr != nil {
 			return nil, false, fmt.Errorf("tree endpoint failed: %w", treeErr)
 		}
@@ -229,59 +165,7 @@ func getSummary(
 	return nil, false, fmt.Errorf("status endpoint failed: %w", err)
 }
 
-func fetchStatus(ctx *cmdctx.Ctx, accountID, executionID string) (*statusResponse, error) {
-	body, err := doWaitRequest(ctx, accountID, statusPath(accountID, executionID))
-	if err != nil {
-		return nil, err
-	}
-	var status statusResponse
-	if err := json.Unmarshal(body, &status); err != nil {
-		return nil, fmt.Errorf("decoding coverage status response: %w", err)
-	}
-	return &status, nil
-}
-
-func fetchTree(ctx *cmdctx.Ctx, accountID, executionID string) (*reportSummary, error) {
-	body, err := doWaitRequest(ctx, accountID, treePath(accountID, executionID))
-	if err != nil {
-		return nil, err
-	}
-	var tree treeResponse
-	if err := json.Unmarshal(body, &tree); err != nil {
-		return nil, fmt.Errorf("decoding coverage tree response: %w", err)
-	}
-	return tree.Summary, nil
-}
-
-// doWaitRequest is shared by the status and tree GETs: both need the
-// raw status code (via DoRaw) to distinguish a 404 from other errors, which
-// client.Client's DoRequest does not expose.
-func doWaitRequest(ctx *cmdctx.Ctx, accountID, path string) ([]byte, error) {
-	resp, err := client.New(ctx).DoRaw(client.Request{
-		Method: "GET",
-		Path:   path,
-		QueryParams: map[string]string{
-			"routingId": accountID,
-			"accountId": accountID,
-		},
-		NoAccountID: true,
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("reading coverage response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, &hTTPError{StatusCode: resp.StatusCode, Body: string(body)}
-	}
-	return body, nil
-}
-
-func evaluateThresholds(f waitUntilFlags, summary *reportSummary) error {
+func evaluateThresholds(f waitUntilFlags, summary *covclient.ReportSummary) error {
 	if summary == nil {
 		return fmt.Errorf("no coverage data available")
 	}
@@ -319,7 +203,7 @@ func evaluateThresholds(f waitUntilFlags, summary *reportSummary) error {
 // patchThresholdFailures reports patch-gate failures. A counted diff with no
 // coverable lines is skipped. A zero-line patch whose diff was never applied
 // fails, so a missing diff cannot pass the gate.
-func patchThresholdFailures(f waitUntilFlags, summary *reportSummary) []string {
+func patchThresholdFailures(f waitUntilFlags, summary *covclient.ReportSummary) []string {
 	if summary.Patch == nil {
 		hlog.Info("no patch coverage data available, skipping patch threshold check")
 		return nil

@@ -378,6 +378,9 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 		return nil, err
 	}
 	for _, f := range cs.Flags {
+		if vals := cmdctx.GetStringSlice(ctx.FlagValues, f.Name); f.IsMulti && !f.IsArray && len(vals) > 1 && slices.Contains(vals, "") {
+			return nil, fmt.Errorf("--%s must not contain empty values", f.Name)
+		}
 		if !f.Required {
 			continue
 		}
@@ -562,11 +565,12 @@ func validateIdParts(cs *spec.CommandSpec, vspec VerbSpec, ctx *cmdctx.Ctx) erro
 	if val == "" || cs.IdAllowSlash {
 		return nil
 	}
-	allowed := max(cs.IdParts-1, 0)
-	if got := strings.Count(val, "/"); got > allowed {
-		if cs.IdParts > 1 {
-			return fmt.Errorf("expected %s with exactly %d parts separated by '/', got %q", label, cs.IdParts, val)
+	if cs.IdParts > 1 {
+		parts := strings.Split(val, "/")
+		if len(parts) != cs.IdParts || slices.Contains(parts, "") {
+			return fmt.Errorf("expected %s with exactly %d non-empty parts separated by '/', got %q", label, cs.IdParts, val)
 		}
+	} else if strings.Contains(val, "/") {
 		return fmt.Errorf("%s %s: %s must not contain '/' (got %q)", cs.Verb, cs.Noun, label, val)
 	}
 	if cs.IdParts > 1 {

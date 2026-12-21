@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -82,6 +84,70 @@ index 0000000..1111111 100644
 	}
 	if len(result["foo.go"]) != len(want) {
 		t.Errorf("foo.go changed lines = %v, want %v", result["foo.go"], want)
+	}
+}
+
+func TestCoverageParseDiff_Cases(t *testing.T) {
+	tests := []struct {
+		name    string
+		diff    string
+		want    map[string]map[uint32]bool
+		wantErr bool
+	}{
+		{
+			name: "deleted file has no entry",
+			diff: "diff --git a/old.go b/old.go\ndeleted file mode 100644\n--- a/old.go\n+++ /dev/null\n" +
+				"@@ -1,2 +0,0 @@\n-a\n-b\n",
+			want: map[string]map[uint32]bool{},
+		},
+		{
+			name: "added line starting with ++ stays in its file",
+			diff: "diff --git a/foo.go b/foo.go\n--- a/foo.go\n+++ b/foo.go\n@@ -1,0 +2,2 @@\n+++ x\n+y\n",
+			want: map[string]map[uint32]bool{"foo.go": {2: true, 3: true}},
+		},
+		{
+			name: "pure deletion marks no lines",
+			diff: "diff --git a/foo.go b/foo.go\n--- a/foo.go\n+++ b/foo.go\n@@ -4,2 +3,0 @@\n-a\n-b\n",
+			want: map[string]map[uint32]bool{"foo.go": {}},
+		},
+		{
+			name: "path with a space has its trailing tab dropped",
+			diff: "diff --git a/my file.go b/my file.go\n--- a/my file.go\t\n+++ b/my file.go\t\n@@ -1 +1 @@\n-a\n+b\n",
+			want: map[string]map[uint32]bool{"my file.go": {1: true}},
+		},
+		{
+			name: "quoted path is unquoted",
+			diff: "diff --git \"a/caf\\303\\251.go\" \"b/caf\\303\\251.go\"\n--- \"a/caf\\303\\251.go\"\n" +
+				"+++ \"b/caf\\303\\251.go\"\n@@ -1 +1 @@\n-a\n+b\n",
+			want: map[string]map[uint32]bool{"café.go": {1: true}},
+		},
+		{
+			name:    "malformed new range",
+			diff:    "diff --git a/foo.go b/foo.go\n--- a/foo.go\n+++ b/foo.go\n@@ -1 +x,2 @@\n+a\n",
+			wantErr: true,
+		},
+		{
+			name:    "missing new range",
+			diff:    "diff --git a/foo.go b/foo.go\n--- a/foo.go\n+++ b/foo.go\n@@ -1 @@\n+a\n",
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseDiff(tt.diff)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("parseDiff() = %v, want error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseDiff() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("parseDiff() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -179,6 +245,71 @@ func TestCoverageChangedLines_AgainstRealRepo(t *testing.T) {
 	if !result["foo.go"][5] {
 		t.Fatalf("result = %v, want foo.go line 5 (func B) marked changed", result)
 	}
+}
+
+// The repo's own config overrides the TestMain isolation, the way a user's config would.
+func TestCoverageChangedLines_IgnoresUserDiffConfig(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-b", "main")
+	for _, kv := range [][2]string{
+		{"color.ui", "always"},
+		{"diff.noprefix", "true"},
+		{"diff.relative", "true"},
+		{"diff.external", "false"},
+		{"core.quotePath", "true"},
+	} {
+		runGit(t, dir, "config", kv[0], kv[1])
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{"top.go", "my file.go", "café.go"}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-m", "base")
+	baseSHA := strings.TrimSpace(runGit(t, dir, "rev-parse", "HEAD"))
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("a\nb\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, dir, "commit", "-am", "add b")
+	// diff.relative only drops files outside the working directory.
+	t.Chdir(filepath.Join(dir, "sub"))
+
+	got, err := ChangedLines(baseSHA, "HEAD")
+	if err != nil {
+		t.Fatalf("ChangedLines() error = %v", err)
+	}
+	want := map[string]map[uint32]bool{}
+	for _, name := range files {
+		want[name] = map[uint32]bool{2: true}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ChangedLines() = %v, want %v", got, want)
+	}
+}
+
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
+		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
 }
 
 func trimNewline(b []byte) []byte {

@@ -133,8 +133,16 @@ func TestCoverageLcovParser_Parse_ScannerErrorIsSurfaced(t *testing.T) {
 	}
 }
 
+func TestCoverageLcovParser_SkipsLinesBelowOne(t *testing.T) {
+	input := "SF:a.go\nDA:0,1\nDA:-1,1\nDA:2,1\nend_of_record\n"
+	records := collectCoverageLcov(t, input)
+	if len(records) != 1 || records[0].LineNumber != 2 {
+		t.Fatalf("records = %+v, want only line 2", records)
+	}
+}
+
 func TestCoverageParseLcovLineData_InvalidFormat(t *testing.T) {
-	cases := []string{"42", "42,5,6", "", "abc,5", "42,abc"}
+	cases := []string{"42", "42,5,abc,7", "", "abc,5", "42,abc", "4294967296,1"}
 	for _, c := range cases {
 		if _, _, err := parseLcovLineData(c); err == nil {
 			t.Errorf("parseLcovLineData(%q) = nil error, want error", c)
@@ -142,10 +150,24 @@ func TestCoverageParseLcovLineData_InvalidFormat(t *testing.T) {
 	}
 }
 
-func TestCoverageParseLcovLineData_LargeNumbers(t *testing.T) {
-	ln, count, err := parseLcovLineData("1000000,999999")
-	if err != nil || ln != 1000000 || count != 999999 {
-		t.Fatalf("parseLcovLineData large numbers = (%d, %d, %v)", ln, count, err)
+func TestCoverageParseLcovLineData_Valid(t *testing.T) {
+	tests := []struct {
+		data      string
+		wantLine  uint32
+		wantCount int
+	}{
+		{data: "42,5", wantLine: 42, wantCount: 5},
+		{data: "42,0,PKs1XyXUnl5bGdm6dYFUjA", wantLine: 42, wantCount: 0},
+		{data: "1000000,999999", wantLine: 1000000, wantCount: 999999},
+		{data: "0,1", wantLine: 0, wantCount: 1},
+		{data: "-1,1", wantLine: 0, wantCount: 1},
+	}
+	for _, tt := range tests {
+		ln, count, err := parseLcovLineData(tt.data)
+		if err != nil || ln != tt.wantLine || count != tt.wantCount {
+			t.Errorf("parseLcovLineData(%q) = (%d, %d, %v), want (%d, %d, nil)",
+				tt.data, ln, count, err, tt.wantLine, tt.wantCount)
+		}
 	}
 }
 

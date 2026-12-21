@@ -4,6 +4,8 @@
 package format
 
 import (
+	"fmt"
+
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
 	"github.com/harness/cli/v3/pkg/hlog"
 )
@@ -13,11 +15,18 @@ type changedLineIndex struct {
 	lines map[string]map[uint32]bool
 }
 
-// loadChangedLineIndex returns repository-relative changed lines.
+// loadChangedLineIndex returns repository-relative changed lines, from
+// WithChangedLines when set, else from git for WithDiff.
 // A missing base is not an error; callers that require a diff for --patch
 // check for a nil index. A git failure is returned so --patch can fail closed.
 func loadChangedLineIndex(options *writeOptions) (*changedLineIndex, error) {
-	if options == nil || options.baseRev == "" {
+	if options == nil {
+		return nil, nil
+	}
+	if options.changedLines != nil {
+		return options.changedLines, nil
+	}
+	if options.baseRev == "" {
 		return nil, nil
 	}
 
@@ -40,12 +49,20 @@ func loadChangedLineIndex(options *writeOptions) (*changedLineIndex, error) {
 	return &changedLineIndex{lines: diffLines}, nil
 }
 
-// linesFor returns changed line numbers for filePath, or false if the file is not in the diff.
-func (d *changedLineIndex) linesFor(filePath string) (map[uint32]bool, bool) {
-	if d == nil || d.lines == nil {
-		return nil, false
+// loadWriteDiff loads the changed lines for Write. Without --patch a git
+// failure only turns diff tracking off. With --patch a missing or failed diff
+// is an error, so a green upload cannot mean the patch diff was left out.
+func loadWriteDiff(options *writeOptions) (*changedLineIndex, error) {
+	diff, err := loadChangedLineIndex(options)
+	if err != nil {
+		if options.patch {
+			return nil, fmt.Errorf("failed to compute patch diff: %w", err)
+		}
+		hlog.Warn("failed to get diff lines, continuing without diff tracking", "err", err)
+		diff = nil
 	}
-
-	fileLines, exists := d.lines[filePath]
-	return fileLines, exists
+	if options.patch && diff == nil {
+		return nil, fmt.Errorf("patch coverage requires a diff base")
+	}
+	return diff, nil
 }

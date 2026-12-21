@@ -19,8 +19,9 @@ const (
 	LineCovered
 )
 
-// LineRecord is one row of per-line coverage emitted by a Parser.
-// It is also the schema of the parquet wire format sent to the coverage service.
+// LineRecord is one row of per-line coverage emitted by a Parser. Its parquet
+// tags are the old line upload schema, which Write no longer emits. Write does
+// not set Diff; the changed lines go to the server as EncodeResult.DiffByFile.
 type LineRecord struct {
 	RepoRef    string   `parquet:"repo_ref,dict"`
 	FilePath   string   `parquet:"file_path,dict"`
@@ -32,8 +33,9 @@ type LineRecord struct {
 	PathCandidates []string `parquet:"-"`
 }
 
-// UnitCoverageRecord is one row of per-test coverage: the lines a single
-// coverage key (test) hit in one source file. It is the schema of the
+// UnitCoverageRecord is one row of coverage for one source file: per test
+// for TI runner reports, with the test's coverage key as UnitKey, and per file
+// with an empty UnitKey for every other format. It is the schema of the
 // parquet-bitmap wire format and must match the coverage service.
 type UnitCoverageRecord struct {
 	RepoRef         string   `parquet:"repo_ref,dict"`

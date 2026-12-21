@@ -57,6 +57,7 @@ don't add `uninstall` to a spec file on the strength of this doc.
 | `push` | Upload raw file bytes to Harness; the CLI sends them as an opaque payload. | implemented |
 | `pull` | Download stored content to the local filesystem (artifacts, repositories, PR branches). | implemented |
 | `install` | Place a binary or component into local state. | implemented |
+| `serve` | Run a Harness component as a long-lived local server in the foreground. | implemented (mcp only) |
 | `configure` | Write durable local config pointing a third-party client at Harness. | implemented (registry only) |
 | `convert` | Translate one representation into another. **Takes a noun pair.** Both endpoints documents. | proposed |
 | `migrate` | Move a resource between two endpoints, at least one of them live. **Takes a noun pair.** | implemented |
@@ -196,6 +197,22 @@ Touches the local machine, not a Harness account.
 The id slot is deliberately loose: a name, a tarball URL, a local tarball, a local binary
 path. That looseness is the reason `--uninstall` cannot be a flag on it — uninstall accepts
 only one of those forms, so the flag would silently redefine the positional.
+
+## `serve`
+
+Run a Harness component as a long-lived local server in the foreground, with the active
+profile's credentials passed to it. Touches no Harness state itself; the process stays up until
+its client disconnects or it is signalled. The first occupant is `serve mcp`, which runs the
+server installed by `install mcp` over stdio so an MCP client can launch it without a token in
+its own config.
+
+The boundary against `execute`: `execute` initiates work that yields a run or result;
+`serve` yields neither, it just stays up. The boundary against [`wrap`](#wrap): `serve` is a
+noun-addressed Harness component with its own auth handling, while `wrap` is an env translator
+for an arbitrary third-party tool.
+
+A server speaking a protocol on stdout (as MCP does) must not have the CLI's own output mixed
+into it: everything the command says before handing over goes to stderr or the error return.
 
 ## `configure`
 
