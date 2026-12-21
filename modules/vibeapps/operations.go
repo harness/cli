@@ -24,7 +24,6 @@ const (
 	getVibeappDeploymentWorkflowID    = "get_vibeapp_deployment"
 	decideVibeappOnboardingWorkflowID = "decide_vibeapp_onboarding"
 	decideVibeappDeploymentWorkflowID = "decide_vibeapp_deployment"
-	deploymentFallbackNoticeKey       = "_vibeapp_deployment_fallback_notice"
 )
 
 type vibePageFetchFn func(*cmdctx.Ctx, *spec.EndpointSpec, int, int, any) (*cmdctx.PageResult, error)
@@ -45,10 +44,7 @@ func fetchVibeDeployments(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wan
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusMethodNotAllowed {
 		return nil, decodeVibeError(err)
 	}
-	if !cmdctx.GetBool(ctx.FlagValues, deploymentFallbackNoticeKey) {
-		fmt.Fprintln(noticeOut, "Deployments list is unavailable (HTTP 405); showing version-derived onboarding and deployment rows.")
-		ctx.FlagValues[deploymentFallbackNoticeKey] = true
-	}
+	fmt.Fprintln(noticeOut, "Deployments list is unavailable (HTTP 405); showing version-derived onboarding and deployment rows.")
 
 	fallback := vibeDeploymentVersionsEndpoint(ctx, ep)
 	kinds := vibeDeploymentKindSet(cmdctx.GetStringSlice(ctx.FlagValues, "kind"))
@@ -276,7 +272,17 @@ func getVibeappDeploymentWorkflow(ctx *cmdctx.Ctx) error {
 	}, item)
 }
 
+type vibeRunDecisionResult struct {
+	*vibeRunFollowResult
+	Decision string `json:"decision"`
+	Gate     string `json:"gate"`
+}
+
 func decideVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, decision string) error {
+	return decideVibeRunWithWriters(ctx, owner, decision, os.Stdout, os.Stderr)
+}
+
+func decideVibeRunWithWriters(ctx *cmdctx.Ctx, owner vibeRunOwner, decision string, out, errOut io.Writer) error {
 	gate := cmdctx.GetString(ctx.FlagValues, "gate")
 	if gate != "publish" && gate != "security" {
 		return fmt.Errorf("invalid --gate %q: use publish or security", gate)
@@ -297,8 +303,15 @@ func decideVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, decision string) error {
 		}
 		return decodeVibeError(err)
 	}
-	fmt.Printf("%s recorded for %s %s at the %s gate.\n", decision, owner, runID, gate)
-	return followVibeRun(ctx, owner, appID, runID, followVibeRunOptions{
-		Wait: cmdctx.GetBool(ctx.FlagValues, "wait"), afterGate: gate,
-	})
+	opts := followVibeRunOptions{
+		Wait: cmdctx.GetBool(ctx.FlagValues, "wait"), afterGate: gate, Out: out, ErrOut: errOut,
+	}
+	if ctx.FormatFlags.Format == "json" {
+		opts.resultFn = func(result *vibeRunFollowResult) error {
+			return writeVibeJSON(out, &vibeRunDecisionResult{vibeRunFollowResult: result, Decision: decision, Gate: gate})
+		}
+	} else {
+		fmt.Fprintf(out, "%s recorded for %s %s at the %s gate.\n", decision, owner, runID, gate)
+	}
+	return followVibeRun(ctx, owner, appID, runID, opts)
 }
