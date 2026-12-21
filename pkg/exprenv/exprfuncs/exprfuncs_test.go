@@ -140,6 +140,31 @@ func TestBase64DecodeAlphabets(t *testing.T) {
 	}
 }
 
+func TestOmitNilKeepsFalsyValuesAndLeavesInputAlone(t *testing.T) {
+	in := map[string]any{
+		"false": false, "zero": 0, "empty": "", "list": []any{}, "map": map[string]any{},
+		"nested": map[string]any{"inner": nil}, "gone": nil,
+	}
+	got, _ := OmitNil(in).(map[string]any)
+	if len(got) != 6 {
+		t.Fatalf("got %v, want all keys but gone", got)
+	}
+	for _, k := range []string{"false", "zero", "empty", "list", "map", "nested"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("key %q was dropped", k)
+		}
+	}
+	if inner := got["nested"].(map[string]any); len(inner) != 1 {
+		t.Errorf("nil values below the top level must stay: %v", inner)
+	}
+	if _, ok := in["gone"]; !ok || len(in) != 7 {
+		t.Errorf("the input map was modified: %v", in)
+	}
+	if OmitNil(nil) != nil || OmitNil(map[string]any{}) != nil {
+		t.Error("a nil or empty map must give nil")
+	}
+}
+
 func TestOmitNil(t *testing.T) {
 	if got := OmitNil(map[string]any{"a": nil, "b": nil}); got != nil {
 		t.Errorf("all-nil map: got %v, want nil", got)
