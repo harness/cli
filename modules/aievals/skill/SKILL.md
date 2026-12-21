@@ -28,10 +28,10 @@ If the user approves archive upload, use the prompt header's `harness auth login
 
 `onboard-stage` also accepts legacy candidate files and the legacy flags `--agent`, `--endpoint`, `--method`, `--request-field`, `--request-fields`, `--response-path`, `--auth-header`, `--auth-env`, `--input-text`, and `--expected`. Legacy flags override legacy file fields and cannot be combined with an onboarding/v1 file. Header and environment-variable flags contain names only, never secret values.
 
-- `ai-evals onboard-run --agent <agent-id> --root "<repository>/.harness/evals" [--environment local|<live-name>] [--env NAME]` runs a staged agent. Repeat `--env NAME` for each approved application variable. Harness credentials and unselected application variables are not exposed to the target run.
-- `ai-evals onboard-upload --root "<repository>/.harness/evals"` validates and uploads the selected root without following redirects, then prints Agent and Eval links. Git sync is not applied by the upload.
+- `ai-evals onboard-run --agent <agent-id> --root "<repository>/.harness/evals" [--environment local|<live-name>] [--env NAME]` runs the dataset test of a staged agent, even when its Evaluation also declares a `monitor`. It does not run the monitor. Repeat `--env NAME` for each approved application variable. Harness credentials and unselected application variables are not exposed to the target run.
+- `ai-evals onboard-upload --root "<repository>/.harness/evals"` validates the selected root and prints Agent and Eval links without following redirects. For a native Harness Code repository in the selected account, organization, and project, it registers the agent YAML from the pushed branch, not the local working copy. Otherwise it uploads a managed archive; archive import does not support monitors.
 
-Metric selections go in the candidate file's `metrics` list. Each selection has an SDK `kind`, optional numeric `threshold`, optional unique `score_name`, constructor `options`, and optional `config`. Use `config.metadata` for non-secret provider/model settings and `config.criteria` for judge criteria. An LLM selection can also carry top-level `llm_config` with `connector_ref` and optional `model`; the stager emits this as the proto `llmConfig` used for hosted connector resolution. Never put keys or credentials in metric options, config, or `llm_config`. The stager derives metric type and dimension from the SDK catalog and checks construction without calling providers. This does not verify credentials, provider connectivity, connector resolution, or dataset suitability.
+Metric selections go in the candidate file's `metrics` list. Each selection has an SDK `kind`, optional numeric `threshold`, optional unique `score_name`, constructor `options`, and optional `config`. Use `config.metadata` for non-secret provider/model settings and `config.criteria` for judge criteria. An LLM selection can also carry top-level `llm_config` with `connector_ref` and optional `model`; the stager emits this as the proto `llmConfig` used for hosted connector resolution. Never put keys or credentials in metric options, config, or `llm_config`. The stager derives the metric type from the SDK catalog and checks construction without calling providers. This does not verify credentials, provider connectivity, connector resolution, or dataset suitability.
 
 Cases preserve D2 JSON shapes for `input`, `expected`, `expected_output`, and `precomputed_output`: each may be a scalar, list, object, or null. They can also carry `context`, `expected_tools`, `expected_tool_calls`, `tags`, and `metadata`; these are preserved in JSONL. Use `cases` instead of `input_text`/`expected` when a metric needs these fields or there is more than one case. A dataset field is useful only if the runner maps it to the SDK field the metric reads; check that mapping before recommending trace, conversation, or telemetry metrics.
 
@@ -63,7 +63,7 @@ Example candidate file, illustrating the `onboarding/v1` shape only. Replace the
 }
 ```
 
-The tree the command writes is `.harness/evals/agents/<identifier>/agent.yaml`, `.harness/evals/datasets/<identifier>.jsonl`, and `.harness/evals/metric-sets/<identifier>.yaml`. The candidate JSON above is staging input, not the generated agent schema. The generated agent file uses `apiVersion: harness.ai.evals.config/v1alpha1`, `kind: AgentEvaluationConfiguration`, `agent.request`/`agent.response`, `evals[].metricSets`, `evals[].test.dataset.itemsPath`, and `suites[].acceptance`. Dataset and metric-set references are relative to the agent file, normally `../../datasets/<identifier>.jsonl` and `../../metric-sets/<identifier>.yaml`. The metric-set file contains inline `metrics`, each with `identifier`, `name`, a full proto `type` such as `METRIC_TYPE_HEURISTIC`, `config.kind`, options, and threshold. Separate `target.query_params` cannot be represented by this proto; put fixed parameters in the confirmed environment URL instead of silently dropping them. Include every user-selected metric, its options, threshold, and score name in the candidate. A missing or empty metrics list is rejected rather than defaulting to exact match. If `onboard-stage` reports that a destination differs and was left unchanged, show that message and ask how to proceed. Do not overwrite the file by hand, delete existing files, or promise that re-staging will replace a non-identical tree.
+The tree the command writes is `.harness/evals/agents/<identifier>/agent.yaml`, `.harness/evals/datasets/<identifier>.jsonl`, and `.harness/evals/metric-sets/<identifier>.yaml`. The candidate JSON above is staging input, not the generated agent schema. The generated agent file uses `kind: AgentEvaluationConfiguration`, `agent.request`/`agent.response`, `evals[].metricSets`, `evals[].test.dataset.itemsPath`, and `suites[].acceptance`. The mixed-mode runner stages `apiVersion: ai.harness.io/v1alpha1`; the dataset-only pin stages `harness.ai.evals.config/v1alpha1`. Dataset and metric-set references are relative to the agent file, normally `../../datasets/<identifier>.jsonl` and `../../metric-sets/<identifier>.yaml`. The metric-set file contains inline `metrics`, each with `identifier`, `name`, a full proto `type` such as `METRIC_TYPE_HEURISTIC`, `config.kind`, options, and threshold. Separate `target.query_params` cannot be represented by this proto; put fixed parameters in the confirmed environment URL instead of silently dropping them. Include every user-selected metric, its options, threshold, and score name in the candidate. A missing or empty metrics list is rejected rather than defaulting to exact match. If `onboard-stage` reports that a destination differs and was left unchanged, show that message and ask how to proceed. Do not overwrite the file by hand, delete existing files, or promise that re-staging will replace a non-identical tree.
 
 ## Runner setup
 
@@ -78,6 +78,8 @@ harness install module aievals
 
 If `ai-evals onboard-metrics` fails because the runner is missing or has the wrong version, show the failure and ask before installing the pinned runner. Do not silently upgrade or install a second SDK.
 
+The install command below pins `ai-evals-runner` 0.7.18 for dataset-only onboarding. For mixed test/monitor onboarding, replace that pin with `ai-evals-runner==0.7.20` once it is published and confirm the linked-monitor backend is deployed to the selected environment. If either prerequisite is unavailable, stop before registration. Updating the unified CLI alone does not update the runner or the backend.
+
 The pinned runner and its Harness SDK are not published to public PyPI. They are published to Harness's private `harness-pip-internal` HAR registry. Use this exact [Harness `harness-pip-internal` simple index](https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/) for runner installation; do not substitute public PyPI or guess a `pkg.harness.io` URL. The registry requires read credentials: have the user configure them for `harness0.harness.io` in `.netrc` or uv's supported keyring provider, outside the repository and chat. Never put credentials in the index URL or command arguments, and never print environment-variable values.
 
 ```bash
@@ -88,7 +90,7 @@ export PATH="$HOME/.harness/aievals-runner/bin:$PATH"
 
 If HAR returns 401 or 403, treat that as missing or insufficient registry authentication, not as a missing package. Stop and ask the user to fix the local HAR credential configuration; do not retry against public PyPI.
 
-A local or live target run does not need a Harness login. Authenticate only when importing an archive, then use the process-scoped `harness auth fields` assignments shown with the upload command. Do not paste tokens into chat or write them into the repository.
+A local or live target run does not need a Harness login. Authenticate for archive import or Git registration, then use the process-scoped `harness auth fields` assignments shown with the upload command. Do not paste tokens into chat or write them into the repository.
 
 Show provider setup only for the metrics the user chooses. LLM metrics require a configured judge; embedding metrics require an embedding backend; some metrics require both. Explain that these may make paid external calls and send case data to the selected provider. Agree on non-secret provider/model settings and credentials supplied through the provider's supported local environment variables. Heuristic metrics do not need a provider key. Never put a key in chat, command arguments, candidate files, or the repository, and never print environment-variable values.
 
@@ -170,26 +172,64 @@ Checkpoint: Run this eval against that live environment from `<repository>/.harn
 
 Then run `ai-evals onboard-run --agent <agent-id> --root "<repository>/.harness/evals" --environment <live-name>`. Explain the result the same way as the local run.
 
+### Preview a captured trace
+
+Use a trusted capture and `harness-evals` 0.32.0 or later. Preview the same `AgentEvaluationConfiguration` that you intend to register. `onboard-stage` generates the dataset test; add `monitor` to the existing `evals[]` entry through the repository's review process. Keep its identifier and `test` block. Do not create a second Evaluation or run `harness create observability_eval` for this Git workflow.
+
+By default both modes use `evals[].metricSets`. When dataset tests need reference answers, keep their existing set and use `monitor.metricSets` for an agent-relative set of metrics that can score production evidence without those answers. For example, add this block to the existing Evaluation entry (replace the sample service, sampling percentage, and path with confirmed values):
+
+```yaml
+monitor:
+  scope: trace
+  enabled: true
+  samplingPercentage: 10
+  selector:
+    fields:
+      - field: service_name
+        op: eq
+        value: support-agent
+  metricSets: [../../metric-sets/support-monitor.yaml]
+```
+
+A positive `contains` check uses the dataset's expected output, so keep it in the test set. A latency metric needs observed duration; a reference-free compliance judge needs captured text and criteria, plus metric-level `llmConfig.connectorRef` for hosted judging and a separate local provider configuration for preview. Do not treat missing evidence or an unresolved judge as a failed quality check or as a pass.
+
+For packets staged by older runners, set `apiVersion: ai.harness.io/v1alpha1` in the same agent YAML before previewing. Remove stager-generated `config.dimension` only when it matches the built-in metric's default; trace preview does not accept that field.
+
+After approval, capture local OTLP to a new private file with `harness-evals trace capture --output "<private-capture.jsonl>"` or use an approved existing capture. The collector listens on loopback; point the application's OTLP exporter at it (HTTP traces: `http://127.0.0.1:4318/v1/traces`). Running capture does not instrument the application. List IDs with `harness-evals trace list --trace-file "<private-capture.jsonl>"`. Select the Evaluation identifier and captured trace ID before previewing:
+
+```bash
+harness-evals trace validate --eval "<repository>/.harness/evals/agents/<agent-id>/agent.yaml" --eval-id <evaluation-id> --mode monitor --source-root "<repository>/.harness/evals"
+harness-evals trace eval --trace-file "<private-capture.jsonl>" --trace-id <captured-trace-id> --eval "<repository>/.harness/evals/agents/<agent-id>/agent.yaml" --eval-id <evaluation-id> --mode monitor --source-root "<repository>/.harness/evals" --explain
+```
+
+Use `--mode test` to preview the test configuration against the same captured trace; this does not run the full dataset. Local preview does not fetch a hosted Trace ID or simulate scheduled scoring. Keep the capture and scoring evidence private. Validation does not score; obtain approval before scoring with a judge that sends selected trace evidence to its provider. Report incomplete evidence or execution errors without treating them as passing scores.
+
 ### Upload to Harness
 
-This stage stays on the pinned `ai-evals` runner. The hosted MCP server cannot build the zip or call import-archive.
+For a mixed test/monitor YAML, confirm the runner and backend prerequisites in Runner setup. Confirm a native Harness Code origin in the selected account, org, and project, then push the agent YAML and its dependencies to the branch you will register. Registration reads that branch, not the local files. If the origin is ineligible, stop rather than dropping the monitor to use archive import. Managed archive import rejects any `monitor` block, even a disabled one, instead of silently importing just the test.
 
-Say that this validates and uploads the selected root `<repository>/.harness/evals`, and that the CLI will print Agent and Eval links.
+For dataset-only managed upload, the hosted MCP server cannot build the zip or call import-archive. Explain which source will be registered or uploaded and that the command prints Agent and Eval links.
 
 Checkpoint: Upload the eval from `<repository>/.harness/evals` to Harness?
 
 Then run this command, which supplies the selected profile's credentials only to the upload process instead of exporting them into the user's shell:
 
 ```bash
-HARNESS_API_KEY="$(harness auth fields token)" \
-HARNESS_ACCOUNT="$(harness auth fields account)" \
-HARNESS_ORG="$(harness auth fields org)" \
-HARNESS_PROJECT="$(harness auth fields project)" \
-HARNESS_API_URL="$(harness auth fields api_url)" \
+HARNESS_TOKEN="$(harness auth fields token)" \
+HARNESS_ACCOUNT_ID="$(harness auth fields account)" \
+HARNESS_ORG_ID="$(harness auth fields org)" \
+HARNESS_PROJECT_ID="$(harness auth fields project)" \
+HARNESS_BASE_URL="$(harness auth fields api_url)" \
 ai-evals onboard-upload --root "<repository>/.harness/evals"
 ```
 
-Show the links it prints.
+Show the links it prints. For mixed packets, confirm the project Git online-refresh pipeline has applied the pushed commit. In the same scope, run `harness list observability_eval --columns id,name,evaluation_id,enabled` and match the monitor’s `evaluation_id` to the uploaded Evaluation ID. Use `harness get observability_eval <monitor-config-id> --format json` to check the selector and sampling percentage. Agent and Eval links only prove registration, not monitor activation or scoring.
+
+### Verify live trace scoring
+
+The application, not `ai-evals run --otlp`, must emit the production traces. If it only returns a trace object in its HTTP response, instrument it before expecting monitor results. With approval to export the selected fields, send OTLP/HTTP GenAI spans to the selected Harness environment's `/udp-ingest/otel/v1/traces` endpoint using an ingest-authorized PAT or SAT in `x-api-key` and the `harness.account.id`, `harness.org.id`, and `harness.project.id` resource attributes. Set `service.name` to match the monitor selector; emit the GenAI input/output attributes needed by the configured metrics. Keep the token out of files and command history.
+
+Confirm a fresh trace appears in Observe in the same project. For a Trace-scope monitor on a compatible backend, `harness execute observability_eval:evaluate <trace-id> -f <request.json>` with `{"config_id":"<monitor-config-id>"}` scores it immediately in Harness using that monitor's metrics and judge settings. This is not local trace evaluation and does not exercise scheduled selection. Separately check for a scheduled score from a fresh matching, sampled trace after the Spark job runs. If there is no score, distinguish trace visibility, Git refresh and monitor state, selection/sampling, missing metric evidence, and judge errors before calling the rollout successful.
 
 ### Run on the platform
 

@@ -86,11 +86,11 @@ func TestSkillScopesUploadCredentialsWithoutShellEval(t *testing.T) {
 		t.Error("embedded skill still evaluates Harness CLI output in the user's shell")
 	}
 	for _, want := range []string{
-		`HARNESS_API_KEY="$(harness auth fields token)"`,
-		`HARNESS_ACCOUNT="$(harness auth fields account)"`,
-		`HARNESS_ORG="$(harness auth fields org)"`,
-		`HARNESS_PROJECT="$(harness auth fields project)"`,
-		`HARNESS_API_URL="$(harness auth fields api_url)"`,
+		`HARNESS_TOKEN="$(harness auth fields token)"`,
+		`HARNESS_ACCOUNT_ID="$(harness auth fields account)"`,
+		`HARNESS_ORG_ID="$(harness auth fields org)"`,
+		`HARNESS_PROJECT_ID="$(harness auth fields project)"`,
+		`HARNESS_BASE_URL="$(harness auth fields api_url)"`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("embedded skill is missing process-scoped upload credential: %s", want)
