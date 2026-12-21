@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<coverage generated="1700000000">
+  <project timestamp="1700000000">
+    <package name="App">
+      <file name="Service.php" path="php/src/Service.php">
+        <metrics loc="5" ncloc="5" statements="4"/>
+        <line num="1" type="stmt" count="1"/>
+        <line num="3" type="stmt" count="0"/>
+        <line num="4" type="cond" count="1" truecount="1" falsecount="0"/>
+        <line num="9" type="stmt" count="1"/>
+      </file>
+      <file name="Dep.php" path="php/vendor/lib/Dep.php">
+        <line num="1" type="stmt" count="1"/>
+      </file>
+      <file name="{closure}" path="php/src/{closure}">
+        <line num="1" type="stmt" count="1"/>
+      </file>
+    </package>
+  </project>
+</coverage>

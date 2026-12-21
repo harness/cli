@@ -410,6 +410,9 @@ nouns:
          label: Target
          expr: it.target_id
          mutable_path: target_id
+       - id: evaluation_id
+         label: Evaluation ID
+         expr: it.evaluation_id
        - id: active_version
          label: Version
          expr: it.active_version
@@ -1926,9 +1929,11 @@ commands:
     short: "Evaluate a production trace: harness execute observability_eval:evaluate <trace-id> -f evaluation.json"
     id_label: "<trace-id>"
     long: |
-      Evaluate a trace within the current project. The JSON body must contain
-      metric_set_id or metrics. Use metric_set_id for an existing metric set;
-      use metrics only for inline ad-hoc definitions.
+      Evaluate a trace within the current project. Use config_id to reuse a
+      monitor's metric set and judge settings (Group monitors require scheduled
+      scoring). Do not combine config_id with metric or judge overrides.
+      Without config_id, use metric_set_id for an existing set, metric_ids for
+      individual metrics (deprecated), or metrics for inline ad-hoc definitions.
     handler_type: endpoint
     endpoint:
       method: POST

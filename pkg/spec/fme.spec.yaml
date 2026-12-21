@@ -1684,7 +1684,9 @@ commands:
   # at most 24h, and must end within the last 7 days. There is no server-side paging: a
   # response with hasMore=true means narrow the window or filters. The API has no cursor;
   # next_cursor_expr is always empty, so each list is one request, and cursor paging only
-  # sends the wanted item count as the API's limit (max 500).
+  # sends the wanted item count as the API's limit (max 500). has_more_expr makes a request
+  # for more rows than one response holds (--all, --limit > 500, --offset past the end)
+  # fail while hasMore is true, instead of returning a partial list.
   # Both endpoints share a 60 requests/minute per-account rate limit.
 
   - command: list impression
@@ -1728,6 +1730,7 @@ commands:
         page_size_max: 500
         cursor_param: cursor
         next_cursor_expr: '""'
+        has_more_expr: it.hasMore
       columns: [key, treatment, label, evaluated_at, received_at, sdk]
 
   - command: list event
@@ -1771,6 +1774,7 @@ commands:
         page_size_max: 500
         cursor_param: cursor
         next_cursor_expr: '""'
+        has_more_expr: it.hasMore
       columns: [key, event_type, traffic_type, value, tracked_at, received_at]
 
   # ── traffic_type ──────────────────────────────────────────────────────────────

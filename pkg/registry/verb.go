@@ -37,6 +37,11 @@ const (
 	VerbInstall = "install"
 )
 
+// Server verbs — run a long-lived local process in the foreground.
+const (
+	VerbServe = "serve"
+)
+
 // Pair verbs — take a noun pair ("<from>:<to>") instead of a single noun.
 // Always module-approved workflows: no endpoint may back a pair-verb command.
 const (
@@ -73,7 +78,7 @@ type VerbSpec struct {
 // VerbOrder is the canonical display order for verbs in tables and help output.
 var VerbOrder = []string{
 	VerbList, VerbGet, VerbCreate, VerbUpdate, VerbDelete, VerbExecute,
-	VerbInstall, VerbPush, VerbPull, VerbConfigure, VerbMigrate,
+	VerbInstall, VerbServe, VerbPush, VerbPull, VerbConfigure, VerbMigrate,
 }
 
 // verbRegistry is the authoritative table of every allowed verb.
@@ -84,6 +89,7 @@ var verbRegistry = map[string]VerbSpec{
 	VerbPull:      {Kind: VerbKindCore, Gerund: "pulling", ShortDesc: "Download stored content to the local filesystem", RequiresId: true},
 	VerbInstall:   {Kind: VerbKindCore, Gerund: "installing", ShortDesc: "Install a Harness component", AllowsId: true},
 	VerbConfigure: {Kind: VerbKindCore, Gerund: "configuring", ShortDesc: "Configure a local package manager client for a Harness registry", RequiresId: true},
+	VerbServe:     {Kind: VerbKindCore, Gerund: "serving", ShortDesc: "Run a Harness component as a local server", AllowsId: true},
 
 	// Pair verbs
 	VerbMigrate: {Kind: VerbKindCore, Gerund: "migrating", ShortDesc: "Migrate a resource between two endpoints", NounPair: true},

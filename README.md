@@ -246,6 +246,7 @@ harness <verb> <noun> [identifier] [flags]
 | `push` / `pull`| Push raw files to Harness; pull artifacts, clone a Code repo (`pull repository`) or check out a PR (`pull pr`). |
 | `configure`    | Configure a local client to use a Harness resource (e.g. a registry).|
 | `install`      | Install or upgrade the CLI and its modules.                          |
+| `serve`        | Run a local server, e.g. `serve mcp` for the Harness MCP server.     |
 | `auth`         | Manage authentication profiles.                                      |
 | `version`      | Print the CLI version.                                               |
 
@@ -433,6 +434,7 @@ Jump straight to a module reference:
 | `install cli`        | Install or upgrade the Harness CLI and installed modules    |
 | `install module`     | Install a Harness CLI module (e.g. `har`)                   |
 | `install plugin`     | Install a plugin by name, GitHub ref, tarball URL, or path  |
+| `install mcp`        | Install the Harness MCP server (needs Node.js 20+)          |
 | `list plugin`        | List installed external plugin binaries                     |
 | `get plugin <name>`  | Show metadata for an installed plugin                       |
 | `list module`        | Show all available modules                                  |

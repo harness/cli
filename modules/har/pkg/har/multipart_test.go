@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -67,6 +68,7 @@ type fakeRegistry struct {
 	expiredURLs    bool   // Start's part URLs are already expired
 	failPartsOnce  map[int]bool
 	partFailStatus int
+	partFailBody   string // body sent with partFailStatus, e.g. an S3 XML error
 	missingOnce    []int  // parts the first Complete reports as missing
 	finalStatus    string // status the poll endpoint reports once complete has been accepted
 	finalError     string
@@ -204,6 +206,7 @@ func (f *fakeRegistry) servePart(w http.ResponseWriter, r *http.Request) {
 		delete(f.failPartsOnce, partNumber)
 		f.mu.Unlock()
 		w.WriteHeader(f.partFailStatus)
+		_, _ = io.WriteString(w, f.partFailBody)
 		return
 	}
 	f.mu.Unlock()
@@ -842,5 +845,363 @@ func TestDoJSONRequestReportsSuccessStatus(t *testing.T) {
 	}
 	if len(body) != 0 {
 		t.Errorf("body = %q, want empty", body)
+	}
+}
+
+// TestPartHTTPClientHasNoOverallTimeout guards against a whole-request timeout on part uploads,
+// which aborted parts on slow links that were still transferring. A stalled response must still be
+// bounded, and the default transport's proxy and handshake settings must be kept.
+func TestPartHTTPClientHasNoOverallTimeout(t *testing.T) {
+	c := newMultipartUploader(multipartTestCtx("http://unused"), newHTTPClient(), "reg", 1).part
+	if c.Timeout != 0 {
+		t.Fatalf("part client Timeout = %s, want 0 (no overall timeout)", c.Timeout)
+	}
+	tr, ok := c.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("part client Transport = %T, want *http.Transport", c.Transport)
+	}
+	if tr.ResponseHeaderTimeout != partResponseHeaderTimeout {
+		t.Errorf("ResponseHeaderTimeout = %s, want %s", tr.ResponseHeaderTimeout, partResponseHeaderTimeout)
+	}
+	def := http.DefaultTransport.(*http.Transport)
+	if tr.Proxy == nil || tr.TLSHandshakeTimeout != def.TLSHandshakeTimeout {
+		t.Errorf("part transport lost default settings: proxy set=%v, TLSHandshakeTimeout=%s",
+			tr.Proxy != nil, tr.TLSHandshakeTimeout)
+	}
+}
+
+// zeroReader is an endless source of zero bytes.
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// newStalledListener accepts connections and never reads from them, so once the socket buffers
+// fill, the client's writes block exactly as they do on a network path that has gone dead.
+func newStalledListener(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+	})
+	return "http://" + ln.Addr().String() + "/part"
+}
+
+// trickleReader hands out one byte every interval, like a slow link that keeps moving.
+type trickleReader struct {
+	remaining int
+	interval  time.Duration
+}
+
+func (r *trickleReader) Read(p []byte) (int, error) {
+	if r.remaining == 0 {
+		return 0, io.EOF
+	}
+	time.Sleep(r.interval)
+	p[0] = 'x'
+	r.remaining--
+	return 1, nil
+}
+
+// stallTransport makes its first stalls requests behave like a connection that stops sending the
+// body: it takes a few bytes, then waits for the request to be cancelled. Later requests go to next.
+type stallTransport struct {
+	next http.RoundTripper
+
+	mu      sync.Mutex
+	stalls  int
+	stalled int
+}
+
+func (s *stallTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	stall := s.stalls > 0
+	if stall {
+		s.stalls--
+		s.stalled++
+	}
+	s.mu.Unlock()
+	if !stall {
+		return s.next.RoundTrip(req)
+	}
+	defer req.Body.Close()
+	_, _ = req.Body.Read(make([]byte, 8))
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+func newPartTestRequest(t *testing.T, url string, body *progressReader, length int64) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, url, body)
+	if err != nil {
+		t.Fatalf("building request: %v", err)
+	}
+	req.ContentLength = length
+	return req
+}
+
+func TestSendPartCancelsStalledAttempt(t *testing.T) {
+	url := newStalledListener(t)
+	u := newMultipartUploader(multipartTestCtx(url), newHTTPClient(), "reg", 1)
+	if u.partIdleTimeout != partIdleTimeout {
+		t.Fatalf("partIdleTimeout = %s, want %s", u.partIdleTimeout, partIdleTimeout)
+	}
+	u.partIdleTimeout = 200 * time.Millisecond
+
+	// Far larger than any loopback socket buffer, so the writes are guaranteed to block.
+	const length = 256 << 20
+	body := &progressReader{r: io.LimitReader(zeroReader{}, length)}
+	start := time.Now()
+	_, _, err := u.sendPart(newPartTestRequest(t, url, body, length), body)
+
+	if !errors.Is(err, errPartStalled) || !strings.Contains(err.Error(), "no data sent") {
+		t.Fatalf("sendPart error = %v, want errPartStalled for no data sent", err)
+	}
+	// joinPartErrors drops cancellations, so a stall must not read as one or it would be hidden.
+	if errors.Is(err, context.Canceled) {
+		t.Errorf("stall error %v matches context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("stalled attempt took %s to fail, want about the idle timeout", elapsed)
+	}
+}
+
+func TestSendPartKeepsSlowProgressingUpload(t *testing.T) {
+	var received int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received, _ = io.Copy(io.Discard, r.Body)
+	}))
+	defer srv.Close()
+
+	u := newMultipartUploader(multipartTestCtx(srv.URL), newHTTPClient(), "reg", 1)
+	u.partIdleTimeout = 200 * time.Millisecond
+
+	// Ten bytes at 60ms each take about three idle timeouts in total, but never one without progress.
+	body := &progressReader{r: &trickleReader{remaining: 10, interval: 60 * time.Millisecond}}
+	status, code, err := u.sendPart(newPartTestRequest(t, srv.URL, body, 10), body)
+	if err != nil {
+		t.Fatalf("sendPart: %v", err)
+	}
+	if status != http.StatusOK || code != "" || received != 10 {
+		t.Errorf("status=%d code=%q received=%d, want 200, no code, 10 bytes", status, code, received)
+	}
+}
+
+// TestSendPartWaitsForResponseAfterBody covers a slow link whose last bytes are still draining from
+// the OS send buffer after the transport has read the whole body: the idle limit must not apply.
+func TestSendPartWaitsForResponseAfterBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		time.Sleep(500 * time.Millisecond)
+	}))
+	defer srv.Close()
+
+	u := newMultipartUploader(multipartTestCtx(srv.URL), newHTTPClient(), "reg", 1)
+	if u.partResponseTimeout != partResponseHeaderTimeout {
+		t.Fatalf("partResponseTimeout = %s, want %s", u.partResponseTimeout, partResponseHeaderTimeout)
+	}
+	u.partIdleTimeout = 100 * time.Millisecond
+
+	body := &progressReader{r: strings.NewReader("abc")}
+	status, _, err := u.sendPart(newPartTestRequest(t, srv.URL, body, 3), body)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("sendPart = %d, %v; want 200 once the response arrives", status, err)
+	}
+}
+
+func TestSendPartBoundsResponseWait(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	u := newMultipartUploader(multipartTestCtx(srv.URL), newHTTPClient(), "reg", 1)
+	u.partIdleTimeout = time.Minute
+	u.partResponseTimeout = 200 * time.Millisecond
+
+	body := &progressReader{r: strings.NewReader("abc")}
+	start := time.Now()
+	_, _, err := u.sendPart(newPartTestRequest(t, srv.URL, body, 3), body)
+	if !errors.Is(err, errPartStalled) || !strings.Contains(err.Error(), "no response") {
+		t.Fatalf("sendPart error = %v, want errPartStalled for no response", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("response wait took %s to fail, want about the response timeout", elapsed)
+	}
+}
+
+func TestSendPartReturnsPlainErrorWhenNotStalled(t *testing.T) {
+	u := newMultipartUploader(multipartTestCtx("http://unused"), newHTTPClient(), "reg", 1)
+	body := &progressReader{r: strings.NewReader("abc")}
+	// Nothing listens on port 1, so the attempt fails on dial, well before the idle timeout.
+	_, _, err := u.sendPart(newPartTestRequest(t, "http://127.0.0.1:1/part", body, 3), body)
+	if err == nil || errors.Is(err, errPartStalled) {
+		t.Fatalf("sendPart error = %v, want a dial error that is not errPartStalled", err)
+	}
+}
+
+func TestMultipartUploadRetriesStalledPart(t *testing.T) {
+	const size = 200
+	f := newFakeRegistry(t)
+	f.partSize = 100
+	f.partCount = 2
+
+	path := writeTempFile(t, size)
+	u := newMultipartUploader(multipartTestCtx(f.srv.URL), newHTTPClient(), "reg", 2)
+	u.partIdleTimeout = 100 * time.Millisecond
+	stalls := &stallTransport{next: u.part.Transport, stalls: 1}
+	u.part = &http.Client{Transport: stalls}
+
+	if err := u.upload("mypkg", "1.0.0", "big.bin", path, size, testSums(t, path)); err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	if stalls.stalled != 1 {
+		t.Errorf("stalled attempts = %d, want 1", stalls.stalled)
+	}
+	if got := f.assembled(); !bytes.Equal(got, readFile(t, path)) {
+		t.Error("assembled object differs from source after retrying a stalled part")
+	}
+}
+
+func TestMultipartUploadFailsWhenPartKeepsStalling(t *testing.T) {
+	const size = 100
+	f := newFakeRegistry(t)
+	f.partSize = 100
+	f.partCount = 1
+
+	path := writeTempFile(t, size)
+	u := newMultipartUploader(multipartTestCtx(f.srv.URL), newHTTPClient(), "reg", 1)
+	u.partIdleTimeout = 50 * time.Millisecond
+	stalls := &stallTransport{next: u.part.Transport, stalls: partUploadMaxAttempts}
+	u.part = &http.Client{Transport: stalls}
+
+	err := u.upload("mypkg", "1.0.0", "big.bin", path, size, testSums(t, path))
+	if !errors.Is(err, errPartStalled) {
+		t.Fatalf("upload error = %v, want errPartStalled", err)
+	}
+	if stalls.stalled != partUploadMaxAttempts {
+		t.Errorf("stalled attempts = %d, want %d", stalls.stalled, partUploadMaxAttempts)
+	}
+	if !f.aborted {
+		t.Error("session was not aborted after the part kept stalling")
+	}
+}
+
+const s3RequestTimeoutBody = `<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>RequestTimeout</Code><Message>Your socket connection to the server was not read from or ` +
+	`written to within the timeout period.</Message><RequestId>abc</RequestId></Error>`
+
+func TestMultipartUploadRetriesObjectStoreRequestTimeout(t *testing.T) {
+	const size = 200
+	f := newFakeRegistry(t)
+	f.partSize = 100
+	f.partCount = 2
+	f.failPartsOnce = map[int]bool{2: true}
+	f.partFailStatus = http.StatusBadRequest
+	f.partFailBody = s3RequestTimeoutBody
+
+	path := writeTempFile(t, size)
+	u := newMultipartUploader(multipartTestCtx(f.srv.URL), newHTTPClient(), "reg", 2)
+
+	if err := u.upload("mypkg", "1.0.0", "big.bin", path, size, testSums(t, path)); err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	if got := f.assembled(); !bytes.Equal(got, readFile(t, path)) {
+		t.Error("assembled object differs from source after retrying a RequestTimeout part")
+	}
+}
+
+func TestMultipartUploadFailsOnOtherObjectStoreBadRequest(t *testing.T) {
+	const size = 100
+	f := newFakeRegistry(t)
+	f.partSize = 100
+	f.partCount = 1
+	// Fails only once, so the upload erroring proves the 400 was not retried.
+	f.failPartsOnce = map[int]bool{1: true}
+	f.partFailStatus = http.StatusBadRequest
+	f.partFailBody = `<Error><Code>InvalidArgument</Code></Error>`
+
+	path := writeTempFile(t, size)
+	u := newMultipartUploader(multipartTestCtx(f.srv.URL), newHTTPClient(), "reg", 1)
+
+	err := u.upload("mypkg", "1.0.0", "big.bin", path, size, testSums(t, path))
+	if err == nil {
+		t.Fatal("upload succeeded, want the 400 to fail it")
+	}
+	if !strings.Contains(err.Error(), "HTTP 400 (InvalidArgument)") {
+		t.Errorf("upload error = %v, want it to name the object store code", err)
+	}
+	if !f.aborted {
+		t.Error("session was not aborted after a fatal 400")
+	}
+}
+
+func TestObjectStoreErrorCode(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "s3 request timeout", body: s3RequestTimeoutBody, want: objectStoreCodeRequestTimeout},
+		{name: "other code", body: `<Error><Code>InvalidArgument</Code></Error>`, want: "InvalidArgument"},
+		{name: "no code element", body: `<Error><Message>boom</Message></Error>`, want: ""},
+		{name: "empty body", body: "", want: ""},
+		{name: "json body", body: `{"code":"RequestTimeout"}`, want: ""},
+		{name: "malformed xml", body: `<Error><Code>RequestTimeout`, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := objectStoreErrorCode(strings.NewReader(tt.body)); got != tt.want {
+				t.Errorf("objectStoreErrorCode = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRetryablePartStatus(t *testing.T) {
+	tests := []struct {
+		status int
+		code   string
+		want   bool
+	}{
+		{status: http.StatusRequestTimeout, want: true},
+		{status: http.StatusTooManyRequests, want: true},
+		{status: http.StatusForbidden, want: true},
+		{status: http.StatusInternalServerError, want: true},
+		{status: http.StatusServiceUnavailable, want: true},
+		{status: http.StatusBadRequest, code: objectStoreCodeRequestTimeout, want: true},
+		{status: http.StatusBadRequest, code: "InvalidArgument", want: false},
+		{status: http.StatusBadRequest, want: false},
+		{status: http.StatusNotFound, code: objectStoreCodeRequestTimeout, want: false},
+		{status: http.StatusConflict, want: false},
+	}
+	for _, tt := range tests {
+		if got := retryablePartStatus(tt.status, tt.code); got != tt.want {
+			t.Errorf("retryablePartStatus(%d, %q) = %v, want %v", tt.status, tt.code, got, tt.want)
+		}
 	}
 }
