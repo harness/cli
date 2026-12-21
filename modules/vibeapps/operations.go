@@ -36,6 +36,9 @@ func vibeappDeploymentFetch(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, w
 func fetchVibeDeployments(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wantCount int, cursor any, fetch vibePageFetchFn, noticeOut io.Writer) (*cmdctx.PageResult, error) {
 	page, err := fetch(ctx, ep, wantStart, wantCount, cursor)
 	if err == nil {
+		if err := enrichVibeDeploymentsWithVersions(ctx, ep, page, fetch); err != nil {
+			return nil, err
+		}
 		return page, nil
 	}
 	var apiErr *client.APIError
@@ -47,17 +50,7 @@ func fetchVibeDeployments(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wan
 		ctx.FlagValues[deploymentFallbackNoticeKey] = true
 	}
 
-	fallback := *ep
-	fallback.Path = spacePath(cmdctx.GetString(ctx.FlagValues, "space")) + "/apps/" + ctx.ParentId + "/versions"
-	fallback.FetchFn = ""
-	fallback.QueryParams = map[string]string{}
-	for key, value := range ep.QueryParams {
-		switch key {
-		case "kind", "sortBy", "order":
-		default:
-			fallback.QueryParams[key] = value
-		}
-	}
+	fallback := vibeDeploymentVersionsEndpoint(ctx, ep)
 	kinds := vibeDeploymentKindSet(cmdctx.GetStringSlice(ctx.FlagValues, "kind"))
 	ascending := strings.EqualFold(strings.TrimSpace(cmdctx.GetString(ctx.FlagValues, "order")), "asc")
 	if len(kinds) == 0 && !ascending {
@@ -105,6 +98,70 @@ func fetchVibeDeployments(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, wantStart, wan
 		Raw: rows, Items: rows[wantStart:end], StartOffset: wantStart, Last: true,
 		HasTotal: true, Total: int64(len(rows)),
 	}, nil
+}
+
+func vibeDeploymentVersionsEndpoint(ctx *cmdctx.Ctx, ep *spec.EndpointSpec) spec.EndpointSpec {
+	fallback := *ep
+	fallback.Path = spacePath(cmdctx.GetString(ctx.FlagValues, "space")) + "/apps/" + ctx.ParentId + "/versions"
+	fallback.FetchFn = ""
+	fallback.QueryParams = map[string]string{}
+	for key, value := range ep.QueryParams {
+		switch key {
+		case "kind", "sortBy", "order":
+		default:
+			fallback.QueryParams[key] = value
+		}
+	}
+	return fallback
+}
+
+func enrichVibeDeploymentsWithVersions(ctx *cmdctx.Ctx, ep *spec.EndpointSpec, deployments *cmdctx.PageResult, fetch vibePageFetchFn) error {
+	needed := map[string]struct{}{}
+	for _, item := range deployments.Items {
+		if versionID, _ := asMap(item)["workloadVersionId"].(string); versionID != "" {
+			needed[versionID] = struct{}{}
+		}
+	}
+	if len(needed) == 0 {
+		return nil
+	}
+
+	versionsEndpoint := vibeDeploymentVersionsEndpoint(ctx, ep)
+	versions := map[string]map[string]any{}
+	for start := 0; len(versions) < len(needed); {
+		page, err := fetch(ctx, &versionsEndpoint, start, 100, nil)
+		if err != nil {
+			return decodeVibeError(err)
+		}
+		for _, item := range page.Items {
+			version := asMap(item)
+			id, _ := version["id"].(string)
+			if _, ok := needed[id]; ok {
+				versions[id] = version
+			}
+		}
+		if page.Last {
+			break
+		}
+		next := page.StartOffset + len(page.Items)
+		if next <= start {
+			return fmt.Errorf("version enrichment paging stalled at offset %d", start)
+		}
+		start = next
+	}
+
+	for _, item := range deployments.Items {
+		deployment := asMap(item)
+		versionID, _ := deployment["workloadVersionId"].(string)
+		version, ok := versions[versionID]
+		if !ok {
+			continue
+		}
+		deployment["versionStatus"] = version["status"]
+		deployment["live"] = version["live"]
+		deployment["preview"] = version["preview"]
+	}
+	return nil
 }
 
 func vibeDeploymentKindSet(values []string) map[string]struct{} {

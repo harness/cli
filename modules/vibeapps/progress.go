@@ -5,6 +5,7 @@ package vibeapps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -106,9 +107,24 @@ type followVibeRunOptions struct {
 	statusFn   func(context.Context) (*vibeRunStatus, error)
 	appURLsFn  func(context.Context) (*vibeAppURLs, error)
 	sleepFn    func(context.Context, time.Duration) bool
+	resultFn   func(*vibeRunFollowResult) error
 	maxErrors  int
 	afterGate  string
 	staleLimit int
+}
+
+type vibeRunFollowResult struct {
+	Owner         vibeRunOwner   `json:"owner"`
+	AppID         string         `json:"appId"`
+	RunID         string         `json:"runId"`
+	Status        string         `json:"status"`
+	Stages        []vibeRunStage `json:"stages"`
+	PreviewReady  bool           `json:"previewReady"`
+	PreviewURL    string         `json:"previewUrl,omitempty"`
+	ProductionURL string         `json:"productionUrl,omitempty"`
+	Failure       *vibeFailure   `json:"failure,omitempty"`
+	WaitingGate   string         `json:"waitingGate,omitempty"`
+	NextCommands  []string       `json:"nextCommands,omitempty"`
 }
 
 func vibeRunPath(spaceID, appID string, owner vibeRunOwner, runID string) string {
@@ -157,7 +173,18 @@ func fetchVibeAppURLs(ctx *cmdctx.Ctx, appID string) (*vibeAppURLs, error) {
 	return &vibeAppURLs{Preview: app.PreviewURL, Production: app.ProductionURL}, nil
 }
 
-func followVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, appID, runID string, opts followVibeRunOptions) error {
+func followVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, appID, runID string, opts followVibeRunOptions) (retErr error) {
+	var finalResult *vibeRunFollowResult
+	if opts.resultFn != nil {
+		defer func() {
+			if finalResult == nil {
+				return
+			}
+			if err := opts.resultFn(finalResult); retErr == nil && err != nil {
+				retErr = err
+			}
+		}()
+	}
 	if opts.Interval <= 0 {
 		opts.Interval = vibeRunPollInterval
 	}
@@ -187,16 +214,24 @@ func followVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, appID, runID string, opt
 		opts.sleepFn = sleepForVibeRunPoll
 	}
 
-	printer := newVibeProgressPrinter(opts.Out)
+	progressOut := opts.Out
+	if opts.resultFn != nil {
+		progressOut = io.Discard
+	}
+	printer := newVibeProgressPrinter(progressOut)
 	consecutiveErrors := 0
 	staleDecisionPolls := 0
 	previewPrinted := false
 	var urls *vibeAppURLs
+	var latestStatus *vibeRunStatus
 
 	for {
 		status, err := opts.statusFn(ctx.Context)
 		if ctx.Context.Err() != nil {
-			printResumeVibeRun(opts.Out, owner, appID, runID)
+			finalResult = newVibeRunFollowResult(owner, appID, runID, latestStatus, urls, "", []string{vibeResumeCommand(owner, appID, runID)})
+			if opts.resultFn == nil {
+				printResumeVibeRun(opts.Out, owner, appID, runID)
+			}
 			return nil
 		}
 		if err != nil {
@@ -207,6 +242,7 @@ func followVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, appID, runID string, opt
 			consecutiveErrors++
 			fmt.Fprintf(opts.ErrOut, "temporary status poll error (%d/%d): %v\n", consecutiveErrors, opts.maxErrors, err)
 		} else {
+			latestStatus = status
 			consecutiveErrors = 0
 			printer.Print(status)
 			if status.PreviewURL != "" || status.ProductionURL != "" {
@@ -220,7 +256,9 @@ func followVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, appID, runID string, opt
 					}
 				}
 				if urls.Preview != "" {
-					fmt.Fprintf(opts.Out, "Preview URL: %s\n", urls.Preview)
+					if opts.resultFn == nil {
+						fmt.Fprintf(opts.Out, "Preview URL: %s\n", urls.Preview)
+					}
 					previewPrinted = true
 				}
 			}
@@ -233,12 +271,16 @@ func followVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, appID, runID string, opt
 						return decodeVibeError(err)
 					}
 				}
-				if urls.Production != "" {
+				finalResult = newVibeRunFollowResult(owner, appID, runID, status, urls, "", nil)
+				if opts.resultFn == nil && urls.Production != "" {
 					fmt.Fprintf(opts.Out, "Production URL: %s\n", urls.Production)
 				}
 				return nil
 			case "FAILED":
-				printVibeRunFailure(opts.ErrOut, status)
+				finalResult = newVibeRunFollowResult(owner, appID, runID, status, urls, "", nil)
+				if opts.resultFn == nil {
+					printVibeRunFailure(opts.ErrOut, status)
+				}
 				return fmt.Errorf("%s %s failed", owner, runID)
 			case "PENDING", "RUNNING":
 				opts.afterGate = ""
@@ -248,6 +290,7 @@ func followVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, appID, runID string, opt
 					if gate == opts.afterGate {
 						staleDecisionPolls++
 						if staleDecisionPolls >= opts.staleLimit {
+							finalResult = newVibeRunFollowResult(owner, appID, runID, status, urls, gate, []string{vibeResumeCommand(owner, appID, runID)})
 							return fmt.Errorf("decision was recorded, but %s %s is still WAITING at the %s gate; resume with 'harness get %s:log %s/%s --follow'", owner, runID, opts.afterGate, owner.noun(), appID, runID)
 						}
 						break
@@ -255,22 +298,54 @@ func followVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, appID, runID string, opt
 					opts.afterGate = ""
 				}
 				if gate == "" {
+					finalResult = newVibeRunFollowResult(owner, appID, runID, status, urls, "", nil)
 					return fmt.Errorf("%s %s is WAITING without a recognizable approval gate (waiting stages: %s)", owner, runID, vibeWaitingStages(status))
 				}
 				if !opts.Wait {
-					printVibeGateCommands(opts.Out, owner, appID, runID, gate)
+					commands := vibeGateCommands(owner, appID, runID, gate)
+					finalResult = newVibeRunFollowResult(owner, appID, runID, status, urls, gate, commands)
+					if opts.resultFn == nil {
+						printVibeGateCommands(opts.Out, owner, appID, runID, gate)
+					}
 					return nil
 				}
 			default:
+				finalResult = newVibeRunFollowResult(owner, appID, runID, status, urls, "", nil)
 				return fmt.Errorf("unknown %s %s status %q; expected PENDING, RUNNING, WAITING, SUCCESS, or FAILED", owner, runID, status.Status)
 			}
 		}
 
 		if !opts.sleepFn(ctx.Context, opts.Interval) {
-			printResumeVibeRun(opts.Out, owner, appID, runID)
+			finalResult = newVibeRunFollowResult(owner, appID, runID, latestStatus, urls, "", []string{vibeResumeCommand(owner, appID, runID)})
+			if opts.resultFn == nil {
+				printResumeVibeRun(opts.Out, owner, appID, runID)
+			}
 			return nil
 		}
 	}
+}
+
+func newVibeRunFollowResult(owner vibeRunOwner, appID, runID string, status *vibeRunStatus, urls *vibeAppURLs, gate string, nextCommands []string) *vibeRunFollowResult {
+	if status == nil {
+		status = &vibeRunStatus{}
+	}
+	result := &vibeRunFollowResult{
+		Owner: owner, AppID: appID, RunID: runID, Status: status.Status, Stages: status.Stages,
+		PreviewReady: status.PreviewReady, PreviewURL: status.PreviewURL, ProductionURL: status.ProductionURL,
+		Failure: vibeRunFailure(status), WaitingGate: gate, NextCommands: nextCommands,
+	}
+	if result.Stages == nil {
+		result.Stages = []vibeRunStage{}
+	}
+	if urls != nil {
+		if urls.Preview != "" {
+			result.PreviewURL = urls.Preview
+		}
+		if urls.Production != "" {
+			result.ProductionURL = urls.Production
+		}
+	}
+	return result
 }
 
 func sleepForVibeRunPoll(ctx context.Context, interval time.Duration) bool {
@@ -378,29 +453,45 @@ func vibeRunWaitingGate(status *vibeRunStatus) string {
 }
 
 func printVibeGateCommands(out io.Writer, owner vibeRunOwner, appID, runID, gate string) {
+	fmt.Fprintf(out, "Waiting at the %s gate.\n", gate)
+	for _, command := range vibeGateCommands(owner, appID, runID, gate) {
+		fmt.Fprintln(out, command)
+	}
+}
+
+func vibeGateCommands(owner vibeRunOwner, appID, runID, gate string) []string {
 	gateFlag := ""
 	if gate == "security" {
 		gateFlag = " --gate security"
 	}
-	fmt.Fprintf(out, "Waiting at the %s gate.\n", gate)
-	fmt.Fprintf(out, "harness execute %s:approve %s/%s%s\n", owner.noun(), appID, runID, gateFlag)
-	fmt.Fprintf(out, "harness execute %s:reject %s/%s%s\n", owner.noun(), appID, runID, gateFlag)
+	return []string{
+		fmt.Sprintf("harness execute %s:approve %s/%s%s", owner.noun(), appID, runID, gateFlag),
+		fmt.Sprintf("harness execute %s:reject %s/%s%s", owner.noun(), appID, runID, gateFlag),
+	}
+}
+
+func vibeResumeCommand(owner vibeRunOwner, appID, runID string) string {
+	return fmt.Sprintf("harness get %s:log %s/%s --follow", owner.noun(), appID, runID)
 }
 
 func printResumeVibeRun(out io.Writer, owner vibeRunOwner, appID, runID string) {
-	fmt.Fprintf(out, "Stopped watching %s %s. Resume with:\nharness get %s:log %s/%s --follow\n", owner, runID, owner.noun(), appID, runID)
+	fmt.Fprintf(out, "Stopped watching %s %s. Resume with:\n%s\n", owner, runID, vibeResumeCommand(owner, appID, runID))
+}
+
+func vibeRunFailure(status *vibeRunStatus) *vibeFailure {
+	if status.Failure != nil {
+		return status.Failure
+	}
+	for _, stage := range status.Stages {
+		if stage.Failure != nil {
+			return stage.Failure
+		}
+	}
+	return nil
 }
 
 func printVibeRunFailure(out io.Writer, status *vibeRunStatus) {
-	failure := status.Failure
-	if failure == nil {
-		for _, stage := range status.Stages {
-			if stage.Failure != nil {
-				failure = stage.Failure
-				break
-			}
-		}
-	}
+	failure := vibeRunFailure(status)
 	if failure != nil {
 		if failure.ShortSummary != "" {
 			fmt.Fprintf(out, "Failure: %s\n", failure.ShortSummary)
@@ -416,10 +507,29 @@ type vibeStageLogs struct {
 	Lines  []string `json:"lines"`
 }
 
+type vibeStageLogResult struct {
+	Owner  vibeRunOwner `json:"owner"`
+	AppID  string       `json:"appId"`
+	RunID  string       `json:"runId"`
+	Stage  string       `json:"stage"`
+	Status string       `json:"status"`
+	Log    string       `json:"log"`
+}
+
 type vibeLogsDownload struct {
-	Link    string `json:"link"`
+	Link    string `json:"link,omitempty"`
 	Status  string `json:"status"`
-	Expires string `json:"expires"`
+	Expires string `json:"expires,omitempty"`
+}
+
+type vibeLogDownloadResult struct {
+	Owner   vibeRunOwner `json:"owner"`
+	AppID   string       `json:"appId"`
+	RunID   string       `json:"runId"`
+	Stage   string       `json:"stage,omitempty"`
+	Status  string       `json:"status"`
+	Link    string       `json:"link,omitempty"`
+	Expires string       `json:"expires,omitempty"`
 }
 
 func vibeRunLogWorkflow(ctx *cmdctx.Ctx, owner vibeRunOwner) error {
@@ -431,6 +541,7 @@ func vibeRunLogWorkflowWithWriters(ctx *cmdctx.Ctx, owner vibeRunOwner, out, err
 	if err != nil {
 		return err
 	}
+	jsonOutput := ctx.FormatFlags.Format == "json"
 	follow := cmdctx.GetBool(ctx.FlagValues, "follow")
 	download := cmdctx.GetBool(ctx.FlagValues, "download")
 	stage := cmdctx.GetString(ctx.FlagValues, "stage")
@@ -438,9 +549,15 @@ func vibeRunLogWorkflowWithWriters(ctx *cmdctx.Ctx, owner vibeRunOwner, out, err
 		return fmt.Errorf("--follow cannot be combined with --stage or --download")
 	}
 	if follow {
-		return followVibeRun(ctx, owner, appID, runID, followVibeRunOptions{
+		opts := followVibeRunOptions{
 			Wait: cmdctx.GetBool(ctx.FlagValues, "wait"), Out: out, ErrOut: errOut,
-		})
+		}
+		if jsonOutput {
+			opts.resultFn = func(result *vibeRunFollowResult) error {
+				return writeVibeJSON(out, result)
+			}
+		}
+		return followVibeRun(ctx, owner, appID, runID, opts)
 	}
 	if !download && stage == "" {
 		return fmt.Errorf("specify --stage to read stage logs, --download for an archive, or --follow to watch progress")
@@ -465,6 +582,13 @@ func vibeRunLogWorkflowWithWriters(ctx *cmdctx.Ctx, owner vibeRunOwner, out, err
 		if err := decodeInto(raw, &response); err != nil {
 			return fmt.Errorf("parsing log download response: %w", err)
 		}
+		normalizeVibeLogExpiry(&response)
+		if jsonOutput {
+			return writeVibeJSON(out, &vibeLogDownloadResult{
+				Owner: owner, AppID: appID, RunID: runID, Stage: stage,
+				Status: response.Status, Link: response.Link, Expires: response.Expires,
+			})
+		}
 		writeVibeLogDownload(out, &response)
 		return nil
 	}
@@ -477,14 +601,42 @@ func vibeRunLogWorkflowWithWriters(ctx *cmdctx.Ctx, owner vibeRunOwner, out, err
 	if err := decodeInto(raw, &logs); err != nil {
 		return fmt.Errorf("parsing stage logs: %w", err)
 	}
+	lines := logs.Lines
+	if jsonOutput || !ctx.IsPty {
+		lines = make([]string, len(logs.Lines))
+		for i, line := range logs.Lines {
+			lines[i] = stripANSI(line)
+		}
+	}
+	if jsonOutput {
+		return writeVibeJSON(out, &vibeStageLogResult{
+			Owner: owner, AppID: appID, RunID: runID, Stage: stage, Status: logs.Status, Log: strings.Join(lines, "\n"),
+		})
+	}
 	fmt.Fprintf(out, "Stage status: %s\n", logs.Status)
-	for _, line := range logs.Lines {
+	for _, line := range lines {
 		fmt.Fprintln(out, line)
 	}
-	if len(logs.Lines) == 0 {
+	if len(lines) == 0 {
 		fmt.Fprintln(out, "No log lines are available for this stage.")
 	}
 	return nil
+}
+
+func writeVibeJSON(out io.Writer, value any) error {
+	encoded, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return fmt.Errorf("formatting output: %w", err)
+	}
+	_, err = fmt.Fprintln(out, string(encoded))
+	return err
+}
+
+func normalizeVibeLogExpiry(response *vibeLogsDownload) {
+	expires, err := time.Parse(time.RFC3339Nano, response.Expires)
+	if err == nil && expires.IsZero() {
+		response.Expires = ""
+	}
 }
 
 func validateVibeRunLogStage(owner vibeRunOwner, stage string) error {

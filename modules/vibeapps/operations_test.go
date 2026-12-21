@@ -30,7 +30,7 @@ func vibeDeploymentAPIError(status int, code string) error {
 }
 
 func TestFetchVibeDeploymentsFallback(t *testing.T) {
-	version := map[string]any{"id": "version", "deploymentId": "deployment", "versionTag": "v1", "status": "SUCCEEDED"}
+	version := map[string]any{"id": "version", "deploymentId": "deployment", "versionTag": "v1", "status": "SUCCEEDED", "live": true, "preview": false}
 	tests := []struct {
 		name          string
 		realStatus    int
@@ -74,6 +74,12 @@ func TestFetchVibeDeploymentsFallback(t *testing.T) {
 				if err != nil || len(page.Items) != tt.wantItemCount {
 					t.Fatalf("page=%v err=%v", page, err)
 				}
+				if tt.realStatus == http.StatusMethodNotAllowed {
+					row := page.Items[0].(map[string]any)
+					if row["versionStatus"] != "SUCCEEDED" || row["live"] != true || row["preview"] != false {
+						t.Fatalf("fallback version fields = %v", row)
+					}
+				}
 			}
 			if fmt.Sprint(paths) != fmt.Sprint(tt.wantPaths) {
 				t.Errorf("paths = %v, want %v", paths, tt.wantPaths)
@@ -82,6 +88,39 @@ func TestFetchVibeDeploymentsFallback(t *testing.T) {
 				t.Errorf("notice present = %v, want %v: %s", got, tt.wantNotice, notice.String())
 			}
 		})
+	}
+}
+
+func TestFetchVibeDeploymentsEnrichesRealRows(t *testing.T) {
+	var paths []string
+	fetch := func(_ *cmdctx.Ctx, ep *spec.EndpointSpec, start, _ int, _ any) (*cmdctx.PageResult, error) {
+		paths = append(paths, ep.Path)
+		if ep.Path == "/deployments" {
+			return &cmdctx.PageResult{Items: []any{
+				map[string]any{"id": "deployment", "workloadVersionId": "version", "status": "SUCCESS"},
+				map[string]any{"id": "older", "workloadVersionId": "missing", "status": "FAILED"},
+			}, StartOffset: start, Last: true, HasTotal: true, Total: 2}, nil
+		}
+		return &cmdctx.PageResult{Items: []any{
+			map[string]any{"id": "version", "status": "SUCCEEDED", "live": true, "preview": false},
+		}, StartOffset: start, Last: true, HasTotal: true, Total: 1}, nil
+	}
+	page, err := fetchVibeDeployments(vibeDeploymentFetchTestContext(""), vibeDeploymentTestEndpoint(), 0, 20, nil, fetch, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("fetch real deployments: %v", err)
+	}
+	row := page.Items[0].(map[string]any)
+	if row["status"] != "SUCCESS" || row["versionStatus"] != "SUCCEEDED" || row["live"] != true || row["preview"] != false {
+		t.Fatalf("enriched deployment = %v", row)
+	}
+	missing := page.Items[1].(map[string]any)
+	for _, key := range []string{"versionStatus", "live", "preview"} {
+		if _, present := missing[key]; present {
+			t.Errorf("missing version invented %s: %v", key, missing[key])
+		}
+	}
+	if len(paths) != 2 || paths[0] != "/deployments" || !strings.HasSuffix(paths[1], "/versions") {
+		t.Fatalf("request paths = %v", paths)
 	}
 }
 

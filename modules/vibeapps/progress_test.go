@@ -425,3 +425,179 @@ func TestVibeRunLogDownloadWorkflowSignedLinkOnlyStdout(t *testing.T) {
 		t.Fatalf("signed link leaked to debug log: %s", debug)
 	}
 }
+
+func TestVibeRunLogWorkflowJSONActions(t *testing.T) {
+	const link = "https://example.test/archive?signature=test-secret"
+	for _, owner := range []vibeRunOwner{vibeRunOnboarding, vibeRunDeployment} {
+		for _, action := range []struct {
+			name  string
+			flags map[string]any
+		}{
+			{name: "build log", flags: map[string]any{"stage": "BUILD"}},
+			{name: "security log", flags: map[string]any{"stage": "SECURITY"}},
+			{name: "download without expiry", flags: map[string]any{"download": true}},
+			{name: "stage download with zero expiry", flags: map[string]any{"download": true, "stage": "BUILD"}},
+			{name: "follow waiting gate", flags: map[string]any{"follow": true}},
+		} {
+			t.Run(string(owner)+"/"+action.name, func(t *testing.T) {
+				base := vibeRunPath("space", "app", owner, "run")
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case base + "/status":
+						if err := json.NewEncoder(w).Encode(map[string]any{
+							"status": "WAITING", "previewReady": true,
+							"previewUrl": "https://preview.example.test", "productionUrl": "https://production.example.test",
+							"stages": []any{map[string]any{"key": "PUBLISH_GATE", "label": "Approval", "status": "WAITING", "steps": []any{}}},
+						}); err != nil {
+							t.Errorf("encode status: %v", err)
+						}
+					case base + "/logs/download":
+						if err := json.NewEncoder(w).Encode(map[string]any{"status": "success", "link": link}); err != nil {
+							t.Errorf("encode download: %v", err)
+						}
+					case base + "/stage/BUILD/logs/download":
+						if err := json.NewEncoder(w).Encode(map[string]any{"status": "success", "link": link, "expires": "0001-01-01T00:00:00Z"}); err != nil {
+							t.Errorf("encode stage download: %v", err)
+						}
+					case base + "/stage/BUILD/logs", base + "/stage/SECURITY/logs":
+						if err := json.NewEncoder(w).Encode(map[string]any{"status": "SUCCESS", "lines": []string{"\x1b[33;1mbuild\x1b[0m", "plain"}}); err != nil {
+							t.Errorf("encode logs: %v", err)
+						}
+					default:
+						http.Error(w, "unexpected path "+r.URL.Path, http.StatusNotFound)
+					}
+				}))
+				t.Cleanup(server.Close)
+
+				ctx := spaceTestContext(server.URL, "", "")
+				ctx.Id = "app/run"
+				ctx.Ids = map[string]string{"app": "app", string(owner): "run"}
+				ctx.FlagValues = map[string]any{"space": "space"}
+				for key, value := range action.flags {
+					ctx.FlagValues[key] = value
+				}
+				ctx.FormatFlags.Format = "json"
+				var out bytes.Buffer
+				if err := vibeRunLogWorkflowWithWriters(ctx, owner, &out, &bytes.Buffer{}); err != nil {
+					t.Fatalf("JSON workflow: %v\n%s", err, out.String())
+				}
+				var document map[string]any
+				if err := json.Unmarshal(out.Bytes(), &document); err != nil {
+					t.Fatalf("output is not one JSON document: %v\n%s", err, out.String())
+				}
+				if bytes.Contains(out.Bytes(), []byte{'\x1b'}) {
+					t.Fatalf("JSON contains a raw ANSI escape: %q", out.String())
+				}
+				if document["owner"] != string(owner) || document["appId"] != "app" || document["runId"] != "run" {
+					t.Fatalf("wrong result identity: %v", document)
+				}
+
+				switch {
+				case action.flags["follow"] == true:
+					if document["status"] != "WAITING" || document["waitingGate"] != "publish" || document["previewReady"] != true {
+						t.Fatalf("follow result = %v", document)
+					}
+					if document["previewUrl"] != "https://preview.example.test" || document["productionUrl"] != "https://production.example.test" {
+						t.Fatalf("follow URLs = %v", document)
+					}
+					stages, _ := document["stages"].([]any)
+					commands, _ := document["nextCommands"].([]any)
+					if len(stages) != 1 || len(commands) != 2 || !strings.Contains(commands[0].(string), ":approve app/run") || !strings.Contains(commands[1].(string), ":reject app/run") {
+						t.Fatalf("follow stages/commands = %v / %v", stages, commands)
+					}
+				case action.flags["download"] == true:
+					if document["status"] != "success" || document["link"] != link {
+						t.Fatalf("download result = %v", document)
+					}
+					if _, present := document["expires"]; present {
+						t.Fatalf("absent/zero expiry was emitted: %v", document)
+					}
+				default:
+					if document["status"] != "SUCCESS" || document["log"] != "build\nplain" || document["stage"] != action.flags["stage"] {
+						t.Fatalf("stage log result = %v", document)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestVibeRunLogWorkflowTextANSI(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		isPty    bool
+		wantANSI bool
+	}{
+		{name: "non-TTY strips ANSI"},
+		{name: "TTY preserves ANSI", isPty: true, wantANSI: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(map[string]any{"status": "SUCCESS", "lines": []string{"\x1b[33;1mbuild\x1b[0m"}}); err != nil {
+					t.Errorf("encode logs: %v", err)
+				}
+			}))
+			t.Cleanup(server.Close)
+			ctx := spaceTestContext(server.URL, "", "")
+			ctx.Id = "app/run"
+			ctx.Ids = map[string]string{"app": "app", "deployment": "run"}
+			ctx.FlagValues = map[string]any{"space": "space", "stage": "BUILD"}
+			ctx.IsPty = tt.isPty
+			var out bytes.Buffer
+			if err := vibeRunLogWorkflowWithWriters(ctx, vibeRunDeployment, &out, &bytes.Buffer{}); err != nil {
+				t.Fatalf("text workflow: %v", err)
+			}
+			if got := strings.Contains(out.String(), "\x1b"); got != tt.wantANSI || !strings.Contains(out.String(), "build") {
+				t.Fatalf("ANSI present = %v, want %v; output = %q", got, tt.wantANSI, out.String())
+			}
+		})
+	}
+}
+
+func TestFollowVibeRunJSONFailure(t *testing.T) {
+	status := &vibeRunStatus{Status: "FAILED", Stages: []vibeRunStage{{Key: "BUILD", Status: "FAILED", Failure: &vibeFailure{ShortSummary: "build failed", SuggestedFix: "fix source"}}}}
+	poller, _ := vibeSequencePoller(vibePollResult{status: status})
+	var out bytes.Buffer
+	err := followVibeRun(vibeFollowTestContext(), vibeRunDeployment, "app", "run", followVibeRunOptions{
+		Out: &out, statusFn: poller,
+		resultFn: func(result *vibeRunFollowResult) error { return writeVibeJSON(&out, result) },
+	})
+	if err == nil {
+		t.Fatal("FAILED run returned nil")
+	}
+	var document map[string]any
+	if err := json.Unmarshal(out.Bytes(), &document); err != nil {
+		t.Fatalf("failure output is not one JSON document: %v\n%s", err, out.String())
+	}
+	failure, _ := document["failure"].(map[string]any)
+	if document["status"] != "FAILED" || failure["shortSummary"] != "build failed" || failure["suggestedFix"] != "fix source" {
+		t.Fatalf("failure result = %v", document)
+	}
+}
+
+func TestVibeLogDownloadExpiry(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		expires string
+	}{
+		{name: "omitted"},
+		{name: "zero", expires: "0001-01-01T00:00:00Z"},
+		{name: "real", expires: "2027-01-02T03:04:05.123456Z"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			response := vibeLogsDownload{Status: "success", Expires: tt.expires}
+			normalizeVibeLogExpiry(&response)
+			var out bytes.Buffer
+			writeVibeLogDownload(&out, &response)
+			if tt.expires == "" || strings.HasPrefix(tt.expires, "0001-") {
+				if response.Expires != "" || strings.Contains(out.String(), "Expires:") {
+					t.Fatalf("empty expiry output = %q, response = %q", out.String(), response.Expires)
+				}
+			} else if response.Expires != tt.expires || !strings.Contains(out.String(), "Expires: "+tt.expires) {
+				t.Fatalf("real expiry output = %q, response = %q", out.String(), response.Expires)
+			}
+		})
+	}
+}

@@ -302,9 +302,9 @@ nouns:
         label: Awaiting Decision
         expr: string(it.awaitingDecision ?? false)
       - id: live
-        expr: string(it.live ?? false)
+        expr: 'it.live == nil ? "" : string(it.live)'
       - id: preview
-        expr: string(it.preview ?? false)
+        expr: 'it.preview == nil ? "" : string(it.preview)'
       - id: preview_ready
         label: Preview Ready
         expr: string(it.previewReady ?? false)
