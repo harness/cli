@@ -18,6 +18,7 @@ import (
 	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/endpoint"
+	"github.com/harness/cli/v3/pkg/format"
 	"github.com/harness/cli/v3/pkg/registry"
 	"github.com/harness/cli/v3/pkg/spec"
 )
@@ -35,6 +36,7 @@ const (
 	resumeVibeappWorkflowID           = "resume_vibeapp"
 	scaleVibeappWorkflowID            = "scale_vibeapp"
 	updateVibeappSubdomainWorkflowID  = "update_vibeapp_subdomain"
+	updatedVibeAppDetailFormatterID   = "vibeapp_updated_detail"
 
 	vibeWorkflowPollInterval = 3 * time.Second
 	vibeWorkflowMaxPolls     = 600
@@ -224,6 +226,11 @@ func decideVibeRunWithWriters(ctx *cmdctx.Ctx, owner vibeRunOwner, decision stri
 		fmt.Fprintf(out, "%s recorded for %s %s at the %s gate.\n", decision, owner, runID, gate)
 	}
 	return followVibeRun(ctx, owner, appID, runID, opts)
+}
+
+func formatUpdatedVibeAppDetail(w io.Writer, d cmdctx.DataAccessor) error {
+	fmt.Fprintf(w, "\nUpdated Vibe App %s\n", d.GetString("it.id"))
+	return formatVibeAppDetail(w, d)
 }
 
 func vibeappOperationWorkflow(ctx *cmdctx.Ctx, operation func() error) error {
@@ -588,7 +595,10 @@ func printUpdatedVibeappSubdomainURLs(ctx *cmdctx.Ctx, appID, subdomain string, 
 			return fmt.Errorf("vibe app %s not found after its subdomain change", appID)
 		}
 		if vibeURLHasSubdomain(app.ProductionURL, subdomain) {
-			fmt.Fprintf(out, "Preview URL: %s\nProduction URL: %s\n", app.PreviewURL, app.ProductionURL)
+			writeVibeLabeledValues(out, []format.LabeledValue{
+				{Label: "Preview URL", Value: app.PreviewURL},
+				{Label: "Production URL", Value: app.ProductionURL},
+			})
 			return nil
 		}
 		if poll+1 < maxPolls && !sleepFn(ctx.Context, vibeWorkflowPollInterval) {

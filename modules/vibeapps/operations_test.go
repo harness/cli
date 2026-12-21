@@ -18,6 +18,7 @@ import (
 
 	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
+	"github.com/harness/cli/v3/pkg/extractutil"
 	"github.com/harness/cli/v3/pkg/spec"
 )
 
@@ -365,6 +366,16 @@ func TestPrintUpdatedVibeappSubdomainURLs(t *testing.T) {
 		t.Fatalf("calls=%d output=%q err=%v", calls, out.String(), err)
 	}
 
+	out.Reset()
+	err = printUpdatedVibeappSubdomainURLs(ctx, "app", "new-label", &out, 1, nil,
+		func() (*vibeappDetail, error) {
+			return &vibeappDetail{ProductionURL: "https://new-label-slug.example.invalid"}, nil
+		})
+	if err != nil || strings.Contains(out.String(), "Preview URL:") || !strings.Contains(out.String(), "Production URL:") {
+		t.Fatalf("output with no preview URL = %q, err = %v", out.String(), err)
+	}
+	assertCleanVibeText(t, out.String())
+
 	err = printUpdatedVibeappSubdomainURLs(ctx, "app", "new-label", &bytes.Buffer{}, 1, nil,
 		func() (*vibeappDetail, error) {
 			return &vibeappDetail{ProductionURL: "https://old-label.example.invalid"}, nil
@@ -372,6 +383,23 @@ func TestPrintUpdatedVibeappSubdomainURLs(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "have not updated yet") {
 		t.Fatalf("stale URL error = %v", err)
 	}
+}
+
+func TestFormatUpdatedVibeAppDetail(t *testing.T) {
+	item := map[string]any{"id": "app", "name": "Renamed", "description": "", "size": "", "source": map[string]any{"branch": "main"}}
+	var out bytes.Buffer
+	if err := formatUpdatedVibeAppDetail(&out, extractutil.MakeDataAccessor(nil, item)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Updated Vibe App app") || !strings.Contains(out.String(), "Source Branch:") {
+		t.Fatalf("updated app output is incomplete:\n%s", out.String())
+	}
+	for _, absent := range []string{"Description:", "Size:"} {
+		if strings.Contains(out.String(), absent) {
+			t.Errorf("updated app output contains empty field %q:\n%s", absent, out.String())
+		}
+	}
+	assertCleanVibeText(t, out.String())
 }
 
 func TestNormalizeVibeAppSize(t *testing.T) {

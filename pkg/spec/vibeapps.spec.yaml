@@ -497,6 +497,7 @@ commands:
       update_body_wrap: ""
       item_expr: it
       text_header: "\nUpdated Vibe App {{ctx.id}}\n"
+      text_formatter: vibeapp_updated_detail
 
   - command: update vibeapp:subdomain
     verb: update

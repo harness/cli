@@ -12,6 +12,7 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterTextFormatter("vibespace_detail", formatVibeSpaceDetail)
 	reg.RegisterTextFormatter("vibeapp_detail", formatVibeAppDetail)
 	reg.RegisterTextFormatter(vibeRunDetailFormatterID, formatVibeRunDetail)
+	reg.RegisterTextFormatter(updatedVibeAppDetailFormatterID, formatUpdatedVibeAppDetail)
 	reg.RegisterFlagResolveFn(resolveVibeSpaceFlagFn, resolveVibeSpace)
 	reg.RegisterFetchFn(listVibeappDeploymentsFetchFnID, vibeappDeploymentFetch)
 	reg.RegisterWorkflow(pullVibeappWorkflowID, pullVibeappWorkflow)
