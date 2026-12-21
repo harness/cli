@@ -376,6 +376,76 @@ func describeDeployPlan(plan *deployPlan, link *vibeappLink, force bool) string 
 	}
 }
 
+type vibeappDeployAppResult struct {
+	ID         string `json:"id"`
+	Identifier string `json:"identifier,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Status     string `json:"status,omitempty"`
+	SourceID   string `json:"sourceId,omitempty"`
+}
+
+type vibeappDeployConfigSummary struct {
+	File                 string `json:"file,omitempty"`
+	EnvironmentVariables int    `json:"environmentVariables,omitempty"`
+	Secrets              int    `json:"secrets,omitempty"`
+}
+
+type vibeappDeployCheckResult struct {
+	SpaceID     string                      `json:"spaceId"`
+	ProjectRoot string                      `json:"projectRoot"`
+	PlanKind    deployPlanKind              `json:"planKind"`
+	App         *vibeappDeployAppResult     `json:"app,omitempty"`
+	FileCount   int                         `json:"fileCount"`
+	TotalBytes  int64                       `json:"totalBytes"`
+	Name        string                      `json:"name"`
+	Framework   string                      `json:"framework,omitempty"`
+	Database    string                      `json:"database,omitempty"`
+	Config      *vibeappDeployConfigSummary `json:"config,omitempty"`
+}
+
+type vibeappDeployResult struct {
+	vibeRunFollowResult
+	SpaceID       string `json:"spaceId"`
+	SourceID      string `json:"sourceId"`
+	Started       bool   `json:"started"`
+	ExistingRun   bool   `json:"existingRun"`
+	FollowCommand string `json:"followCommand,omitempty"`
+}
+
+func newVibeappDeployConfigSummary(ctx *cmdctx.Ctx) *vibeappDeployConfigSummary {
+	summary := &vibeappDeployConfigSummary{
+		File:                 cmdctx.GetString(ctx.FlagValues, "config-file"),
+		EnvironmentVariables: len(cmdctx.GetStringSlice(ctx.FlagValues, "env-var")),
+		Secrets:              len(cmdctx.GetStringSlice(ctx.FlagValues, "secret")),
+	}
+	if summary.File == "" && summary.EnvironmentVariables == 0 && summary.Secrets == 0 {
+		return nil
+	}
+	return summary
+}
+
+func newVibeappDeployCheckResult(spaceID, root, name, framework, database string, stats *deployFileStats, plan *deployPlan, link *vibeappLink, ctx *cmdctx.Ctx) *vibeappDeployCheckResult {
+	result := &vibeappDeployCheckResult{
+		SpaceID: spaceID, ProjectRoot: root, PlanKind: plan.Kind,
+		FileCount: len(stats.Files), TotalBytes: stats.TotalBytes,
+		Name: name, Framework: framework, Database: database,
+		Config: newVibeappDeployConfigSummary(ctx),
+	}
+	if plan.App != nil {
+		result.App = &vibeappDeployAppResult{
+			ID: plan.App.ID, Identifier: plan.App.Identifier, Name: plan.App.Name, Status: plan.App.Status,
+		}
+		if plan.App.Source != nil {
+			result.App.SourceID = plan.App.Source.ID
+		}
+	} else if plan.AppID != "" {
+		result.App = &vibeappDeployAppResult{ID: plan.AppID, Name: plan.AppName}
+	} else if plan.Kind == deployPlanRecreateLink && link != nil {
+		result.App = &vibeappDeployAppResult{ID: link.AppID, SourceID: link.SourceID}
+	}
+	return result
+}
+
 type vibeappDeployOptions struct {
 	out                 io.Writer
 	errOut              io.Writer
@@ -411,6 +481,12 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 	}
 	if opts.summaryPollInterval == 0 {
 		opts.summaryPollInterval = 3 * time.Second
+	}
+	jsonOutput := ctx.FormatFlags.Format == "json"
+	output := opts.out
+	if jsonOutput {
+		opts.out = io.Discard
+		opts.errOut = io.Discard
 	}
 
 	if err := requireGit(); err != nil {
@@ -449,7 +525,16 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 	}
 	fmt.Fprintf(opts.errOut, "Space: %s\n", spaceID)
 	fmt.Fprintln(opts.errOut, describeDeployPlan(plan, link, cmdctx.GetBool(ctx.FlagValues, "force")))
+	name := cmdctx.GetString(ctx.FlagValues, "name")
+	if name == "" {
+		name = filepath.Base(root)
+	}
+	framework := cmdctx.GetString(ctx.FlagValues, "framework")
+	database := cmdctx.GetString(ctx.FlagValues, "database")
 	if cmdctx.GetBool(ctx.FlagValues, "check") {
+		if jsonOutput {
+			return writeVibeJSON(output, newVibeappDeployCheckResult(spaceID, root, name, framework, database, stats, plan, link, ctx))
+		}
 		return nil
 	}
 
@@ -470,12 +555,6 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 	}
 	defer os.Remove(tmpPath)
 
-	name := cmdctx.GetString(ctx.FlagValues, "name")
-	if name == "" {
-		name = filepath.Base(root)
-	}
-	framework := cmdctx.GetString(ctx.FlagValues, "framework")
-	database := cmdctx.GetString(ctx.FlagValues, "database")
 	noFollow := cmdctx.GetBool(ctx.FlagValues, "no-follow")
 
 	var app *vibeappDetail
@@ -539,6 +618,28 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 	}
 	if err != nil {
 		return err
+	}
+	if jsonOutput {
+		newResult := func(runResult vibeRunFollowResult) *vibeappDeployResult {
+			return &vibeappDeployResult{
+				vibeRunFollowResult: runResult, SpaceID: spaceID, SourceID: app.Source.ID,
+				Started: started, ExistingRun: !started && runID != "",
+			}
+		}
+		if runID == "" {
+			return writeVibeJSON(output, newResult(*newVibeRunFollowResult(owner, app.ID, runID, nil, nil, "", nil)))
+		}
+		if noFollow {
+			result := newResult(*newVibeRunFollowResult(owner, app.ID, runID, nil, nil, "", nil))
+			result.FollowCommand = vibeResumeCommand(owner, app.ID, runID)
+			return writeVibeJSON(output, result)
+		}
+		return opts.follow(owner, app.ID, runID, followVibeRunOptions{
+			Wait: cmdctx.GetBool(ctx.FlagValues, "wait"),
+			resultFn: func(result *vibeRunFollowResult) error {
+				return writeVibeJSON(output, newResult(*result))
+			},
+		})
 	}
 	if runID == "" {
 		return nil

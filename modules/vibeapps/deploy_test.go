@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1115,4 +1116,202 @@ func TestPrintVibeappDeployDetailsOmitsUnavailableURLs(t *testing.T) {
 		t.Errorf("empty production URL was printed:\n%s", out.String())
 	}
 	assertCleanVibeText(t, out.String())
+}
+
+func decodeDeployTestJSON(t *testing.T, output string) map[string]any {
+	t.Helper()
+	decoder := json.NewDecoder(strings.NewReader(output))
+	var result map[string]any
+	if err := decoder.Decode(&result); err != nil {
+		t.Fatalf("output is not valid JSON: %v\n%s", err, output)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		t.Fatalf("output contains more than one JSON document: %v\n%s", err, output)
+	}
+	return result
+}
+
+func requireDeployTestJSONString(t *testing.T, result map[string]any, key, want string) {
+	t.Helper()
+	if got := result[key]; got != want {
+		t.Errorf("%s = %#v, want %q", key, got, want)
+	}
+}
+
+func TestDeployCheckJSON(t *testing.T) {
+	root := deployTestRepo(t)
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatalf("resolve project root: %v", err)
+	}
+	ctx := deployTestContext("http://unused.invalid")
+	ctx.FormatFlags.Format = "json"
+	ctx.FlagValues["check"] = true
+	ctx.FlagValues["name"] = "chosen-name"
+	ctx.FlagValues["database"] = "supabase"
+	ctx.FlagValues["env-var"] = []string{"LOG_LEVEL=info", "FEATURE_X=on"}
+	ctx.FlagValues["secret"] = []string{"TOKEN=account.placeholder"}
+	var out, errOut bytes.Buffer
+	if err := vibeappDeploy(ctx, vibeappDeployOptions{out: &out, errOut: &errOut}); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	result := decodeDeployTestJSON(t, out.String())
+	requireDeployTestJSONString(t, result, "spaceId", "space")
+	requireDeployTestJSONString(t, result, "projectRoot", resolvedRoot)
+	requireDeployTestJSONString(t, result, "planKind", "create")
+	requireDeployTestJSONString(t, result, "name", "chosen-name")
+	requireDeployTestJSONString(t, result, "framework", "static")
+	requireDeployTestJSONString(t, result, "database", "supabase")
+	if result["fileCount"] != float64(2) || result["totalBytes"].(float64) <= 0 {
+		t.Errorf("file summary = count %#v, bytes %#v", result["fileCount"], result["totalBytes"])
+	}
+	config, ok := result["config"].(map[string]any)
+	if !ok || config["environmentVariables"] != float64(2) || config["secrets"] != float64(1) {
+		t.Errorf("config summary = %#v", result["config"])
+	}
+	if strings.Contains(out.String(), "LOG_LEVEL=info") || strings.Contains(out.String(), "account.placeholder") {
+		t.Errorf("config values leaked into output:\n%s", out.String())
+	}
+	if errOut.Len() != 0 {
+		t.Errorf("human output was written in JSON mode:\n%s", errOut.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, vibeappLinkFile)); !os.IsNotExist(err) {
+		t.Errorf("check wrote a link file: %v", err)
+	}
+}
+
+func TestDeployNewAppNoFollowJSON(t *testing.T) {
+	deployTestRepo(t)
+	uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(uploadServer.Close)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case spacePath("space") + "/apps":
+			app := deployTestApp("app", "source", "PENDING_ONBOARDING")
+			app["source"] = map[string]any{"id": "source", "versions": []any{deployTestVersion("v1", vibeUpload{URL: uploadServer.URL})}}
+			writeDeployTestJSON(t, w, http.StatusCreated, app)
+		case spacePath("space") + "/apps/app/onboardings":
+			writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "onboarding"})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
+		}
+	}))
+	t.Cleanup(server.Close)
+	ctx := deployTestContext(server.URL)
+	ctx.FormatFlags.Format = "json"
+	var out, errOut bytes.Buffer
+	if err := vibeappDeploy(ctx, vibeappDeployOptions{out: &out, errOut: &errOut}); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	result := decodeDeployTestJSON(t, out.String())
+	for key, want := range map[string]string{
+		"spaceId": "space", "sourceId": "source", "owner": "onboarding", "appId": "app", "runId": "onboarding",
+		"followCommand": "harness get vibeapp_onboarding:log app/onboarding --follow",
+	} {
+		requireDeployTestJSONString(t, result, key, want)
+	}
+	if result["started"] != true || result["existingRun"] != false {
+		t.Errorf("start indicators = started %#v, existingRun %#v", result["started"], result["existingRun"])
+	}
+	if errOut.Len() != 0 {
+		t.Errorf("human output was written in JSON mode:\n%s", errOut.String())
+	}
+}
+
+func TestDeployExistingAppJSONResults(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		started       bool
+		status        string
+		waitingGate   string
+		failure       string
+		productionURL string
+		wantErr       bool
+	}{
+		{name: "existing run waiting at gate", status: "WAITING", waitingGate: "publish"},
+		{name: "new run failed", started: true, status: "FAILED", failure: "build failed", wantErr: true},
+		{name: "new run succeeded", started: true, status: "SUCCESS", productionURL: "https://example.invalid/production"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := deployTestRepo(t)
+			existingDeployTestApp(t, root)
+			uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+			t.Cleanup(uploadServer.Close)
+			base := spacePath("space") + "/apps/app"
+			runID := "existing-deployment"
+			if tc.started {
+				runID = "deployment"
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case base:
+					writeDeployTestJSON(t, w, http.StatusOK, deployTestApp("app", "source", "ACTIVE"))
+				case base + "/sources/source/versions":
+					writeDeployTestJSON(t, w, http.StatusCreated, deployTestVersion("v2", vibeUpload{URL: uploadServer.URL}))
+				case base + "/sources/source/versions/v2/upload-complete":
+					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"id": "v2", "status": "READY"})
+				case base + "/versions":
+					writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"started": tc.started, "deploymentId": runID})
+				case base + "/deployments/" + runID + "/status":
+					stage := map[string]any{"key": "BUILD", "status": tc.status}
+					if tc.waitingGate != "" {
+						stage = map[string]any{"key": "PUBLISH_GATE", "status": "WAITING"}
+					}
+					response := map[string]any{
+						"status": tc.status, "previewReady": true, "previewUrl": "https://example.invalid/preview",
+						"productionUrl": tc.productionURL, "stages": []any{stage},
+					}
+					if tc.failure != "" {
+						response["failure"] = map[string]any{"shortSummary": tc.failure, "suggestedFix": "fix the build"}
+					}
+					writeDeployTestJSON(t, w, http.StatusOK, response)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
+				}
+			}))
+			t.Cleanup(server.Close)
+			ctx := deployTestContext(server.URL)
+			ctx.FormatFlags.Format = "json"
+			ctx.FlagValues["no-follow"] = false
+			var out, errOut bytes.Buffer
+			err := vibeappDeploy(ctx, vibeappDeployOptions{out: &out, errOut: &errOut})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("deploy error = %v, wantErr %t", err, tc.wantErr)
+			}
+			result := decodeDeployTestJSON(t, out.String())
+			for key, want := range map[string]string{
+				"spaceId": "space", "sourceId": "source", "owner": "deployment", "appId": "app", "runId": runID,
+				"status": tc.status, "previewUrl": "https://example.invalid/preview",
+			} {
+				requireDeployTestJSONString(t, result, key, want)
+			}
+			if result["started"] != tc.started || result["existingRun"] != !tc.started {
+				t.Errorf("start indicators = started %#v, existingRun %#v", result["started"], result["existingRun"])
+			}
+			if stages, ok := result["stages"].([]any); !ok || len(stages) != 1 {
+				t.Errorf("stages = %#v", result["stages"])
+			}
+			if tc.waitingGate != "" {
+				requireDeployTestJSONString(t, result, "waitingGate", tc.waitingGate)
+				if commands, ok := result["nextCommands"].([]any); !ok || len(commands) != 2 {
+					t.Errorf("nextCommands = %#v", result["nextCommands"])
+				}
+			}
+			if tc.failure != "" {
+				failure, ok := result["failure"].(map[string]any)
+				if !ok || failure["shortSummary"] != tc.failure || failure["suggestedFix"] != "fix the build" {
+					t.Errorf("failure = %#v", result["failure"])
+				}
+			}
+			if tc.productionURL != "" {
+				requireDeployTestJSONString(t, result, "productionUrl", tc.productionURL)
+			}
+			if errOut.Len() != 0 {
+				t.Errorf("human output was written in JSON mode:\n%s", errOut.String())
+			}
+		})
+	}
 }
