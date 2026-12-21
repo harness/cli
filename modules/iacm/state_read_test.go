@@ -6,10 +6,11 @@ package iacm
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/exprenv"
-	"github.com/stretchr/testify/assert"
 )
 
 func TestTerraformAddress(t *testing.T) {
