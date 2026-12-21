@@ -1,0 +1,7 @@
+Case: P1-Q04
+Date: 2026-12-19T19:15:32Z
+Command: bash -c set\ -e\;\ harness-dev\ list\ vibeapp\ --space\ \"\$SPACE\"\ --format\ json\ 2\>\"\$TMP/q04.err\"\ \>\"\$TMP/q04.json\"\;\ test\ \!\ -s\ \"\$TMP/q04.err\"\;\ harness-dev\ list\ vibeapp\ --format\ json\ 2\>/dev/null\ \>\"\$TMP/q04auto.json\"\;\ python3\ -c\ \'import\ json\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/q04.json\"\)\)\ or\ \[\]\;\ b=json.load\(open\(\"/tmp/pl78549-e2e/q04auto.json\"\)\)\ or\ \[\]\;\ assert\ \[x\[\"id\"\]\ for\ x\ in\ a\]==\[x\[\"id\"\]\ for\ x\ in\ b\]\;\ print\(\"ASSERT\ same\ rows\;\ explicit-space\ stderr\ empty\;\ rows\"\,len\(a\)\)\' 
+ASSERT same rows; explicit-space stderr empty; rows 4
+
+Exit: 0
+Elapsed: 3s

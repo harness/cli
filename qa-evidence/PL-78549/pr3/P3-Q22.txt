@@ -1,0 +1,26 @@
+Case: P3-Q22
+Date: 2026-12-19
+Build: harness-dev a3ead43 (full stack)
+Result: PASS — timings extracted from the saved transcripts; P3-Q13 was additionally measured in this finishing run.
+
+| Operation | Observed time | Evidence |
+|---|---:|---|
+| First create/upload/onboarding to publish gate | 532s | P3-Q02.txt |
+| First onboarding approve to production SUCCESS | 143s | P3-Q03.txt |
+| First deploy gate + approval, total | 675s | P3-Q02.txt + P3-Q03.txt |
+| New-version `deploy --wait`, including gate wait and approval | 483s | P3-Q06.txt |
+| New-version `--no-follow`, subsequent log follow to gate | 236s | P3-Q08.txt |
+| Forced-adoption new-version deploy to gate (re-measured) | 331s | P3-Q13.txt |
+| Forced-adoption approval to production (re-measured) | 166s | P3-Q13.txt |
+| Rollback to gate / approve to production | 163s / 183s | ../pr4/P4-Q01.txt |
+| Rollback to gate / reject and production verification | 169s / 5s (174s total case) | ../pr4/P4-Q03.txt |
+| API rollback retries + follow + reject + production check (re-measured) | 182s total | ../pr2/P2-Q08.txt |
+| Chosen-version deploy to gate / approve | 162s / 163s | ../pr4/P4-Q04.txt |
+| Pause workflow | 178s | ../pr4/P4-Q06.txt |
+| Resume workflow | 166s | ../pr4/P4-Q08.txt |
+| Scale SMALL workflow | 165s | ../pr4/P4-Q09.txt |
+| Subdomain workflow, including CLI URL convergence output | 135s | ../pr4/P4-Q11.txt |
+| Redeploy when newest source was already built | 3s | ../pr4/P4-Q05.txt |
+| Delete confirmation attempt + forced delete + list/get verification | 7s total | ../pr4/P4-Q15.txt |
+
+P3-Q05's 4s transcript elapsed is only the post-deploy preview/production verification, so it is not reported as a deployment duration. P3-Q13's initial 332s wrapper exit was a test-harness PyYAML import error after the gate; the supplemental transcript completed the link assertion and measured the 166s approval. P2-Q08 began with two `no_rollback_target` responses and one generic `conflict`, then started on attempt four; its 182s includes those retries.

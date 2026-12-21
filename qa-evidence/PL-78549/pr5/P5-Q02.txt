@@ -1,0 +1,12 @@
+Case: P5-Q02
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — both runtime values stored, revision incremented, unrelated blocks preserved.
+
+$ harness-dev update vibeapp_config <app> --env default --env-var LOG_LEVEL=info --env-var FEATURE_X=on
+using space `<space>`
+Updated default config to revision 1.
+Config takes effect on the next deploy.
+Exit: 0
+Elapsed: 2s
+ASSERT revision +1; both variables stored; appConfigs, secrets and overlays unchanged

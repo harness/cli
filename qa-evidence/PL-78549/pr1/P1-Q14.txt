@@ -1,0 +1,50 @@
+Case: P1-Q14
+Date: 2026-12-19T21:06:55Z
+Command: bash -c set\ +e\;\ harness-dev\ list\ vibeapp\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\;\ assert\ isinstance\(json.load\(sys.stdin\)\,list\)\;\ print\(\"list\ JSON\ parsed\"\)\'\;\ lj=\$\?\;\ harness-dev\ list\ vibeapp\ --format\ yaml\ \>\"\$TMP/q114-list.yaml\"\ 2\>\&1\;\ ly=\$\?\;\ cat\ \"\$TMP/q114-list.yaml\"\;\ harness-dev\ list\ vibeapp\ --format\ table\ --columns\ identifier\,status\;\ lt=\$\?\;\ harness-dev\ get\ vibeapp\ \"\$MAINAPP\"\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\;\ assert\ json.load\(sys.stdin\)\[\"id\"\]\;\ print\(\"get\ JSON\ parsed\"\)\'\;\ gj=\$\?\;\ harness-dev\ get\ vibeapp\ \"\$MAINAPP\"\ --format\ yaml\ \>\"\$TMP/q114-get.yaml\"\ 2\>\&1\;\ gy=\$\?\;\ cat\ \"\$TMP/q114-get.yaml\"\;\ harness-dev\ get\ vibeapp\ \"\$MAINAPP\"\ --format\ table\ --columns\ name\,status\;\ gt=\$\?\;\ if\ test\ \"\$gy\"\ -eq\ 0\;\ then\ python3\ -c\ \'s=open\(\"/tmp/pl78549-e2e/q114-get.yaml\"\).read\(\)\;\ assert\ \"identifier:\"\ in\ s\ and\ \"status:\"\ in\ s\;\ print\(\"get\ YAML\ rendered\"\)\'\;\ fi\;\ echo\ \"format\ statuses\ list_json=\$lj\ list_yaml=\$ly\ list_table=\$lt\ get_json=\$gj\ get_yaml=\$gy\ get_table=\$gt\"\;\ test\ \"\$lj\"\ -eq\ 0\ -a\ \"\$ly\"\ -eq\ 0\ -a\ \"\$lt\"\ -eq\ 0\ -a\ \"\$gj\"\ -eq\ 0\ -a\ \"\$gy\"\ -eq\ 0\ -a\ \"\$gt\"\ -eq\ 0 
+using space `<space>`
+list JSON parsed
+using space `<space>`
+unknown format "yaml": must be one of json, jsonl, table, csv, tsv, markdown
+using space `<space>`
+ Identifier                  Status       
+──────────────────────────────────────────
+ vibe-cli-sampl-gentle-ibex  FAILED       
+ ui-control-fierce-wolf      PROVISIONING 
+ pl78672-review-quick-panda  FAILED       
+ static-main-polar-lark      ACTIVE       
+─────
+Showing 1-4 of 4
+using space `<space>`
+get JSON parsed
+using space `<space>`
+createdAt: "2026-12-19T19:14:42.687357Z"
+createdBy: <email>
+description: E2E metadata update
+expiresAt: "2027-01-18T20:34:09.234713Z"
+id: <app>
+identifier: static-main-polar-lark
+name: PL78549-E2E-updated
+previewUrl: https://<host>
+productionUrl: https://<host>
+repositoryUrl: https://<host>/ng/account/<account>/all/code/orgs/<org>/projects/<project>/repos/static-main-polar-lark
+source:
+  branch: main
+  id: <source>
+  origin: zip
+  repositoryUrl: https://<host>/ng/account/<account>/all/code/orgs/<org>/projects/<project>/repos/static-main-polar-lark
+spaceId: <space>
+status: ACTIVE
+subdomain:
+  maxLength: 26
+  slug: validation-for-essen
+updatedAt: "2026-12-19T20:37:03.263912Z"
+updatedBy: vibe-mode
+versions:
+  lastDeployedAt: "2026-12-19T19:26:23.877482Z"
+  latestVersion: v1
+unknown flag: --columns
+get YAML rendered
+format statuses list_json=0 list_yaml=1 list_table=0 get_json=0 get_yaml=0 get_table=1
+
+Exit: 1
+Elapsed: 7s

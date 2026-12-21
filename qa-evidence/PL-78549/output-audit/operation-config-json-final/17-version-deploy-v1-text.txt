@@ -1,0 +1,45 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 execute vibeapp_version:deploy <id>/<v1-id>
+START_UTC: 2026-12-21T16:09:30+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 188s
+JSON_STDOUT: not requested
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+vibeapp_deployment started: <id>
+BUILD: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: ACTIVE
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+  PREPARE_CHARTS: ACTIVE
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <id>/<id>
+harness execute vibeapp_deployment:reject <id>/<id>
+--- STDERR ---
+using space `<id>`

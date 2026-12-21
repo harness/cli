@@ -1,0 +1,18 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 execute vibeapp:resume <id>
+START_UTC: 2026-12-21T16:57:03+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 142s
+JSON_STDOUT: not requested
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+resume workflow started: <id>
+Workflow status: RUNNING
+preview: RUNNING
+production: RUNNING
+preview: SUCCESS
+Workflow status: SUCCESS
+production: SUCCESS
+Workflow <id> succeeded.
+--- STDERR ---
+using space `<id>`

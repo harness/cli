@@ -1,0 +1,9 @@
+Case: P1-Q10
+Date: 2026-12-19T19:15:00Z
+Command: bash -c set\ -e\;\ email=\$\(harness-dev\ list\ vibeapp\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\;\ print\(json.load\(sys.stdin\)\[0\]\[\"createdBy\"\]\)\'\)\;\ export\ email\;\ harness-dev\ list\ vibeapp\ --created-by\ \"\$email\"\ --all\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\,os\;\ a=json.load\(sys.stdin\)\;\ assert\ a\ and\ all\(x\[\"createdBy\"\]==os.environ\[\"email\"\]\ for\ x\ in\ a\)\;\ print\(\"ASSERT\ creator\ filter\ rows\"\,len\(a\)\,\"creator\"\,os.environ\[\"email\"\]\)\' 
+using space `<space>`
+using space `<space>`
+ASSERT creator filter rows 4 creator <email>
+
+Exit: 0
+Elapsed: 2s

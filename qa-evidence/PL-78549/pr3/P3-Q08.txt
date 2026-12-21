@@ -1,0 +1,52 @@
+Case: P3-Q08
+Date: 2026-12-19T19:36:19Z
+Command: bash -c cat\ \"\$TMP/q309-recovery-start.txt\"\;\ harness-dev\ get\ vibeapp_deployment:log\ \"\$APP/\$DEP\"\ --follow 
+Identifier: static-main-polar-lark
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_deployment started: <dep>
+To follow:
+harness get vibeapp_deployment:log <app>/<dep> --follow
+using space `<space>`
+BUILD: ACTIVE
+  BUILD_APP: ACTIVE
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+SECURITY: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<dep>
+harness execute vibeapp_deployment:reject <app>/<dep>
+
+Exit: 0
+Elapsed: 236s

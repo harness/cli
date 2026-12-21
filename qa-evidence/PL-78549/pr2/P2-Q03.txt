@@ -1,0 +1,18 @@
+Case: P2-Q03
+Date: 2026-12-19T19:17:34Z
+Command: bash -c set\ -e\;\ harness-dev\ list\ vibeapp_deployment\ \"\$APP\"\ --all\ 2\>\&1\ \|\ tee\ \"\$TMP/q03list.txt\"\;\ grep\ -q\ \"HTTP\ 405\"\ \"\$TMP/q03list.txt\"\;\ harness-dev\ list\ vibeapp_deployment\ \"\$APP\"\ --all\ --format\ json\ \>\"\$TMP/q03rows.json\"\;\ python3\ -c\ \'import\ json\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/q03rows.json\"\)\)\;\ kinds=\{x\[\"kind\"\]\ for\ x\ in\ a\}\;\ assert\ \{\"NEW_VERSION\"\,\"DEPLOY_VERSION\"\}\<=kinds\;\ print\(\"ASSERT\ fallback\ rows\ kinds\"\,kinds\)\' 
+using space `<space>`
+Deployments list is unavailable (HTTP 405); showing version-derived onboarding and deployment rows.
+ ID                      Kind            Version Tag  Status  Version Status  Live   Preview  Created By               Created                     
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <dep>  NEW_VERSION     v3.0.0               FAILED          false  true     <email>  2026-12-19T05:52:36.798092Z 
+ <dep>  NEW_VERSION     v2.0.0               SUCCEEDED       true   false    <email>  2026-12-18T23:00:46.927302Z 
+ <dep>  DEPLOY_VERSION  v1.0.0               FAILED          false  false    <email>  2026-12-18T22:47:00.481140Z 
+─────
+Showing 1-3 of 3
+using space `<space>`
+Deployments list is unavailable (HTTP 405); showing version-derived onboarding and deployment rows.
+ASSERT fallback rows kinds {'DEPLOY_VERSION', 'NEW_VERSION'}
+
+Exit: 0
+Elapsed: 4s

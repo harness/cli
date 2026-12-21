@@ -1,0 +1,8 @@
+Case: P1-Q07
+Date: 2026-12-19T19:14:58Z
+Command: harness-dev list vibeapp --status PENDING_ONBOARDING 
+using space `<space>`
+API error 400: status must be one of [PROVISIONING, DEPLOYING, ADMIN_APPROVAL_WAITING, ACTIVE, FAILED, STOPPED, DEGRADED], or EXPIRING.
+
+Exit: 1
+Elapsed: 1s

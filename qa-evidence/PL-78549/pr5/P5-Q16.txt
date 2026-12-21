@@ -1,0 +1,14 @@
+Case: P5-Q16
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — environment hosts exactly match app preview/production URLs.
+
+$ harness-dev list vibeapp_environment <app>
+using space `<space>`
+ ID                      Kind        Host                                                                Expires At                  
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <wl>  PREVIEW     <host>  2026-12-25T03:24:19.186397Z 
+ <wl>  PRODUCTION  <host>  2027-01-19T03:24:19.186397Z 
+─────
+Showing 1-2 of 2
+ASSERT PREVIEW and PRODUCTION hosts exactly match app detail URLs

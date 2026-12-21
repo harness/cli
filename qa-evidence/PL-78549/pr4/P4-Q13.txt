@@ -1,0 +1,11 @@
+Case: P4-Q13
+Date: 2026-12-19T19:28:35Z
+Command: bash -c set\ -e\;\ dest=\"\$TMP/pulls/ui-zip\"\;\ harness-dev\ pull\ vibeapp\ \"\$UIAPP\"\ \"\$dest\"\;\ unzip\ -p\ \"\$TMP/ui-static.zip\"\ index.html\ \|\ cmp\ -\ \"\$dest/index.html\"\;\ for\ f\ in\ space_id\ app_id\ source_id\;\ do\ grep\ -q\ \"\^\$f:\"\ \"\$dest/.harness/vibeapp.yaml\"\;\ done\;\ echo\ \"ASSERT\ clone\ matches\ uploaded\ zip\ and\ 3-field\ link\ written\"\;\ git\ -C\ \"\$dest\"\ remote\ -v\;\ if\ git\ -C\ \"\$dest\"\ config\ --get\ remote.origin.url\ \|\ grep\ -Eq\ \"x-api-key\|Authorization\|pat\\\\.\|Harness-Account\"\;\ then\ exit\ 1\;\ fi 
+using space `<space>`
+Cloning into '/tmp/pl78549-e2e/pulls/ui-zip'...
+ASSERT clone matches uploaded zip and 3-field link written
+origin	https://<host>/<account>/<org>/<project>/ui-static-lemon-wolf.git (fetch)
+origin	https://<host>/<account>/<org>/<project>/ui-static-lemon-wolf.git (push)
+
+Exit: 0
+Elapsed: 3s

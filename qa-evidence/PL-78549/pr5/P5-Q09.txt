@@ -1,0 +1,15 @@
+Case: P5-Q09
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — size and unknown app config keys rejected with hints; config unchanged.
+
+$ harness-dev update vibeapp_config <app> --env default --config-file invalid-size.yaml
+using space `<space>`
+replacing default config: invalid_app_config: appConfigs.size is not supported. Set config.resource_size (or POST .../scale) instead. (<request>)
+hint: use hpa, resources, replicas, or workloads; change app size with 'harness execute vibeapp:scale <app-id> --size <size>'
+Exit: 1
+$ harness-dev update vibeapp_config <app> --env default --config-file invalid-unknown.yaml
+using space `<space>`
+replacing default config: invalid_app_config: appConfigs.unknownKey is not supported. Supported keys: [hpa, replicas, resources, workloads]. (<request>)
+hint: use hpa, resources, replicas, or workloads; change app size with 'harness execute vibeapp:scale <app-id> --size <size>'
+Exit: 1

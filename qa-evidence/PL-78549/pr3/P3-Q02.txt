@@ -1,0 +1,66 @@
+Case: P3-Q02
+Date: 2026-12-19T19:14:40Z
+Command: harness-dev execute vibeapp:deploy --framework static 
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/static-main
+warning: no .gitignore found at /private/tmp/pl78549-e2e/repos/static-main — everything under the project root not already tracked by git will be zipped and uploaded
+Files to deploy: 1 (72 B)
+Space: <space>
+Plan: no linked app found — will create a new Vibe App
+Creating a new Vibe App...
+Created Vibe App static-main (<app>)
+Identifier: static-main-polar-lark
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_onboarding started: <ob>
+BUILD: PENDING
+  PROVISION_INFRA: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  PROVISION_INFRA: ACTIVE
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+SECURITY: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_onboarding:approve <app>/<ob>
+harness execute vibeapp_onboarding:reject <app>/<ob>
+
+Exit: 0
+Elapsed: 532s
+
+Supplemental preview verification:
+<!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v1</h1>
+HTTP 200

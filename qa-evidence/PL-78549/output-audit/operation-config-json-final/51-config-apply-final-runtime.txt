@@ -1,0 +1,20 @@
+Final approved JSON --apply runtime: PASS in preview and production; only secret presence observed.
+Preview:
+{
+  "status": "ok",
+  "contentVersion": "1",
+  "featureFlag": "final_apply_json",
+  "greeting": "hello_apply_json",
+  "logLevel": "warn",
+  "demoSecretPresent": true
+}
+Production:
+{
+  "status": "ok",
+  "contentVersion": "1",
+  "featureFlag": "final_apply_json",
+  "greeting": "hello_apply_json",
+  "logLevel": "warn",
+  "demoSecretPresent": true
+}
+RUNTIME_POLL_ELAPSED=2s

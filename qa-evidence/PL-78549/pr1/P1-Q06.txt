@@ -1,0 +1,17 @@
+Case: P1-Q06
+Date: 2026-12-19T19:15:35Z
+Command: bash -c set\ -e\;\ for\ st\ in\ ACTIVE\ FAILED\ EXPIRING\;\ do\ export\ st\;\ echo\ \"---\ \$st\ ---\"\;\ harness-dev\ list\ vibeapp\ --status\ \"\$st\"\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\,os\;\ a=json.load\(sys.stdin\)\ or\ \[\]\;\ st=os.environ\[\"st\"\]\;\ assert\ st==\"EXPIRING\"\ or\ all\(x\[\"status\"\]==st\ for\ x\ in\ a\)\;\ print\(\"rows\"\,len\(a\)\,\"filter\"\,st\)\'\;\ done\;\ harness-dev\ list\ vibeapp\ --status\ ACTIVE\ --status\ FAILED\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\;\ a=json.load\(sys.stdin\)\ or\ \[\]\;\ assert\ all\(x\[\"status\"\]\ in\ \(\"ACTIVE\"\,\"FAILED\"\)\ for\ x\ in\ a\)\;\ print\(\"repeated\ status\ rows\"\,len\(a\)\,\"all\ ACTIVE/FAILED\"\)\' 
+--- ACTIVE ---
+using space `<space>`
+rows 0 filter ACTIVE
+--- FAILED ---
+using space `<space>`
+rows 2 filter FAILED
+--- EXPIRING ---
+using space `<space>`
+rows 0 filter EXPIRING
+using space `<space>`
+repeated status rows 2 all ACTIVE/FAILED
+
+Exit: 0
+Elapsed: 6s

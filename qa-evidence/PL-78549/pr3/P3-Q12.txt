@@ -1,0 +1,11 @@
+Case: P3-Q12
+Date: 2026-12-19T19:19:56Z
+Command: bash -c set\ +e\;\ before=\$\(shasum\ .harness/vibeapp.yaml\ \|\ awk\ \'\{print\ \$1\}\'\)\;\ harness-dev\ execute\ vibeapp:deploy\ \"\$GITAPP\"\ --force\ --framework\ static\;\ rc=\$\?\;\ after=\$\(shasum\ .harness/vibeapp.yaml\ \|\ awk\ \'\{print\ \$1\}\'\)\;\ echo\ \"rc=\$rc\ link_unchanged=\$\(\[\ \"\$before\"\ =\ \"\$after\"\ \]\ \&\&\ echo\ yes\ \|\|\ echo\ no\)\"\;\ test\ \$rc\ -ne\ 0\ -a\ \"\$before\"\ =\ \"\$after\" 
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/static-main
+Files to deploy: 2 (82 B)
+this directory is linked to Vibe App <app> (.harness/vibeapp.yaml), which differs from the id passed (<app>); remove .harness/vibeapp.yaml if you meant to switch apps
+rc=1 link_unchanged=yes
+
+Exit: 0
+Elapsed: 1s

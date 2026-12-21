@@ -1,0 +1,27 @@
+Case: P4-Q06
+Date: 2026-12-19T20:28:13Z
+Command: bash /tmp/pl78549-e2e/q406.sh 
+using space `<space>`
+pause workflow started: <id>
+Workflow status: RUNNING
+preview: RUNNING
+production: RUNNING
+production: SUCCESS
+Workflow status: SUCCESS
+preview: SUCCESS
+Workflow <id> succeeded.
+pause_elapsed=178s
+using space `<space>`
+Traceback (most recent call last):
+  File "<stdin>", line 2, in <module>
+AssertionError: FAILED
+
+Exit: 1
+Elapsed: 181s
+
+Supplemental pause status/URL verification:
+using space `<space>`
+poll=1 status=STOPPED
+previewUrl HTTP 503
+productionUrl HTTP 503
+Observed final app status STOPPED

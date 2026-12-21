@@ -1,0 +1,7 @@
+Temporary removal: PASS
+Removed /tmp/pl78549-opcfg-final-0aa1d51 (source, pull-text, pull-json, raw unredacted captures, local state).
+Post-removal path absent: yes
+App deletion: see 52-delete-app-text.txt
+App 404 verification: see 53-get-deleted-404-text.txt and 54-get-deleted-404-json.txt
+Dummy secret deletion: see 55-delete-test-secret-text.txt
+Protected vibe-cli-demo and vibe-cli-sample apps/sources were not modified.

@@ -1,0 +1,13 @@
+Case: P1-Q01
+Date: 2026-12-19T19:14:50Z
+Command: bash -c set\ -e\;\ harness-dev\ list\ vibespace\;\ harness-dev\ list\ vibespace\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\;\ a=json.load\(sys.stdin\)\;\ st=\{x\[\"status\"\]\ for\ x\ in\ a\}\;\ assert\ len\(a\)==2\ and\ \{\"ACTIVE\"\,\"FAILED\"\}\<=st\,\(len\(a\)\,st\)\;\ print\(\"ASSERT\ two\ spaces\;\ ACTIVE\ and\ FAILED\ present\"\)\' 
+ ID                      Status  Org      Project            Created By  Created                     
+─────────────────────────────────────────────────────────────────────────────────────────────────────
+ <id>  FAILED                              VibeMode    2026-11-24T08:08:05.305130Z 
+ <space>  ACTIVE  default  <project>  VibeMode    2026-11-24T08:08:05.302821Z 
+─────
+Showing 1-2 of 2
+ASSERT two spaces; ACTIVE and FAILED present
+
+Exit: 0
+Elapsed: 2s

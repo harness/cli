@@ -1,0 +1,62 @@
+Case: P4-Q04
+Date: 2026-12-19T20:08:29Z
+Command: bash /tmp/pl78549-e2e/q404.sh 
+using space `<space>`
+chosen v1 workload version=<ver>
+using space `<space>`
+vibeapp_deployment started: <dep>
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+  PREPARE_CHARTS: ACTIVE
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<dep>
+harness execute vibeapp_deployment:reject <app>/<dep>
+chosen_version_to_gate=162s
+using space `<space>`
+APPROVED recorded for deployment <dep> at the publish gate.
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+chosen_version_approve=163s
+using space `<space>`
+<!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v1</h1>
+
+HTTP 200
+ASSERT chosen v1 approved and serving in production
+
+Exit: 0
+Elapsed: 330s

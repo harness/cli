@@ -1,0 +1,12 @@
+Case: P5-Q04
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — production FEATURE_X null overlay stored; default value retained.
+
+$ harness-dev update vibeapp_config <app> --env production --unset FEATURE_X
+using space `<space>`
+Updated production config to revision 1.
+Config takes effect on the next deploy.
+Exit: 0
+Elapsed: 2s
+ASSERT production FEATURE_X is null; default FEATURE_X remains on; production revision +1

@@ -1,0 +1,15 @@
+Case: P5-Q14
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — existing-app config flag rejected before upload; version list unchanged.
+
+$ harness-dev execute vibeapp:deploy --env-var LATE=x
+using space `<space>`
+Project root: /private/tmp/pl78549-pr5-final/repos/p5next
+Files to deploy: 3 (501 B)
+Space: <space>
+Plan: will push a new source version to linked Vibe App <app> (p5next) and trigger a run
+config flags are only supported for a first onboarding; use 'harness update vibeapp_config <app-id> --env <env>' for an existing app
+Exit: 1
+Elapsed: 0s
+ASSERT version list unchanged; no source upload/version write occurred

@@ -1,0 +1,42 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 list vibeapp_version <id> --format json (before JSON version-deploy retry)
+START_UTC: 2026-12-21T16:15:39+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 1s
+JSON_STDOUT: PASS (list, one document); redacted transcript also parses
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+[
+  {
+    "commitMessage": "Import the app from Vibe Mode zip upload",
+    "commitSha": "a48623eeb66e4ae5bf2aabb1f9f12ce39624b661",
+    "createdAt": "2026-12-21T15:57:12.566813Z",
+    "createdBy": "<email>",
+    "deploymentAuthor": "<email>",
+    "deploymentId": "<id>",
+    "id": "<id>",
+    "live": false,
+    "onboardingId": null,
+    "preview": false,
+    "status": "SUCCEEDED",
+    "versionNumber": 2,
+    "versionTag": "v2.0.0"
+  },
+  {
+    "commitMessage": "Import the app from Vibe Mode zip upload",
+    "commitSha": "70f19c325b68b123e634f0e3cc4ebca943bdc1d2",
+    "createdAt": "2026-12-21T15:47:00.081683Z",
+    "createdBy": "<email>",
+    "deploymentAuthor": "<email>",
+    "deploymentId": "<id>",
+    "id": "<id>",
+    "live": true,
+    "onboardingId": "<id>",
+    "preview": true,
+    "status": "SUCCEEDED",
+    "versionNumber": 1,
+    "versionTag": "v1.0.0"
+  }
+]
+--- STDERR ---
+using space `<id>`

@@ -1,0 +1,29 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 execute vibeapp_deployment:approve <id>/<id> --wait
+START_UTC: 2026-12-21T16:12:38+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 146s
+JSON_STDOUT: not requested
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+APPROVED recorded for deployment <id> at the publish gate.
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+--- STDERR ---
+using space `<id>`

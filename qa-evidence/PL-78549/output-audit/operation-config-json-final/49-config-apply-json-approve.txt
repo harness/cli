@@ -1,0 +1,168 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 execute vibeapp_deployment:approve <id>/<id> --wait --format json
+START_UTC: 2026-12-21T17:20:31+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 136s
+JSON_STDOUT: PASS (dict, one document); redacted transcript also parses
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+{
+  "owner": "deployment",
+  "appId": "<id>",
+  "runId": "<id>",
+  "status": "SUCCESS",
+  "stages": [
+    {
+      "key": "BUILD",
+      "label": "Build",
+      "status": "SKIPPED",
+      "failure": null,
+      "message": null,
+      "steps": [
+        {
+          "key": "BUILD_APP",
+          "label": "Building app",
+          "status": "SKIPPED",
+          "message": null
+        }
+      ],
+      "details": {
+        "awaitingApproval": false,
+        "status": "",
+        "scans": null,
+        "secretsFindings": null,
+        "violations": null
+      }
+    },
+    {
+      "key": "PREVIEW",
+      "label": "Preview",
+      "status": "SUCCESS",
+      "failure": null,
+      "message": null,
+      "steps": [
+        {
+          "key": "PREPARE_CHARTS",
+          "label": "Setting up app",
+          "status": "SUCCESS",
+          "message": null
+        },
+        {
+          "key": "INSTALL_PREVIEW",
+          "label": "Booting up preview",
+          "status": "SUCCESS",
+          "message": null
+        }
+      ],
+      "details": {
+        "awaitingApproval": false,
+        "status": "",
+        "scans": null,
+        "secretsFindings": null,
+        "violations": null
+      }
+    },
+    {
+      "key": "SECURITY",
+      "label": "Security",
+      "status": "SUCCESS",
+      "failure": null,
+      "message": {
+        "content": "Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment."
+      },
+      "steps": [
+        {
+          "key": "SAST_SCAN",
+          "label": "SAST scan",
+          "status": "SKIPPED",
+          "message": null
+        },
+        {
+          "key": "DEPENDENCY_SCAN",
+          "label": "Dependency scan",
+          "status": "SKIPPED",
+          "message": null
+        },
+        {
+          "key": "SECRETS_SCAN",
+          "label": "Secrets scan",
+          "status": "SKIPPED",
+          "message": null
+        }
+      ],
+      "details": {
+        "awaitingApproval": false,
+        "status": "PASSED",
+        "scans": {
+          "DEPENDENCY": {
+            "status": "",
+            "critical": 3,
+            "high": 11,
+            "medium": 14,
+            "low": 2
+          },
+          "SAST": {
+            "status": "",
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          }
+        },
+        "secretsFindings": 0,
+        "violations": []
+      }
+    },
+    {
+      "key": "PUBLISH_GATE",
+      "label": "Approval",
+      "status": "SUCCESS",
+      "failure": null,
+      "message": null,
+      "steps": [
+        {
+          "key": "PUBLISH_GATE",
+          "label": "Awaiting your go",
+          "status": "SUCCESS",
+          "message": null
+        }
+      ],
+      "details": {
+        "awaitingApproval": false,
+        "status": "",
+        "scans": null,
+        "secretsFindings": null,
+        "violations": null
+      }
+    },
+    {
+      "key": "PUBLISH",
+      "label": "Publish",
+      "status": "SUCCESS",
+      "failure": null,
+      "message": null,
+      "steps": [
+        {
+          "key": "PUBLISH",
+          "label": "Publish to production",
+          "status": "SUCCESS",
+          "message": null
+        }
+      ],
+      "details": {
+        "awaitingApproval": false,
+        "status": "",
+        "scans": null,
+        "secretsFindings": null,
+        "violations": null
+      }
+    }
+  ],
+  "previewReady": true,
+  "previewUrl": "https://<host>",
+  "productionUrl": "https://<host>",
+  "decision": "APPROVED",
+  "gate": "publish"
+}
+--- STDERR ---
+using space `<id>`

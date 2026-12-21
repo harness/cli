@@ -1,0 +1,19 @@
+Case: P3-Q21
+Date: 2026-12-19T19:19:54Z
+Command: harness-dev execute vibeapp:deploy <app> --force --framework static 
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/git-mismatch
+warning: no .gitignore found at /private/tmp/pl78549-e2e/repos/git-mismatch — everything under the project root not already tracked by git will be zipped and uploaded
+Files to deploy: 1 (19 B)
+Space: <space>
+Plan: Vibe App <app> (Hello-World) already exists — will adopt it, link this directory to it, push a new source version, and trigger a run
+Deploying to Vibe App <app>
+Identifier: hello-world-winter-hawk
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+creating source version: source_type_mismatch: This source is not a zip upload, so it cannot take a new zip. (<request>)
+hint: redeploy Git-sourced apps from their Git source; use a zip-sourced app for zip uploads
+
+Exit: 1
+Elapsed: 2s

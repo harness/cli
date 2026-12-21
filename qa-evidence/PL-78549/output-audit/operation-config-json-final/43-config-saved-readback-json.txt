@@ -1,0 +1,32 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 get vibeapp_config <id> --env default --format json
+START_UTC: 2026-12-21T17:11:25+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 2s
+JSON_STDOUT: PASS (dict, one document); redacted transcript also parses
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+{
+  "env": "default",
+  "appConfigs": {
+    "hpa": {
+      "enabled": true,
+      "maxReplicas": 3,
+      "minReplicas": 1
+    }
+  },
+  "runtimeConfigs": {
+    "FEATURE_FLAG": "final_json",
+    "GREETING": "hello_json",
+    "LOG_LEVEL": "warn"
+  },
+  "runtimeSecrets": {
+    "DEMO_SECRET": "<secret-ref>",
+    "VIBE_SAT_SECRET": "vibe_sat"
+  },
+  "revision": 8,
+  "updatedAt": "2026-12-21T17:11:24.164975Z",
+  "updatedBy": "<email>"
+}
+--- STDERR ---
+using space `<id>`

@@ -1,0 +1,70 @@
+Case: P4-Q01
+Date: 2026-12-19T19:43:53Z
+Command: bash /tmp/pl78549-e2e/q401.sh 
+using space `<space>`
+vibeapp_deployment started: <dep>
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+  PREPARE_CHARTS: ACTIVE
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<dep>
+harness execute vibeapp_deployment:reject <app>/<dep>
+rollback_to_gate_or_error=163s
+using space `<space>`
+using space `<space>`
+APPROVED recorded for deployment <dep> at the publish gate.
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+rollback_approve=183s
+using space `<space>`
+<!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v1</h1>
+
+HTTP 200
+using space `<space>`
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+AssertionError
+live [('v2.0.0', 'SUCCEEDED')]
+
+Exit: 1
+Elapsed: 351s
+
+Supplemental live-flag convergence poll:
+poll=1 live=v2.0.0
+poll=2 live=v1.0.0
+ASSERT production v1 and versions live flag converged to v1

@@ -1,0 +1,28 @@
+Case: P2-Q01
+Date: 2026-12-19T19:17:24Z
+Command: bash -c $'set -e; harness-dev list vibeapp_version "$APP" --all; harness-dev list vibeapp_version "$APP" --all --format json >"$TMP/q01versions.json"; harness-dev get vibeapp "$APP" --format json >"$TMP/q01app.json"; python3 - <<\'PY\'\nimport json,subprocess\np="/tmp/pl78549-e2e/"; vs=json.load(open(p+"q01versions.json")); app=json.load(open(p+"q01app.json")); assert len(vs)>=3; live=[v for v in vs if v.get("live")]; preview=[v for v in vs if v.get("preview")]; assert len(live)==len(preview)==1; print("live",live[0]["versionTag"],live[0]["status"],"preview",preview[0]["versionTag"],preview[0]["status"])\nfor kind,url in (("live",app["productionUrl"]),("preview",app["previewUrl"])):\n r=subprocess.run(["curl","-fsS","--max-time","60",url],capture_output=True,text=True); print(kind,"HTTP",r.returncode,"body",r.stdout[:240]); assert r.returncode==0 and r.stdout.strip()\nprint("ASSERT v1/v2/v3 listed; live/preview flags match serving URLs")\nPY' 
+using space `<space>`
+ ID                      Version Tag  Version  Status     Live   Preview  Commit                                    Created By               Deployment/Onboarding ID  Created                     
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <ver>  v3.0.0             3  FAILED     false  true                                               <email>  <dep>    2026-12-19T05:52:36.798092Z 
+ <ver>  v2.0.0             2  SUCCEEDED  true   false    f08fde87754e2f8afa538cd923a81b7734cd05e3  <email>  <dep>    2026-12-18T23:00:46.927302Z 
+ <ver>  v1.0.0             1  FAILED     false  false    14a2454c1044616b8b69398e2c9d5772f56bc286  <email>  <dep>    2026-12-18T22:47:00.481140Z 
+─────
+Showing 1-3 of 3
+using space `<space>`
+using space `<space>`
+live v2.0.0 SUCCEEDED preview v3.0.0 FAILED
+live HTTP 0 body <!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Vibe CLI sample</title></head>
+<body><h1>Vibe CLI sample v2</h1><p>Test app for PL-78549 CLI migration.</p></body>
+</html>
+
+preview HTTP 0 body <!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Vibe CLI sample</title></head>
+<body><h1>Vibe CLI sample v3</h1><p>Updated from the UI.</p></body></html>
+
+ASSERT v1/v2/v3 listed; live/preview flags match serving URLs
+
+Exit: 0
+Elapsed: 6s

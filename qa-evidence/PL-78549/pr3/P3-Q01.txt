@@ -1,0 +1,16 @@
+Case: P3-Q01
+Date: 2026-12-19T19:18:04Z
+Command: bash -c set\ -e\;\ harness-dev\ list\ vibeapp\ --all\ --format\ json\ \>\"\$TMP/q301before.json\"\;\ harness-dev\ execute\ vibeapp:deploy\ --check\ --framework\ static\;\ harness-dev\ list\ vibeapp\ --all\ --format\ json\ \>\"\$TMP/q301after.json\"\;\ python3\ -c\ \'import\ json\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/q301before.json\"\)\)\ or\ \[\]\;\ b=json.load\(open\(\"/tmp/pl78549-e2e/q301after.json\"\)\)\ or\ \[\]\;\ assert\ \[x\[\"id\"\]\ for\ x\ in\ a\]==\[x\[\"id\"\]\ for\ x\ in\ b\]\;\ print\(\"ASSERT\ app\ list\ unchanged\"\,len\(a\)\)\'\;\ test\ \!\ -e\ .harness/vibeapp.yaml\;\ echo\ \"ASSERT\ no\ link\ written\" 
+using space `<space>`
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/static-check
+warning: no .gitignore found at /private/tmp/pl78549-e2e/repos/static-check — everything under the project root not already tracked by git will be zipped and uploaded
+Files to deploy: 1 (20 B)
+Space: <space>
+Plan: no linked app found — will create a new Vibe App
+using space `<space>`
+ASSERT app list unchanged 4
+ASSERT no link written
+
+Exit: 0
+Elapsed: 4s

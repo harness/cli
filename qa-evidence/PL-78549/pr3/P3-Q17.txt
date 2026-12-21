@@ -1,0 +1,69 @@
+Case: P3-Q17
+Date: 2026-12-19T19:20:32Z
+Command: bash /tmp/pl78549-e2e/q17.sh 
+static framework: accepted by live P3-Q02 onboarding (cross-linked evidence)
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/q17-fw
+warning: no .gitignore found at /private/tmp/pl78549-e2e/repos/q17-fw — everything under the project root not already tracked by git will be zipped and uploaded
+Files to deploy: 1 (20 B)
+Space: <space>
+Plan: no linked app found — will create a new Vibe App
+Creating a new Vibe App...
+Created Vibe App q17fw (<app>)
+Identifier: q17fw-nimble-llama
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+starting onboarding: invalid_framework: framework must be one of the summary's framework options. (<request>)
+hint: use vite, nextjs, cra, sveltekit, or static
+invalid_framework_rc=1
+using space `<space>`
+
+Deleted Vibe App <app>
+
+cleanup_q17fw=0
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/q17-db
+warning: no .gitignore found at /private/tmp/pl78549-e2e/repos/q17-db — everything under the project root not already tracked by git will be zipped and uploaded
+Files to deploy: 1 (20 B)
+Space: <space>
+Plan: no linked app found — will create a new Vibe App
+Creating a new Vibe App...
+Created Vibe App q17db (<app>)
+Identifier: q17db-early-perch
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+starting onboarding: database_not_supported: database must be one of the summary's db options with supported true. (<request>)
+hint: choose a database listed as supported by the app source summary
+invalid_database_rc=1
+using space `<space>`
+
+Deleted Vibe App <app>
+
+cleanup_q17db=0
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/q17-supabase
+warning: no .gitignore found at /private/tmp/pl78549-e2e/repos/q17-supabase — everything under the project root not already tracked by git will be zipped and uploaded
+Files to deploy: 1 (20 B)
+Space: <space>
+Plan: no linked app found — will create a new Vibe App
+Creating a new Vibe App...
+Created Vibe App q17supabase (<app>)
+Identifier: q17supabase-ember-okapi
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_onboarding started: <id>
+To follow:
+harness get vibeapp_onboarding:log <app>/<id> --follow
+supabase_rc=0
+using space `<space>`
+
+Deleted Vibe App <app>
+
+cleanup_q17supabase=0
+summary invalid_framework=1 invalid_database=1 supabase=0
+
+Exit: 0
+Elapsed: 15s

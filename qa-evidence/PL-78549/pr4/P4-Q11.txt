@@ -1,0 +1,38 @@
+Case: P4-Q11
+Date: 2026-12-19T20:36:54Z
+Command: bash /tmp/pl78549-e2e/q411.sh 
+using space `<space>`
+using space `<space>`
+subdomain workflow started: <id>
+Workflow status: RUNNING
+change_domain: RUNNING
+Workflow status: SUCCESS
+change_domain: SUCCESS
+Workflow <id> succeeded.
+Preview URL: https://<host>
+Production URL: https://<host>
+subdomain_elapsed=135s
+using space `<space>`
+Traceback (most recent call last):
+  File "<stdin>", line 2, in <module>
+AssertionError
+
+Exit: 1
+Elapsed: 136s
+
+Supplemental valid/invalid subdomain verification:
+using space `<space>`
+Traceback (most recent call last):
+  File "<stdin>", line 3, in <module>
+AssertionError: ({'maxLength': 26, 'slug': 'validation-for-essen'}, {'maxLength': 26, 'slug': 'validation-for-essen'})
+using space `<space>`
+starting subdomain for app <app>: invalid_request: The request is invalid. (<request>)
+invalid_subdomain_rc=1
+
+Corrected supplemental URL verification (subdomain slug field is stale, URLs did change):
+new previewUrl rc 0
+old previewUrl HTTP 000
+new productionUrl rc 0
+old productionUrl HTTP 000
+ASSERT new URLs serve and old URLs stopped
+BACKEND NOTE app-detail subdomain.slug remained the old value although URLs changed

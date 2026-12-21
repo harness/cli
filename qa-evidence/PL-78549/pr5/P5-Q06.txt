@@ -1,0 +1,12 @@
+Case: P5-Q06
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — project test secret stored by reference; no value returned.
+
+$ harness-dev update vibeapp_config <app> --env default --secret DB_URL=pl78549_cli_test_secret
+using space `<space>`
+Updated default config to revision 3.
+Config takes effect on the next deploy.
+Exit: 0
+Elapsed: 2s
+ASSERT DB_URL stored as test secret reference only; no value returned; revision +1

@@ -1,0 +1,9 @@
+Case: P2-Q15
+Date: 2026-12-19T19:23:46Z
+Command: harness-dev execute vibeapp_onboarding:approve <app>/<ob> --gate security 
+using space `<space>`
+approval_not_pending: This run is not waiting for a decision. (<request>)
+hint: wait until the run is WAITING at the selected gate, then retry
+
+Exit: 1
+Elapsed: 1s

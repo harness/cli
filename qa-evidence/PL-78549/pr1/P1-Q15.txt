@@ -1,0 +1,7 @@
+Case: P1-Q15
+Date: 2026-12-19T19:16:46Z
+Command: harness-dev list vibeapp --org <org> --project <project-without-space> 
+--space: no Vibe space found for org "<org>" and project "<project-without-space>"; create a space for this project in the Vibe UI
+
+Exit: 1
+Elapsed: 2s

@@ -1,0 +1,12 @@
+Case: P5-Q05
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — default FEATURE_X removed and other values retained.
+
+$ harness-dev update vibeapp_config <app> --env default --unset FEATURE_X
+using space `<space>`
+Updated default config to revision 2.
+Config takes effect on the next deploy.
+Exit: 0
+Elapsed: 2s
+ASSERT default FEATURE_X removed; LOG_LEVEL retained; revision +1; production unchanged

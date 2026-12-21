@@ -1,0 +1,18 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 update vibeapp:subdomain <id> --subdomain opcfgfinal0aa1d51a
+START_UTC: 2026-12-21T17:04:39+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 150s
+JSON_STDOUT: not requested
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+subdomain workflow started: <id>
+Workflow status: RUNNING
+change_domain: RUNNING
+Workflow status: SUCCESS
+change_domain: SUCCESS
+Workflow <id> succeeded.
+Preview URL:     https://<host>
+Production URL:  https://<host>
+--- STDERR ---
+using space `<id>`

@@ -1,0 +1,7 @@
+Case: P1-Q05
+Date: 2026-12-19T19:14:55Z
+Command: harness-dev list vibeapp --space definitely-not-a-space 
+API error 404: Vibe Space not found.
+
+Exit: 1
+Elapsed: 1s

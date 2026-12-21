@@ -1,0 +1,8 @@
+Case: P1-Q16
+Date: 2026-12-19T19:16:46Z
+Command: bash -c set\ -e\;\ export\ HARNESS_CLI_HOME=\"\$TMP/home-no-project\"\;\ project=\$\(harness-dev\ auth\ fields\ project\ 2\>/dev/null\ \|\|\ true\)\;\ test\ -z\ \"\$project\"\;\ echo\ \"ASSERT\ copied\ profile\ project\ is\ empty\"\;\ harness-dev\ list\ vibespace\ --format\ json\ \>\"\$TMP/q16spaces.json\"\;\ expected=\$\(python3\ -c\ \'import\ json\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/q16spaces.json\"\)\)\;\ a=\[x\ for\ x\ in\ a\ if\ x\[\"status\"\]==\"ACTIVE\"\]\;\ print\(max\(a\,key=lambda\ x:x\[\"createdAt\"\]\)\[\"id\"\]\)\'\)\;\ actual=\$\(harness-dev\ list\ vibeapp\ --format\ json\ 2\>\"\$TMP/q16.err\"\ \|\ python3\ -c\ \'import\ json\,sys\;\ print\(\(json.load\(sys.stdin\)\ or\ \[\]\)\[0\]\[\"spaceId\"\]\)\'\)\;\ cat\ \"\$TMP/q16.err\"\;\ test\ \"\$actual\"\ =\ \"\$expected\"\;\ echo\ \"ASSERT\ newest\ ACTIVE\ fallback\ selected\" 
+ASSERT copied profile project is empty
+profile has no project — run 'harness auth setscope' to configure it
+
+Exit: 1
+Elapsed: 0s

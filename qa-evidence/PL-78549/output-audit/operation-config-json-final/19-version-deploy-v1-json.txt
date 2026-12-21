@@ -1,0 +1,12 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 execute vibeapp_version:deploy <id>/<v1-id> --format json
+START_UTC: 2026-12-21T16:15:04+00:00
+EXIT: 1
+EXPECTED_EXIT: 0
+ELAPSED: 1s
+JSON_STDOUT: FAIL: Expecting value: line 1 column 1 (char 0)
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+--- STDERR ---
+using space `<id>`
+deploying version <id>: <id>: Only a version that built and deployed successfully, with a release tag, can be deployed again. (<uuid>)
+hint: choose a version that finished building and has a release tag; run 'harness list vibeapp_version <app-id>'

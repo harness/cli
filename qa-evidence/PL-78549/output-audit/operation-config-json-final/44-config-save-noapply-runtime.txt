@@ -1,0 +1,9 @@
+Production runtime after config saves without --apply: PASS (unchanged defaults; secret not injected)
+{
+  "status": "ok",
+  "contentVersion": "1",
+  "featureFlag": "before",
+  "greeting": "hello",
+  "logLevel": "default",
+  "demoSecretPresent": false
+}

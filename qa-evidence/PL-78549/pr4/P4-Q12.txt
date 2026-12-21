@@ -1,0 +1,38 @@
+Case: P4-Q12
+Date: 2026-12-19T19:39:42Z
+Command: bash -c $'set -e; before=$(harness-dev get vibeapp "$APP" --format json | python3 -c \'import json,sys; print(json.load(sys.stdin)["identifier"])\'); harness-dev update vibeapp "$APP" --set name=PL78549-E2E-updated description="E2E metadata update"; harness-dev get vibeapp "$APP" --format json >"$TMP/q412after.json"; python3 - <<\'PY\'\nimport json,os,subprocess\nx=json.load(open("/tmp/pl78549-e2e/q412after.json")); assert x["name"]=="PL78549-E2E-updated" and x["description"]=="E2E metadata update",x; before=subprocess.check_output(["harness-dev","get","vibeapp",os.environ["APP"],"--format","json"],stderr=subprocess.DEVNULL,text=True); assert json.loads(before)["identifier"]==x["identifier"]; print("ASSERT name/description updated; identifier unchanged",x["identifier"])\nPY' 
+using space `<space>`
+using space `<space>`
+
+Updated Vibe App <app>
+ID:                     <app>
+Space ID:               <space>
+Identifier:             static-main-polar-lark
+Name:                   PL78549-E2E-updated
+Description:            E2E metadata update
+Status:                 DEPLOYING
+Size:                   
+Expires At:             2027-01-18T19:35:07.656342Z
+Preview URL:            https://<host>
+Production URL:         https://<host>
+Repository URL:         https://<host>/ng/account/<account>/all/code/orgs/<org>/projects/<project>/repos/static-main-polar-lark
+Source ID:              <source>
+Source Repository URL:  https://<host>/ng/account/<account>/all/code/orgs/<org>/projects/<project>/repos/static-main-polar-lark
+Source Branch:          main
+Source Origin:          zip
+Latest Version:         v1
+Last Deployed At:       2026-12-19T19:26:23.877482Z
+Subdomain Slug:         validation-for-essen
+Subdomain Max Length:   26
+Latest Run ID:          
+Latest Run Status:      
+Created By:             <email>
+Created:                2026-12-19T19:14:42.687357Z
+Updated By:             <email>
+Updated:                2026-12-19T19:39:45.768563964Z
+
+using space `<space>`
+ASSERT name/description updated; identifier unchanged static-main-polar-lark
+
+Exit: 0
+Elapsed: 6s

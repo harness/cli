@@ -1,0 +1,2791 @@
+Case: P2-Q13
+Date: 2026-12-19T19:17:46Z
+Command: bash -c set\ -e\;\ ob=\$\(harness-dev\ list\ vibeapp_onboarding\ \"\$APP\"\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\;\ print\(json.load\(sys.stdin\)\[0\]\[\"id\"\]\)\'\)\;\ dep=\$\(python3\ -c\ \'import\ json\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/fixture-versions.json\"\)\)\;\ print\(next\(x\[\"deploymentId\"\]\ for\ x\ in\ a\ if\ x\[\"versionTag\"\]==\"v2.0.0\"\)\)\'\)\;\ for\ owner\ in\ \"vibeapp_onboarding:\$ob\"\ \"vibeapp_deployment:\$dep\"\;\ do\ noun=\$\{owner%%:\*\}\;\ id=\$\{owner#\*:\}\;\ echo\ \"=====\ \$noun\ BUILD\ logs\ =====\"\;\ harness-dev\ get\ \"\$noun:log\"\ \"\$APP/\$id\"\ --stage\ BUILD\;\ echo\ \"=====\ \$noun\ BUILD\ download\ =====\"\;\ harness-dev\ get\ \"\$noun:log\"\ \"\$APP/\$id\"\ --stage\ BUILD\ --download\;\ done 
+using space `<space>`
+===== vibeapp_onboarding BUILD logs =====
+using space `<space>`
+Stage status: SUCCESS
+[33;1mExecuting the following command(s):
+
+[33;1m#!/usr/bin/env bash
+
+[33;1mset -euo pipefail
+
+[33;1m
+
+[33;1m# 1. Download the vibe-builder binary from the raw file registry.
+
+[33;1mBIN=/tmp/vibe-builder
+
+[33;1mURL="${VIBE_BINARY_REGISTRY}/vibe-builder/${BUILDER_VERSION}/vibe-builder-linux-amd64"
+
+[33;1mecho "downloading vibe-builder (${BUILDER_VERSION})..."
+
+[33;1mcurl -fsSL --retry 3 --retry-delay 5 -o "$BIN" "$URL"
+
+[33;1mchmod +x "$BIN"
+
+[33;1m
+
+[33;1m# 1b. Download the pinned pack CLI, which the builder runs for the buildpack build.
+
+[33;1m#     The step needs a Docker daemon (DOCKER_HOST when it is not the default socket).
+
+[33;1mPACK=/tmp/pack
+
+[33;1mPACK_URL="${VIBE_BINARY_REGISTRY}/pack/${PACK_VERSION}/pack-linux-amd64"
+
+[33;1mecho "downloading pack (${PACK_VERSION})..."
+
+[33;1mcurl -fsSL --retry 3 --retry-delay 5 -o "$PACK" "$PACK_URL"
+
+[33;1mchmod +x "$PACK"
+
+[33;1m"$PACK" version
+
+[33;1m
+
+[33;1m# 2. Build + generate the chart, lint it, and push it to the Helm
+
+[33;1m#    registry. Logs go to stderr; stdout carries the KEY=value result
+
+[33;1m#    lines (CHART_*, IMAGES).
+
+[33;1m"$BIN" \
+
+[33;1m  -app-id "$APP_ID" \
+
+[33;1m  -version "$VERSION" \
+
+[33;1m  -env "$VIBE_ENV" \
+
+[33;1m  -out /harness/chart \
+
+[33;1m  -lint \
+
+[33;1m  -push | tee /tmp/vibe-builder.out
+
+[33;1m
+
+[33;1m# 3. Publish every image the build produced as the step output `images`
+
+[33;1m#    (a JSON list of {workload, ref, tag, digest}; sign ref@digest).
+
+[33;1mIMAGES="$(sed -n 's/^IMAGES=//p' /tmp/vibe-builder.out)"
+
+[33;1mif [ -z "$IMAGES" ]; then
+
+[33;1m  echo "error: vibe-builder printed no IMAGES line" >&2
+
+[33;1m  exit 1
+
+[33;1mfi
+
+[33;1mimages="$IMAGES"
+
+[33;1mexport images
+
+[33;1mecho ""
+
+[33;1mecho "images=${images}"
+
+[33;1mecho "published step output images (workloads: $(printf '%s' "$IMAGES" | grep -o '"workload":"[^"]*"' | cut -d'"' -f4 | paste -sd, -))"
+
+downloading vibe-builder (latest)...
+
+downloading pack (v0.40.10)...
+
+0.40.10+git-9b483c2.build-7060
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: detected workload" path=. type=static
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: buildpack config" project=none builder=<host>/<id>/vibe-platform/platform-paketo-builder-jammy-base@sha256:48318490d77731d2c474de6625d35144fdd23f8ca603a2d42cda023faff962d7 builder_source=default buildpacks_source="builder order"
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: build env" name=BP_WEB_SERVER source="static site (platform default)"
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: build env" name=PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS source="platform default"
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: build env" name=PNPM_CONFIG_NODE_LINKER source="platform default"
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: static site; files are served from public/" builder=<host>/<id>/vibe-platform/platform-paketo-builder-jammy-base@sha256:48318490d77731d2c474de6625d35144fdd23f8ca603a2d42cda023faff962d7
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: exclude" pattern=.env source="platform default"
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: exclude" pattern=.env.* source="platform default"
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: exclude" pattern=.git source="platform default"
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: start command" args=[] source="static site (web server buildpack)"
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: artifact targets (from the pipeline's docker_registry / helm_registry inputs)" docker_registry=<host>/<account>/vibe-docker-<request> docker_image=<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:1.0.0 helm_registry=<host>/<account>/vibe-helm-<request> helm_chart=oci://<host>/<account>/vibe-helm-<request>/vibe-cli-sampl-gentle-ibex:1.0.0
+
+time=2026-12-18T22:50:37.811Z level=INFO msg="build: buildpacks" image=<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:1.0.0 publish=true platform=linux/amd64 type=static
+
+time=2026-12-18T22:50:37.816Z level=INFO msg="build: pack" version=0.40.10+git-9b483c2.build-7060 bin=/tmp/pack
+
+time=2026-12-18T22:50:37.818Z level=INFO msg="build: static site staged" dir=/tmp/vibe-pack-3738286196/site/public
+
+<host>/<id>/vibe-platform/platform-paketo-builder-jammy-base@sha256:48318490d77731d2c474de6625d35144fdd23f8ca603a2d42cda023faff962d7: Pulling from <id>/vibe-platform/platform-paketo-builder-jammy-base
+
+856f97ae7971: Pulling fs layer
+
+f78c82ddbb43: Pulling fs layer
+
+2c9b6c424107: Pulling fs layer
+
+b981ffeba613: Pulling fs layer
+
+f5acd981e054: Pulling fs layer
+
+878cbb4c2264: Pulling fs layer
+
+4a7cb4854d29: Pulling fs layer
+
+b00c5f4799e8: Pulling fs layer
+
+f5f85bd49e76: Pulling fs layer
+
+7296c21315f4: Pulling fs layer
+
+8b4d020206d8: Pulling fs layer
+
+8a647703c428: Pulling fs layer
+
+ad49862b386c: Pulling fs layer
+
+21cd779da0f6: Pulling fs layer
+
+432bef72ff23: Pulling fs layer
+
+4a7cb4854d29: Waiting
+
+ddc135beff7e: Pulling fs layer
+
+b00c5f4799e8: Waiting
+
+2a677e77f1e4: Pulling fs layer
+
+f5f85bd49e76: Waiting
+
+88a6faadfb90: Pulling fs layer
+
+c1f037337462: Pulling fs layer
+
+7296c21315f4: Waiting
+
+c7d495fd8e67: Pulling fs layer
+
+b981ffeba613: Waiting
+
+612b8bc174cb: Pulling fs layer
+
+f9bd6324e1ec: Pulling fs layer
+
+8b4d020206d8: Waiting
+
+444e9a667ab3: Pulling fs layer
+
+b47fb71a8db0: Pulling fs layer
+
+391da655e878: Pulling fs layer
+
+8a647703c428: Waiting
+
+59459bb4efd1: Pulling fs layer
+
+428721c735b3: Pulling fs layer
+
+ad49862b386c: Waiting
+
+f3faab782c2f: Pulling fs layer
+
+4b7e69dc43c7: Pulling fs layer
+
+21cd779da0f6: Waiting
+
+3d7ca7bd2fbe: Pulling fs layer
+
+432bef72ff23: Waiting
+
+cb76c729dd7d: Pulling fs layer
+
+47675419943e: Pulling fs layer
+
+ddc135beff7e: Waiting
+
+a635a049c0db: Pulling fs layer
+
+e610a01ed6f8: Pulling fs layer
+
+2a677e77f1e4: Waiting
+
+c16ec672ac4f: Pulling fs layer
+
+88a6faadfb90: Waiting
+
+7800af90035b: Pulling fs layer
+
+c1f037337462: Waiting
+
+976ba0220237: Pulling fs layer
+
+f72842d73876: Pulling fs layer
+
+c7d495fd8e67: Waiting
+
+ace27825721c: Pulling fs layer
+
+641e13952b33: Pulling fs layer
+
+94ffd8026288: Pulling fs layer
+
+612b8bc174cb: Waiting
+
+83fccb19a0c9: Pulling fs layer
+
+af54463827dd: Pulling fs layer
+
+f9bd6324e1ec: Waiting
+
+7cf9c807d73f: Pulling fs layer
+
+444e9a667ab3: Waiting
+
+8f8f976bdbd8: Pulling fs layer
+
+8c012e20899f: Pulling fs layer
+
+b47fb71a8db0: Waiting
+
+9dcf7ba8dac8: Pulling fs layer
+
+db858e86a002: Pulling fs layer
+
+391da655e878: Waiting
+
+6127ee058006: Pulling fs layer
+
+59459bb4efd1: Waiting
+
+199f5292bbd7: Pulling fs layer
+
+2b7ad6d42042: Pulling fs layer
+
+428721c735b3: Waiting
+
+cbe749148d3c: Pulling fs layer
+
+0d606b86c8dd: Pulling fs layer
+
+f3faab782c2f: Waiting
+
+4b7e69dc43c7: Waiting
+
+3d7ca7bd2fbe: Waiting
+
+cb76c729dd7d: Waiting
+
+86ac9149f395: Pulling fs layer
+
+7b82e444043f: Pulling fs layer
+
+47675419943e: Waiting
+
+673e3c74f385: Pulling fs layer
+
+a635a049c0db: Waiting
+
+f5acd981e054: Waiting
+
+0996c52ca82f: Pulling fs layer
+
+878cbb4c2264: Waiting
+
+e610a01ed6f8: Waiting
+
+641e13952b33: Waiting
+
+0b04185b71fa: Pulling fs layer
+
+c16ec672ac4f: Waiting
+
+ece3c993eaa7: Pulling fs layer
+
+8614c8489905: Pulling fs layer
+
+7800af90035b: Waiting
+
+94ffd8026288: Waiting
+
+5f2bbb2116f7: Pulling fs layer
+
+976ba0220237: Waiting
+
+83fccb19a0c9: Waiting
+
+04ba9c63aa49: Pulling fs layer
+
+170af17384b5: Pulling fs layer
+
+7275b1be15dd: Pulling fs layer
+
+af54463827dd: Waiting
+
+f72842d73876: Waiting
+
+2db2887ffba2: Pulling fs layer
+
+ace27825721c: Waiting
+
+7cf9c807d73f: Waiting
+
+8a952390dcf4: Pulling fs layer
+
+e74875b0d100: Pulling fs layer
+
+a0e2d0d8ddce: Pulling fs layer
+
+2b7ad6d42042: Waiting
+
+199f5292bbd7: Waiting
+
+8f8f976bdbd8: Waiting
+
+c753d150179b: Pulling fs layer
+
+cbe749148d3c: Waiting
+
+8c012e20899f: Waiting
+
+ef9810488ac3: Pulling fs layer
+
+619156048c2f: Pulling fs layer
+
+0124bb4b2850: Pulling fs layer
+
+0d606b86c8dd: Waiting
+
+86ac9149f395: Waiting
+
+9dcf7ba8dac8: Waiting
+
+23e9bc8be61e: Pulling fs layer
+
+db858e86a002: Waiting
+
+a27b6f7f510b: Pulling fs layer
+
+c52cf0185937: Pulling fs layer
+
+04a46ccb8545: Pulling fs layer
+
+7b82e444043f: Waiting
+
+6127ee058006: Waiting
+
+2587aaf2a5b7: Pulling fs layer
+
+673e3c74f385: Waiting
+
+0996c52ca82f: Waiting
+
+5f2bbb2116f7: Waiting
+
+bae897f50b35: Pulling fs layer
+
+04ba9c63aa49: Waiting
+
+0b04185b71fa: Waiting
+
+5fa218c4c6e3: Pulling fs layer
+
+170af17384b5: Waiting
+
+156e32d45fe5: Pulling fs layer
+
+ece3c993eaa7: Waiting
+
+7275b1be15dd: Waiting
+
+aeb8bb7b6faa: Pulling fs layer
+
+8614c8489905: Waiting
+
+4b23eb7bad43: Pulling fs layer
+
+2db2887ffba2: Waiting
+
+db4d7c6c9500: Pulling fs layer
+
+23e9bc8be61e: Waiting
+
+971e1c5387ae: Pulling fs layer
+
+8a952390dcf4: Waiting
+
+a27b6f7f510b: Waiting
+
+5031bd86d48e: Pulling fs layer
+
+c52cf0185937: Waiting
+
+e74875b0d100: Waiting
+
+09fd7d28f6b3: Pulling fs layer
+
+c9cc8d71eb21: Pulling fs layer
+
+a0e2d0d8ddce: Waiting
+
+8731578f9165: Pulling fs layer
+
+c753d150179b: Waiting
+
+04a46ccb8545: Waiting
+
+89732bc75041: Pulling fs layer
+
+ef9810488ac3: Waiting
+
+619156048c2f: Waiting
+
+2587aaf2a5b7: Waiting
+
+0124bb4b2850: Waiting
+
+bae897f50b35: Waiting
+
+aeb8bb7b6faa: Waiting
+
+971e1c5387ae: Waiting
+
+5fa218c4c6e3: Waiting
+
+4b23eb7bad43: Waiting
+
+db4d7c6c9500: Waiting
+
+5031bd86d48e: Waiting
+
+8731578f9165: Waiting
+
+156e32d45fe5: Waiting
+
+89732bc75041: Waiting
+
+c9cc8d71eb21: Waiting
+
+09fd7d28f6b3: Waiting
+
+2c9b6c424107: Download complete
+
+b981ffeba613: Verifying Checksum
+
+b981ffeba613: Download complete
+
+856f97ae7971: Verifying Checksum
+
+856f97ae7971: Download complete
+
+f5acd981e054: Verifying Checksum
+
+f5acd981e054: Download complete
+
+878cbb4c2264: Verifying Checksum
+
+878cbb4c2264: Download complete
+
+856f97ae7971: Pull complete
+
+b00c5f4799e8: Verifying Checksum
+
+b00c5f4799e8: Download complete
+
+4a7cb4854d29: Verifying Checksum
+
+4a7cb4854d29: Download complete
+
+f78c82ddbb43: Verifying Checksum
+
+f78c82ddbb43: Download complete
+
+f5f85bd49e76: Verifying Checksum
+
+f5f85bd49e76: Download complete
+
+8b4d020206d8: Verifying Checksum
+
+8b4d020206d8: Download complete
+
+7296c21315f4: Verifying Checksum
+
+7296c21315f4: Download complete
+
+8a647703c428: Verifying Checksum
+
+8a647703c428: Download complete
+
+ad49862b386c: Verifying Checksum
+
+ad49862b386c: Download complete
+
+21cd779da0f6: Verifying Checksum
+
+21cd779da0f6: Download complete
+
+432bef72ff23: Verifying Checksum
+
+432bef72ff23: Download complete
+
+ddc135beff7e: Verifying Checksum
+
+ddc135beff7e: Download complete
+
+2a677e77f1e4: Verifying Checksum
+
+2a677e77f1e4: Download complete
+
+c7d495fd8e67: Verifying Checksum
+
+c7d495fd8e67: Download complete
+
+88a6faadfb90: Verifying Checksum
+
+88a6faadfb90: Download complete
+
+f78c82ddbb43: Pull complete
+
+2c9b6c424107: Pull complete
+
+b981ffeba613: Pull complete
+
+c1f037337462: Verifying Checksum
+
+c1f037337462: Download complete
+
+f5acd981e054: Pull complete
+
+878cbb4c2264: Pull complete
+
+4a7cb4854d29: Pull complete
+
+612b8bc174cb: Verifying Checksum
+
+612b8bc174cb: Download complete
+
+b00c5f4799e8: Pull complete
+
+444e9a667ab3: Verifying Checksum
+
+444e9a667ab3: Download complete
+
+f9bd6324e1ec: Verifying Checksum
+
+f9bd6324e1ec: Download complete
+
+f5f85bd49e76: Pull complete
+
+b47fb71a8db0: Verifying Checksum
+
+b47fb71a8db0: Download complete
+
+59459bb4efd1: Verifying Checksum
+
+59459bb4efd1: Download complete
+
+391da655e878: Verifying Checksum
+
+391da655e878: Download complete
+
+7296c21315f4: Pull complete
+
+8b4d020206d8: Pull complete
+
+8a647703c428: Pull complete
+
+428721c735b3: Verifying Checksum
+
+428721c735b3: Download complete
+
+4b7e69dc43c7: Verifying Checksum
+
+4b7e69dc43c7: Download complete
+
+ad49862b386c: Pull complete
+
+f3faab782c2f: Verifying Checksum
+
+f3faab782c2f: Download complete
+
+3d7ca7bd2fbe: Verifying Checksum
+
+3d7ca7bd2fbe: Download complete
+
+cb76c729dd7d: Verifying Checksum
+
+cb76c729dd7d: Download complete
+
+21cd779da0f6: Pull complete
+
+47675419943e: Verifying Checksum
+
+47675419943e: Download complete
+
+432bef72ff23: Pull complete
+
+e610a01ed6f8: Verifying Checksum
+
+e610a01ed6f8: Download complete
+
+c16ec672ac4f: Verifying Checksum
+
+c16ec672ac4f: Download complete
+
+ddc135beff7e: Pull complete
+
+2a677e77f1e4: Pull complete
+
+a635a049c0db: Verifying Checksum
+
+a635a049c0db: Download complete
+
+f72842d73876: Verifying Checksum
+
+f72842d73876: Download complete
+
+7800af90035b: Verifying Checksum
+
+7800af90035b: Download complete
+
+88a6faadfb90: Pull complete
+
+976ba0220237: Verifying Checksum
+
+976ba0220237: Download complete
+
+ace27825721c: Verifying Checksum
+
+ace27825721c: Download complete
+
+641e13952b33: Verifying Checksum
+
+641e13952b33: Download complete
+
+c1f037337462: Pull complete
+
+c7d495fd8e67: Pull complete
+
+94ffd8026288: Verifying Checksum
+
+94ffd8026288: Download complete
+
+83fccb19a0c9: Download complete
+
+612b8bc174cb: Pull complete
+
+8f8f976bdbd8: Verifying Checksum
+
+8f8f976bdbd8: Download complete
+
+af54463827dd: Verifying Checksum
+
+af54463827dd: Download complete
+
+f9bd6324e1ec: Pull complete
+
+444e9a667ab3: Pull complete
+
+7cf9c807d73f: Download complete
+
+b47fb71a8db0: Pull complete
+
+391da655e878: Pull complete
+
+59459bb4efd1: Pull complete
+
+8c012e20899f: Verifying Checksum
+
+8c012e20899f: Download complete
+
+9dcf7ba8dac8: Verifying Checksum
+
+9dcf7ba8dac8: Download complete
+
+6127ee058006: Verifying Checksum
+
+6127ee058006: Download complete
+
+428721c735b3: Pull complete
+
+db858e86a002: Verifying Checksum
+
+db858e86a002: Download complete
+
+2b7ad6d42042: Verifying Checksum
+
+2b7ad6d42042: Download complete
+
+199f5292bbd7: Verifying Checksum
+
+199f5292bbd7: Download complete
+
+0d606b86c8dd: Verifying Checksum
+
+0d606b86c8dd: Download complete
+
+f3faab782c2f: Pull complete
+
+86ac9149f395: Verifying Checksum
+
+86ac9149f395: Download complete
+
+4b7e69dc43c7: Pull complete
+
+cbe749148d3c: Verifying Checksum
+
+cbe749148d3c: Download complete
+
+3d7ca7bd2fbe: Pull complete
+
+7b82e444043f: Verifying Checksum
+
+7b82e444043f: Download complete
+
+cb76c729dd7d: Pull complete
+
+673e3c74f385: Verifying Checksum
+
+673e3c74f385: Download complete
+
+0996c52ca82f: Verifying Checksum
+
+0996c52ca82f: Download complete
+
+47675419943e: Pull complete
+
+8614c8489905: Verifying Checksum
+
+8614c8489905: Download complete
+
+a635a049c0db: Pull complete
+
+ece3c993eaa7: Verifying Checksum
+
+ece3c993eaa7: Download complete
+
+5f2bbb2116f7: Download complete
+
+e610a01ed6f8: Pull complete
+
+04ba9c63aa49: Verifying Checksum
+
+04ba9c63aa49: Download complete
+
+c16ec672ac4f: Pull complete
+
+0b04185b71fa: Verifying Checksum
+
+0b04185b71fa: Download complete
+
+7800af90035b: Pull complete
+
+976ba0220237: Pull complete
+
+170af17384b5: Verifying Checksum
+
+170af17384b5: Download complete
+
+f72842d73876: Pull complete
+
+ace27825721c: Pull complete
+
+641e13952b33: Pull complete
+
+94ffd8026288: Pull complete
+
+7275b1be15dd: Verifying Checksum
+
+7275b1be15dd: Download complete
+
+8a952390dcf4: Verifying Checksum
+
+8a952390dcf4: Download complete
+
+e74875b0d100: Verifying Checksum
+
+e74875b0d100: Download complete
+
+2db2887ffba2: Verifying Checksum
+
+2db2887ffba2: Download complete
+
+a0e2d0d8ddce: Verifying Checksum
+
+a0e2d0d8ddce: Download complete
+
+83fccb19a0c9: Pull complete
+
+619156048c2f: Verifying Checksum
+
+619156048c2f: Download complete
+
+c753d150179b: Verifying Checksum
+
+c753d150179b: Download complete
+
+ef9810488ac3: Verifying Checksum
+
+ef9810488ac3: Download complete
+
+af54463827dd: Pull complete
+
+0124bb4b2850: Verifying Checksum
+
+0124bb4b2850: Download complete
+
+23e9bc8be61e: Verifying Checksum
+
+23e9bc8be61e: Download complete
+
+a27b6f7f510b: Verifying Checksum
+
+a27b6f7f510b: Download complete
+
+c52cf0185937: Verifying Checksum
+
+c52cf0185937: Download complete
+
+04a46ccb8545: Verifying Checksum
+
+04a46ccb8545: Download complete
+
+7cf9c807d73f: Pull complete
+
+8f8f976bdbd8: Pull complete
+
+5fa218c4c6e3: Verifying Checksum
+
+5fa218c4c6e3: Download complete
+
+bae897f50b35: Verifying Checksum
+
+bae897f50b35: Download complete
+
+2587aaf2a5b7: Verifying Checksum
+
+2587aaf2a5b7: Download complete
+
+aeb8bb7b6faa: Verifying Checksum
+
+aeb8bb7b6faa: Download complete
+
+4b23eb7bad43: Verifying Checksum
+
+4b23eb7bad43: Download complete
+
+8c012e20899f: Pull complete
+
+156e32d45fe5: Verifying Checksum
+
+156e32d45fe5: Download complete
+
+971e1c5387ae: Verifying Checksum
+
+971e1c5387ae: Download complete
+
+9dcf7ba8dac8: Pull complete
+
+db4d7c6c9500: Verifying Checksum
+
+db4d7c6c9500: Download complete
+
+5031bd86d48e: Verifying Checksum
+
+5031bd86d48e: Download complete
+
+c9cc8d71eb21: Download complete
+
+09fd7d28f6b3: Verifying Checksum
+
+09fd7d28f6b3: Download complete
+
+8731578f9165: Verifying Checksum
+
+8731578f9165: Download complete
+
+db858e86a002: Pull complete
+
+89732bc75041: Verifying Checksum
+
+89732bc75041: Download complete
+
+6127ee058006: Pull complete
+
+199f5292bbd7: Pull complete
+
+2b7ad6d42042: Pull complete
+
+cbe749148d3c: Pull complete
+
+0d606b86c8dd: Pull complete
+
+86ac9149f395: Pull complete
+
+7b82e444043f: Pull complete
+
+673e3c74f385: Pull complete
+
+0996c52ca82f: Pull complete
+
+0b04185b71fa: Pull complete
+
+ece3c993eaa7: Pull complete
+
+8614c8489905: Pull complete
+
+5f2bbb2116f7: Pull complete
+
+04ba9c63aa49: Pull complete
+
+170af17384b5: Pull complete
+
+7275b1be15dd: Pull complete
+
+2db2887ffba2: Pull complete
+
+8a952390dcf4: Pull complete
+
+e74875b0d100: Pull complete
+
+a0e2d0d8ddce: Pull complete
+
+c753d150179b: Pull complete
+
+ef9810488ac3: Pull complete
+
+619156048c2f: Pull complete
+
+0124bb4b2850: Pull complete
+
+23e9bc8be61e: Pull complete
+
+a27b6f7f510b: Pull complete
+
+c52cf0185937: Pull complete
+
+04a46ccb8545: Pull complete
+
+2587aaf2a5b7: Pull complete
+
+bae897f50b35: Pull complete
+
+5fa218c4c6e3: Pull complete
+
+156e32d45fe5: Pull complete
+
+aeb8bb7b6faa: Pull complete
+
+4b23eb7bad43: Pull complete
+
+db4d7c6c9500: Pull complete
+
+971e1c5387ae: Pull complete
+
+5031bd86d48e: Pull complete
+
+09fd7d28f6b3: Pull complete
+
+c9cc8d71eb21: Pull complete
+
+8731578f9165: Pull complete
+
+89732bc75041: Pull complete
+
+Digest: sha256:48318490d77731d2c474de6625d35144fdd23f8ca603a2d42cda023faff962d7
+
+Status: Downloaded newer image for <host>/<id>/vibe-platform/platform-paketo-builder-jammy-base@sha256:48318490d77731d2c474de6625d35144fdd23f8ca603a2d42cda023faff962d7
+
+<host>/<id>/vibe-platform/platform-paketo-run-jammy-libs@sha256:0bef0a94b1e265b412238c3b41b0a55bd5823474e69198274bc293781561d5a5: Pulling from <id>/vibe-platform/platform-paketo-run-jammy-libs
+
+18f5984ea70b: Pulling fs layer
+
+57a83e6d8259: Pulling fs layer
+
+23c5313ed81f: Pulling fs layer
+
+b1d0edefd2da: Pulling fs layer
+
+8015eb5879cb: Pulling fs layer
+
+b1d0edefd2da: Waiting
+
+8015eb5879cb: Waiting
+
+23c5313ed81f: Verifying Checksum
+
+23c5313ed81f: Download complete
+
+b1d0edefd2da: Verifying Checksum
+
+b1d0edefd2da: Download complete
+
+18f5984ea70b: Verifying Checksum
+
+18f5984ea70b: Download complete
+
+8015eb5879cb: Verifying Checksum
+
+8015eb5879cb: Download complete
+
+18f5984ea70b: Pull complete
+
+57a83e6d8259: Verifying Checksum
+
+57a83e6d8259: Download complete
+
+57a83e6d8259: Pull complete
+
+23c5313ed81f: Pull complete
+
+b1d0edefd2da: Pull complete
+
+8015eb5879cb: Pull complete
+
+Digest: sha256:0bef0a94b1e265b412238c3b41b0a55bd5823474e69198274bc293781561d5a5
+
+Status: Downloaded newer image for <host>/<id>/vibe-platform/platform-paketo-run-jammy-libs@sha256:0bef0a94b1e265b412238c3b41b0a55bd5823474e69198274bc293781561d5a5
+
+docker.io/buildpacksio/lifecycle@sha256:b4dbf951e108e3a89cf4edf4e6d04015b756121b93f42f5b0f5823a0a4d7306d: Pulling from buildpacksio/lifecycle
+
+2cc7ee286bf3: Pulling fs layer
+
+c172f21841df: Pulling fs layer
+
+218cf840d0d9: Pulling fs layer
+
+f6069939f718: Pulling fs layer
+
+d6b1b89eccac: Pulling fs layer
+
+2780920e5dbf: Pulling fs layer
+
+7c12895b777b: Pulling fs layer
+
+3214acf345c0: Pulling fs layer
+
+52630fc75a18: Pulling fs layer
+
+dd64bf2dd177: Pulling fs layer
+
+b839dfae01f6: Pulling fs layer
+
+ebddc55facdc: Pulling fs layer
+
+ec1b04bf2eb2: Pulling fs layer
+
+ba3c60dfdff6: Pulling fs layer
+
+52630fc75a18: Waiting
+
+dd64bf2dd177: Waiting
+
+b839dfae01f6: Waiting
+
+ebddc55facdc: Waiting
+
+f6069939f718: Waiting
+
+ec1b04bf2eb2: Waiting
+
+ba3c60dfdff6: Waiting
+
+d6b1b89eccac: Waiting
+
+2780920e5dbf: Waiting
+
+7c12895b777b: Waiting
+
+3214acf345c0: Waiting
+
+c172f21841df: Download complete
+
+2cc7ee286bf3: Download complete
+
+218cf840d0d9: Verifying Checksum
+
+218cf840d0d9: Download complete
+
+2cc7ee286bf3: Pull complete
+
+c172f21841df: Pull complete
+
+218cf840d0d9: Pull complete
+
+f6069939f718: Verifying Checksum
+
+f6069939f718: Download complete
+
+d6b1b89eccac: Verifying Checksum
+
+d6b1b89eccac: Download complete
+
+2780920e5dbf: Verifying Checksum
+
+2780920e5dbf: Download complete
+
+f6069939f718: Pull complete
+
+d6b1b89eccac: Pull complete
+
+2780920e5dbf: Pull complete
+
+7c12895b777b: Verifying Checksum
+
+7c12895b777b: Download complete
+
+52630fc75a18: Verifying Checksum
+
+52630fc75a18: Download complete
+
+7c12895b777b: Pull complete
+
+3214acf345c0: Pull complete
+
+52630fc75a18: Pull complete
+
+b839dfae01f6: Download complete
+
+dd64bf2dd177: Verifying Checksum
+
+dd64bf2dd177: Download complete
+
+ebddc55facdc: Verifying Checksum
+
+ebddc55facdc: Download complete
+
+dd64bf2dd177: Pull complete
+
+b839dfae01f6: Pull complete
+
+ebddc55facdc: Pull complete
+
+ec1b04bf2eb2: Verifying Checksum
+
+ec1b04bf2eb2: Pull complete
+
+ba3c60dfdff6: Verifying Checksum
+
+ba3c60dfdff6: Download complete
+
+ba3c60dfdff6: Pull complete
+
+Digest: sha256:b4dbf951e108e3a89cf4edf4e6d04015b756121b93f42f5b0f5823a0a4d7306d
+
+Status: Downloaded newer image for buildpacksio/lifecycle@sha256:b4dbf951e108e3a89cf4edf4e6d04015b756121b93f42f5b0f5823a0a4d7306d
+
+===> ANALYZING
+
+[analyzer] Image with name "<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:1.0.0" not found
+
+===> DETECTING
+
+[detector] target distro name/version labels not found, reading /etc/os-release file
+
+[detector] 3 of 7 buildpacks participating
+
+[detector] paketo-buildpacks/ca-certificates 3.14.3
+
+[detector] paketo-buildpacks/httpd           1.1.9
+
+[detector] paketo-buildpacks/source-removal  1.0.46
+
+===> RESTORING
+
+[restorer] No run metadata found at path "/cnb/run.toml"
+
+===> BUILDING
+
+[builder] target distro name/version labels not found, reading /etc/os-release file
+
+[builder] 
+
+[builder] Paketo Buildpack for CA Certificates 3.14.3
+
+[builder]   https://<host>/paketo-buildpacks/ca-certificates
+
+[builder]   Build Configuration:
+
+[builder]     $BP_EMBED_CERTS                    false  Embed certificates into the image
+
+[builder]     $BP_ENABLE_RUNTIME_CERT_BINDING    true   Deprecated: Enable/disable certificate helper layer to add certs at runtime
+
+[builder]     $BP_RUNTIME_CERT_BINDING_DISABLED  false  Disable certificate helper layer to add certs at runtime
+
+[builder]   Launch Helper: Contributing to layer
+
+[builder]     Creating /layers/paketo-buildpacks_ca-certificates/helper/exec.d/ca-certificates-helper
+
+[builder] Paketo Buildpack for Apache HTTP Server 1.1.9
+
+[builder]   Resolving Apache HTTP Server version
+
+[builder]     Candidate version sources (in priority order):
+
+[builder]       <unknown> -> ""
+
+[builder] 
+
+[builder]     Selected Apache HTTP Server version (using <unknown>): 2.4.69
+
+[builder] 
+
+[builder]   Generating httpd.conf
+
+[builder] 
+
+[builder]   Executing build process
+
+[builder]     Installing Apache HTTP Server 2.4.69
+
+[builder]       Completed in 893ms
+
+[builder] 
+
+[builder]   Configuring launch environment
+
+[builder]     APP_ROOT    -> "/workspace"
+
+[builder]     SERVER_ROOT -> "/layers/paketo-buildpacks_httpd/httpd"
+
+[builder] 
+
+[builder]   Assigning launch processes:
+
+[builder]     web (default): httpd -f /workspace/httpd.conf -k start -DFOREGROUND
+
+[builder] 
+
+[builder]   Generating SBOM for /layers/paketo-buildpacks_httpd/httpd
+
+[builder]       Completed in 0s
+
+[builder] 
+
+===> EXPORTING
+
+[exporter] Adding layer 'paketo-buildpacks/ca-certificates:helper'
+
+[exporter] Adding layer 'paketo-buildpacks/httpd:httpd'
+
+[exporter] Adding layer 'buildpacksio/lifecycle:launch.sbom'
+
+[exporter] Added 1/1 app layer(s)
+
+[exporter] Adding layer 'buildpacksio/lifecycle:launcher'
+
+[exporter] Adding layer 'buildpacksio/lifecycle:config'
+
+[exporter] Adding layer 'buildpacksio/lifecycle:process-types'
+
+[exporter] Adding label 'io.buildpacks.lifecycle.metadata'
+
+[exporter] Adding label 'io.buildpacks.build.metadata'
+
+[exporter] Adding label 'io.buildpacks.project.metadata'
+
+[exporter] Adding label 'io.buildpacks.exec-env'
+
+[exporter] Setting default process type 'web'
+
+[exporter] Saving <host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:1.0.0...
+
+[exporter] *** Images (a3d1dae9141d):
+
+[exporter]       <host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:1.0.0
+
+Successfully built image '<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:1.0.0'
+
+The push refers to repository [<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web]
+
+83d85471d9f8: Preparing
+
+1fb6e9723906: Preparing
+
+959afe6b4949: Preparing
+
+d91dbf75d03e: Preparing
+
+cb7edd192b6e: Preparing
+
+c215625b1992: Preparing
+
+c1f5ec3c15f6: Preparing
+
+ba1d687d776b: Preparing
+
+cc4298d8ea62: Preparing
+
+15a7b8278d47: Preparing
+
+8a141e254186: Preparing
+
+be42df8b41c9: Preparing
+
+c1f5ec3c15f6: Waiting
+
+ba1d687d776b: Waiting
+
+cc4298d8ea62: Waiting
+
+15a7b8278d47: Waiting
+
+8a141e254186: Waiting
+
+be42df8b41c9: Waiting
+
+c215625b1992: Waiting
+
+cb7edd192b6e: Pushed
+
+1fb6e9723906: Pushed
+
+83d85471d9f8: Pushed
+
+959afe6b4949: Pushed
+
+d91dbf75d03e: Pushed
+
+c1f5ec3c15f6: Pushed
+
+ba1d687d776b: Pushed
+
+cc4298d8ea62: Pushed
+
+15a7b8278d47: Pushed
+
+c215625b1992: Pushed
+
+be42df8b41c9: Pushed
+
+8a141e254186: Pushed
+
+1.0.0: digest: sha256:1193bd25761b1ae58142c6350a23f9ee049de5831eb9876ca73b058d3aaa7521 size: 2828
+
+time=2026-12-18T22:51:31.556Z level=INFO msg="build: image ready" image=<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web@sha256:1193bd25761b1ae58142c6350a23f9ee049de5831eb9876ca73b058d3aaa7521
+
+time=2026-12-18T22:51:31.556Z level=INFO msg="generating chart" app_id=vibe-cli-sampl-gentle-ibex version=1.0.0 out=/harness/chart
+
+IMAGES=[{"workload":"web","ref":"<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web","tag":"1.0.0","digest":"sha256:1193bd25761b1ae58142c6350a23f9ee049de5831eb9876ca73b058d3aaa7521"}]
+
+CHART_DIR=/harness/chart
+
+[INFO] Chart.yaml: icon is recommended
+
+CHART_PACKAGE=dist/vibe-cli-sampl-gentle-ibex-1.0.0.tgz
+
+time=2026-12-18T22:51:33.209Z level=INFO msg="chart pushed" ref=oci://<host>/<account>/vibe-helm-<request>/vibe-cli-sampl-gentle-ibex:1.0.0
+
+CHART_OCI_REF=oci://<host>/<account>/vibe-helm-<request>/vibe-cli-sampl-gentle-ibex:1.0.0
+
+
+
+images=[{"workload":"web","ref":"<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web","tag":"1.0.0","digest":"sha256:1193bd25761b1ae58142c6350a23f9ee049de5831eb9876ca73b058d3aaa7521"}]
+
+published step output images (workloads: web)
+
+===== vibeapp_onboarding BUILD download =====
+using space `<space>`
+Download status: queued
+Download URL: https://<host>/storage/harness-download/harness-qa0-log-service/<account>/<account>/pipeline/vibe_pipeline/1/<id>/Vibe_Build/Vibe_Builder/logs.zip?<redacted>
+Expires: 2026-12-20T19:17:54.098790287Z
+The log archive is still being prepared; retry the download shortly.
+===== vibeapp_deployment BUILD logs =====
+using space `<space>`
+Stage status: SUCCESS
+[33;1mExecuting the following command(s):
+
+[33;1m#!/usr/bin/env bash
+
+[33;1mset -euo pipefail
+
+[33;1m
+
+[33;1m# 1. Download the vibe-builder binary from the raw file registry.
+
+[33;1mBIN=/tmp/vibe-builder
+
+[33;1mURL="${VIBE_BINARY_REGISTRY}/vibe-builder/${BUILDER_VERSION}/vibe-builder-linux-amd64"
+
+[33;1mecho "downloading vibe-builder (${BUILDER_VERSION})..."
+
+[33;1mcurl -fsSL --retry 3 --retry-delay 5 -o "$BIN" "$URL"
+
+[33;1mchmod +x "$BIN"
+
+[33;1m
+
+[33;1m# 1b. Download the pinned pack CLI, which the builder runs for the buildpack build.
+
+[33;1m#     The step needs a Docker daemon (DOCKER_HOST when it is not the default socket).
+
+[33;1mPACK=/tmp/pack
+
+[33;1mPACK_URL="${VIBE_BINARY_REGISTRY}/pack/${PACK_VERSION}/pack-linux-amd64"
+
+[33;1mecho "downloading pack (${PACK_VERSION})..."
+
+[33;1mcurl -fsSL --retry 3 --retry-delay 5 -o "$PACK" "$PACK_URL"
+
+[33;1mchmod +x "$PACK"
+
+[33;1m"$PACK" version
+
+[33;1m
+
+[33;1m# 2. Build + generate the chart, lint it, and push it to the Helm
+
+[33;1m#    registry. Logs go to stderr; stdout carries the KEY=value result
+
+[33;1m#    lines (CHART_*, IMAGES).
+
+[33;1m"$BIN" \
+
+[33;1m  -app-id "$APP_ID" \
+
+[33;1m  -version "$VERSION" \
+
+[33;1m  -env "$VIBE_ENV" \
+
+[33;1m  -out /harness/chart \
+
+[33;1m  -lint \
+
+[33;1m  -push | tee /tmp/vibe-builder.out
+
+[33;1m
+
+[33;1m# 3. Publish every image the build produced as the step output `images`
+
+[33;1m#    (a JSON list of {workload, ref, tag, digest}; sign ref@digest).
+
+[33;1mIMAGES="$(sed -n 's/^IMAGES=//p' /tmp/vibe-builder.out)"
+
+[33;1mif [ -z "$IMAGES" ]; then
+
+[33;1m  echo "error: vibe-builder printed no IMAGES line" >&2
+
+[33;1m  exit 1
+
+[33;1mfi
+
+[33;1mimages="$IMAGES"
+
+[33;1mexport images
+
+[33;1mecho ""
+
+[33;1mecho "images=${images}"
+
+[33;1mecho "published step output images (workloads: $(printf '%s' "$IMAGES" | grep -o '"workload":"[^"]*"' | cut -d'"' -f4 | paste -sd, -))"
+
+downloading vibe-builder (latest)...
+
+downloading pack (v0.40.10)...
+
+0.40.10+git-9b483c2.build-7060
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: detected workload" path=. type=static
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: buildpack config" project=none builder=<host>/<id>/vibe-platform/platform-paketo-builder-jammy-base@sha256:48318490d77731d2c474de6625d35144fdd23f8ca603a2d42cda023faff962d7 builder_source=default buildpacks_source="builder order"
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: build env" name=BP_WEB_SERVER source="static site (platform default)"
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: build env" name=PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS source="platform default"
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: build env" name=PNPM_CONFIG_NODE_LINKER source="platform default"
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: static site; files are served from public/" builder=<host>/<id>/vibe-platform/platform-paketo-builder-jammy-base@sha256:48318490d77731d2c474de6625d35144fdd23f8ca603a2d42cda023faff962d7
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: exclude" pattern=.env source="platform default"
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: exclude" pattern=.env.* source="platform default"
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: exclude" pattern=.git source="platform default"
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: start command" args=[] source="static site (web server buildpack)"
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: artifact targets (from the pipeline's docker_registry / helm_registry inputs)" docker_registry=<host>/<account>/vibe-docker-<request> docker_image=<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:2.0.0 helm_registry=<host>/<account>/vibe-helm-<request> helm_chart=oci://<host>/<account>/vibe-helm-<request>/vibe-cli-sampl-gentle-ibex:2.0.0
+
+time=2026-12-18T23:02:09.861Z level=INFO msg="build: buildpacks" image=<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:2.0.0 publish=true platform=linux/amd64 type=static
+
+time=2026-12-18T23:02:09.865Z level=INFO msg="build: pack" version=0.40.10+git-9b483c2.build-7060 bin=/tmp/pack
+
+time=2026-12-18T23:02:09.867Z level=INFO msg="build: static site staged" dir=/tmp/vibe-pack-2322055685/site/public
+
+<host>/<id>/vibe-platform/platform-paketo-builder-jammy-base@sha256:48318490d77731d2c474de6625d35144fdd23f8ca603a2d42cda023faff962d7: Pulling from <id>/vibe-platform/platform-paketo-builder-jammy-base
+
+856f97ae7971: Pulling fs layer
+
+f78c82ddbb43: Pulling fs layer
+
+2c9b6c424107: Pulling fs layer
+
+b981ffeba613: Pulling fs layer
+
+f5acd981e054: Pulling fs layer
+
+878cbb4c2264: Pulling fs layer
+
+4a7cb4854d29: Pulling fs layer
+
+b00c5f4799e8: Pulling fs layer
+
+f5f85bd49e76: Pulling fs layer
+
+7296c21315f4: Pulling fs layer
+
+8b4d020206d8: Pulling fs layer
+
+8a647703c428: Pulling fs layer
+
+ad49862b386c: Pulling fs layer
+
+21cd779da0f6: Pulling fs layer
+
+432bef72ff23: Pulling fs layer
+
+ddc135beff7e: Pulling fs layer
+
+2a677e77f1e4: Pulling fs layer
+
+b981ffeba613: Waiting
+
+88a6faadfb90: Pulling fs layer
+
+c1f037337462: Pulling fs layer
+
+c7d495fd8e67: Pulling fs layer
+
+4a7cb4854d29: Waiting
+
+612b8bc174cb: Pulling fs layer
+
+f9bd6324e1ec: Pulling fs layer
+
+b00c5f4799e8: Waiting
+
+f5f85bd49e76: Waiting
+
+444e9a667ab3: Pulling fs layer
+
+7296c21315f4: Waiting
+
+b47fb71a8db0: Pulling fs layer
+
+391da655e878: Pulling fs layer
+
+8b4d020206d8: Waiting
+
+59459bb4efd1: Pulling fs layer
+
+428721c735b3: Pulling fs layer
+
+8a647703c428: Waiting
+
+f3faab782c2f: Pulling fs layer
+
+ad49862b386c: Waiting
+
+4b7e69dc43c7: Pulling fs layer
+
+21cd779da0f6: Waiting
+
+3d7ca7bd2fbe: Pulling fs layer
+
+cb76c729dd7d: Pulling fs layer
+
+432bef72ff23: Waiting
+
+47675419943e: Pulling fs layer
+
+ddc135beff7e: Waiting
+
+a635a049c0db: Pulling fs layer
+
+2a677e77f1e4: Waiting
+
+88a6faadfb90: Waiting
+
+e610a01ed6f8: Pulling fs layer
+
+c16ec672ac4f: Pulling fs layer
+
+c1f037337462: Waiting
+
+7800af90035b: Pulling fs layer
+
+c7d495fd8e67: Waiting
+
+976ba0220237: Pulling fs layer
+
+f72842d73876: Pulling fs layer
+
+612b8bc174cb: Waiting
+
+ace27825721c: Pulling fs layer
+
+f9bd6324e1ec: Waiting
+
+641e13952b33: Pulling fs layer
+
+444e9a667ab3: Waiting
+
+94ffd8026288: Pulling fs layer
+
+b47fb71a8db0: Waiting
+
+83fccb19a0c9: Pulling fs layer
+
+391da655e878: Waiting
+
+af54463827dd: Pulling fs layer
+
+7cf9c807d73f: Pulling fs layer
+
+59459bb4efd1: Waiting
+
+8f8f976bdbd8: Pulling fs layer
+
+428721c735b3: Waiting
+
+8c012e20899f: Pulling fs layer
+
+9dcf7ba8dac8: Pulling fs layer
+
+f3faab782c2f: Waiting
+
+db858e86a002: Pulling fs layer
+
+6127ee058006: Pulling fs layer
+
+4b7e69dc43c7: Waiting
+
+199f5292bbd7: Pulling fs layer
+
+2b7ad6d42042: Pulling fs layer
+
+3d7ca7bd2fbe: Waiting
+
+cbe749148d3c: Pulling fs layer
+
+cb76c729dd7d: Waiting
+
+0d606b86c8dd: Pulling fs layer
+
+c16ec672ac4f: Waiting
+
+47675419943e: Waiting
+
+86ac9149f395: Pulling fs layer
+
+7800af90035b: Waiting
+
+7b82e444043f: Pulling fs layer
+
+a635a049c0db: Waiting
+
+673e3c74f385: Pulling fs layer
+
+976ba0220237: Waiting
+
+0996c52ca82f: Pulling fs layer
+
+e610a01ed6f8: Waiting
+
+f5acd981e054: Waiting
+
+f72842d73876: Waiting
+
+0b04185b71fa: Pulling fs layer
+
+ace27825721c: Waiting
+
+83fccb19a0c9: Waiting
+
+641e13952b33: Waiting
+
+94ffd8026288: Waiting
+
+878cbb4c2264: Waiting
+
+ece3c993eaa7: Pulling fs layer
+
+af54463827dd: Waiting
+
+8614c8489905: Pulling fs layer
+
+7cf9c807d73f: Waiting
+
+2b7ad6d42042: Waiting
+
+5f2bbb2116f7: Pulling fs layer
+
+04ba9c63aa49: Pulling fs layer
+
+170af17384b5: Pulling fs layer
+
+cbe749148d3c: Waiting
+
+7275b1be15dd: Pulling fs layer
+
+8f8f976bdbd8: Waiting
+
+0d606b86c8dd: Waiting
+
+2db2887ffba2: Pulling fs layer
+
+8c012e20899f: Waiting
+
+8a952390dcf4: Pulling fs layer
+
+e74875b0d100: Pulling fs layer
+
+a0e2d0d8ddce: Pulling fs layer
+
+86ac9149f395: Waiting
+
+9dcf7ba8dac8: Waiting
+
+c753d150179b: Pulling fs layer
+
+7b82e444043f: Waiting
+
+db858e86a002: Waiting
+
+ef9810488ac3: Pulling fs layer
+
+619156048c2f: Pulling fs layer
+
+0124bb4b2850: Pulling fs layer
+
+673e3c74f385: Waiting
+
+6127ee058006: Waiting
+
+23e9bc8be61e: Pulling fs layer
+
+0996c52ca82f: Waiting
+
+199f5292bbd7: Waiting
+
+a27b6f7f510b: Pulling fs layer
+
+c52cf0185937: Pulling fs layer
+
+8614c8489905: Waiting
+
+ece3c993eaa7: Waiting
+
+5f2bbb2116f7: Waiting
+
+04a46ccb8545: Pulling fs layer
+
+c753d150179b: Waiting
+
+04ba9c63aa49: Waiting
+
+2587aaf2a5b7: Pulling fs layer
+
+bae897f50b35: Pulling fs layer
+
+5fa218c4c6e3: Pulling fs layer
+
+156e32d45fe5: Pulling fs layer
+
+170af17384b5: Waiting
+
+aeb8bb7b6faa: Pulling fs layer
+
+7275b1be15dd: Waiting
+
+2db2887ffba2: Waiting
+
+ef9810488ac3: Waiting
+
+8a952390dcf4: Waiting
+
+4b23eb7bad43: Pulling fs layer
+
+619156048c2f: Waiting
+
+db4d7c6c9500: Pulling fs layer
+
+0124bb4b2850: Waiting
+
+e74875b0d100: Waiting
+
+a0e2d0d8ddce: Waiting
+
+23e9bc8be61e: Waiting
+
+971e1c5387ae: Pulling fs layer
+
+04a46ccb8545: Waiting
+
+5031bd86d48e: Pulling fs layer
+
+2587aaf2a5b7: Waiting
+
+09fd7d28f6b3: Pulling fs layer
+
+c9cc8d71eb21: Pulling fs layer
+
+bae897f50b35: Waiting
+
+a27b6f7f510b: Waiting
+
+c52cf0185937: Waiting
+
+5fa218c4c6e3: Waiting
+
+8731578f9165: Pulling fs layer
+
+89732bc75041: Pulling fs layer
+
+aeb8bb7b6faa: Waiting
+
+5031bd86d48e: Waiting
+
+4b23eb7bad43: Waiting
+
+09fd7d28f6b3: Waiting
+
+8731578f9165: Waiting
+
+c9cc8d71eb21: Waiting
+
+db4d7c6c9500: Waiting
+
+971e1c5387ae: Waiting
+
+89732bc75041: Waiting
+
+2c9b6c424107: Verifying Checksum
+
+2c9b6c424107: Download complete
+
+b981ffeba613: Download complete
+
+856f97ae7971: Verifying Checksum
+
+856f97ae7971: Download complete
+
+856f97ae7971: Pull complete
+
+878cbb4c2264: Verifying Checksum
+
+878cbb4c2264: Download complete
+
+f5acd981e054: Verifying Checksum
+
+f5acd981e054: Download complete
+
+4a7cb4854d29: Verifying Checksum
+
+4a7cb4854d29: Download complete
+
+b00c5f4799e8: Verifying Checksum
+
+b00c5f4799e8: Download complete
+
+f5f85bd49e76: Verifying Checksum
+
+f5f85bd49e76: Download complete
+
+f78c82ddbb43: Verifying Checksum
+
+f78c82ddbb43: Download complete
+
+8b4d020206d8: Verifying Checksum
+
+8b4d020206d8: Download complete
+
+8a647703c428: Verifying Checksum
+
+8a647703c428: Download complete
+
+f78c82ddbb43: Pull complete
+
+2c9b6c424107: Pull complete
+
+ad49862b386c: Verifying Checksum
+
+ad49862b386c: Download complete
+
+b981ffeba613: Pull complete
+
+f5acd981e054: Pull complete
+
+878cbb4c2264: Pull complete
+
+4a7cb4854d29: Pull complete
+
+7296c21315f4: Verifying Checksum
+
+7296c21315f4: Download complete
+
+b00c5f4799e8: Pull complete
+
+f5f85bd49e76: Pull complete
+
+7296c21315f4: Pull complete
+
+ddc135beff7e: Verifying Checksum
+
+ddc135beff7e: Download complete
+
+432bef72ff23: Verifying Checksum
+
+432bef72ff23: Download complete
+
+8b4d020206d8: Pull complete
+
+8a647703c428: Pull complete
+
+ad49862b386c: Pull complete
+
+21cd779da0f6: Verifying Checksum
+
+21cd779da0f6: Download complete
+
+21cd779da0f6: Pull complete
+
+432bef72ff23: Pull complete
+
+2a677e77f1e4: Verifying Checksum
+
+2a677e77f1e4: Download complete
+
+ddc135beff7e: Pull complete
+
+2a677e77f1e4: Pull complete
+
+c1f037337462: Verifying Checksum
+
+c1f037337462: Download complete
+
+c7d495fd8e67: Verifying Checksum
+
+c7d495fd8e67: Download complete
+
+f9bd6324e1ec: Verifying Checksum
+
+f9bd6324e1ec: Download complete
+
+612b8bc174cb: Verifying Checksum
+
+612b8bc174cb: Download complete
+
+88a6faadfb90: Verifying Checksum
+
+88a6faadfb90: Download complete
+
+88a6faadfb90: Pull complete
+
+444e9a667ab3: Verifying Checksum
+
+444e9a667ab3: Download complete
+
+b47fb71a8db0: Verifying Checksum
+
+b47fb71a8db0: Download complete
+
+c1f037337462: Pull complete
+
+391da655e878: Verifying Checksum
+
+391da655e878: Download complete
+
+c7d495fd8e67: Pull complete
+
+612b8bc174cb: Pull complete
+
+59459bb4efd1: Download complete
+
+f9bd6324e1ec: Pull complete
+
+444e9a667ab3: Pull complete
+
+b47fb71a8db0: Pull complete
+
+391da655e878: Pull complete
+
+59459bb4efd1: Pull complete
+
+428721c735b3: Verifying Checksum
+
+428721c735b3: Download complete
+
+428721c735b3: Pull complete
+
+f3faab782c2f: Download complete
+
+4b7e69dc43c7: Verifying Checksum
+
+4b7e69dc43c7: Download complete
+
+3d7ca7bd2fbe: Download complete
+
+f3faab782c2f: Pull complete
+
+4b7e69dc43c7: Pull complete
+
+3d7ca7bd2fbe: Pull complete
+
+cb76c729dd7d: Verifying Checksum
+
+cb76c729dd7d: Download complete
+
+47675419943e: Verifying Checksum
+
+47675419943e: Download complete
+
+cb76c729dd7d: Pull complete
+
+47675419943e: Pull complete
+
+a635a049c0db: Verifying Checksum
+
+a635a049c0db: Download complete
+
+a635a049c0db: Pull complete
+
+e610a01ed6f8: Download complete
+
+e610a01ed6f8: Pull complete
+
+7800af90035b: Verifying Checksum
+
+7800af90035b: Download complete
+
+c16ec672ac4f: Verifying Checksum
+
+c16ec672ac4f: Download complete
+
+976ba0220237: Verifying Checksum
+
+976ba0220237: Download complete
+
+c16ec672ac4f: Pull complete
+
+7800af90035b: Pull complete
+
+ace27825721c: Verifying Checksum
+
+ace27825721c: Download complete
+
+976ba0220237: Pull complete
+
+f72842d73876: Verifying Checksum
+
+f72842d73876: Download complete
+
+641e13952b33: Verifying Checksum
+
+641e13952b33: Download complete
+
+94ffd8026288: Verifying Checksum
+
+94ffd8026288: Download complete
+
+83fccb19a0c9: Download complete
+
+f72842d73876: Pull complete
+
+af54463827dd: Verifying Checksum
+
+af54463827dd: Download complete
+
+8f8f976bdbd8: Verifying Checksum
+
+8f8f976bdbd8: Download complete
+
+7cf9c807d73f: Verifying Checksum
+
+7cf9c807d73f: Download complete
+
+8c012e20899f: Verifying Checksum
+
+8c012e20899f: Download complete
+
+db858e86a002: Verifying Checksum
+
+db858e86a002: Download complete
+
+ace27825721c: Pull complete
+
+641e13952b33: Pull complete
+
+94ffd8026288: Pull complete
+
+83fccb19a0c9: Pull complete
+
+6127ee058006: Verifying Checksum
+
+6127ee058006: Download complete
+
+9dcf7ba8dac8: Verifying Checksum
+
+9dcf7ba8dac8: Download complete
+
+af54463827dd: Pull complete
+
+199f5292bbd7: Verifying Checksum
+
+199f5292bbd7: Download complete
+
+7cf9c807d73f: Pull complete
+
+2b7ad6d42042: Verifying Checksum
+
+2b7ad6d42042: Download complete
+
+8f8f976bdbd8: Pull complete
+
+8c012e20899f: Pull complete
+
+0d606b86c8dd: Verifying Checksum
+
+0d606b86c8dd: Download complete
+
+9dcf7ba8dac8: Pull complete
+
+db858e86a002: Pull complete
+
+6127ee058006: Pull complete
+
+199f5292bbd7: Pull complete
+
+2b7ad6d42042: Pull complete
+
+86ac9149f395: Verifying Checksum
+
+86ac9149f395: Download complete
+
+cbe749148d3c: Verifying Checksum
+
+cbe749148d3c: Download complete
+
+7b82e444043f: Verifying Checksum
+
+7b82e444043f: Download complete
+
+cbe749148d3c: Pull complete
+
+0d606b86c8dd: Pull complete
+
+86ac9149f395: Pull complete
+
+0996c52ca82f: Verifying Checksum
+
+0996c52ca82f: Download complete
+
+673e3c74f385: Verifying Checksum
+
+673e3c74f385: Download complete
+
+7b82e444043f: Pull complete
+
+0b04185b71fa: Verifying Checksum
+
+0b04185b71fa: Download complete
+
+673e3c74f385: Pull complete
+
+0996c52ca82f: Pull complete
+
+8614c8489905: Verifying Checksum
+
+8614c8489905: Download complete
+
+ece3c993eaa7: Verifying Checksum
+
+ece3c993eaa7: Download complete
+
+0b04185b71fa: Pull complete
+
+ece3c993eaa7: Pull complete
+
+8614c8489905: Pull complete
+
+5f2bbb2116f7: Verifying Checksum
+
+5f2bbb2116f7: Download complete
+
+170af17384b5: Verifying Checksum
+
+170af17384b5: Download complete
+
+04ba9c63aa49: Verifying Checksum
+
+04ba9c63aa49: Download complete
+
+5f2bbb2116f7: Pull complete
+
+04ba9c63aa49: Pull complete
+
+170af17384b5: Pull complete
+
+8a952390dcf4: Verifying Checksum
+
+8a952390dcf4: Download complete
+
+7275b1be15dd: Verifying Checksum
+
+7275b1be15dd: Download complete
+
+e74875b0d100: Verifying Checksum
+
+e74875b0d100: Download complete
+
+7275b1be15dd: Pull complete
+
+a0e2d0d8ddce: Verifying Checksum
+
+a0e2d0d8ddce: Download complete
+
+c753d150179b: Verifying Checksum
+
+c753d150179b: Download complete
+
+619156048c2f: Verifying Checksum
+
+619156048c2f: Download complete
+
+ef9810488ac3: Download complete
+
+0124bb4b2850: Verifying Checksum
+
+0124bb4b2850: Download complete
+
+23e9bc8be61e: Verifying Checksum
+
+23e9bc8be61e: Download complete
+
+a27b6f7f510b: Verifying Checksum
+
+a27b6f7f510b: Download complete
+
+2db2887ffba2: Verifying Checksum
+
+2db2887ffba2: Download complete
+
+c52cf0185937: Verifying Checksum
+
+c52cf0185937: Download complete
+
+2db2887ffba2: Pull complete
+
+8a952390dcf4: Pull complete
+
+e74875b0d100: Pull complete
+
+a0e2d0d8ddce: Pull complete
+
+c753d150179b: Pull complete
+
+ef9810488ac3: Pull complete
+
+619156048c2f: Pull complete
+
+0124bb4b2850: Pull complete
+
+23e9bc8be61e: Pull complete
+
+a27b6f7f510b: Pull complete
+
+04a46ccb8545: Verifying Checksum
+
+04a46ccb8545: Download complete
+
+c52cf0185937: Pull complete
+
+04a46ccb8545: Pull complete
+
+2587aaf2a5b7: Download complete
+
+bae897f50b35: Verifying Checksum
+
+bae897f50b35: Download complete
+
+2587aaf2a5b7: Pull complete
+
+5fa218c4c6e3: Verifying Checksum
+
+5fa218c4c6e3: Download complete
+
+bae897f50b35: Pull complete
+
+5fa218c4c6e3: Pull complete
+
+4b23eb7bad43: Verifying Checksum
+
+4b23eb7bad43: Download complete
+
+aeb8bb7b6faa: Verifying Checksum
+
+aeb8bb7b6faa: Download complete
+
+156e32d45fe5: Verifying Checksum
+
+156e32d45fe5: Download complete
+
+156e32d45fe5: Pull complete
+
+aeb8bb7b6faa: Pull complete
+
+4b23eb7bad43: Pull complete
+
+971e1c5387ae: Verifying Checksum
+
+971e1c5387ae: Download complete
+
+09fd7d28f6b3: Verifying Checksum
+
+09fd7d28f6b3: Download complete
+
+5031bd86d48e: Verifying Checksum
+
+5031bd86d48e: Download complete
+
+db4d7c6c9500: Verifying Checksum
+
+db4d7c6c9500: Download complete
+
+c9cc8d71eb21: Verifying Checksum
+
+c9cc8d71eb21: Download complete
+
+89732bc75041: Verifying Checksum
+
+89732bc75041: Download complete
+
+8731578f9165: Verifying Checksum
+
+8731578f9165: Download complete
+
+db4d7c6c9500: Pull complete
+
+971e1c5387ae: Pull complete
+
+5031bd86d48e: Pull complete
+
+09fd7d28f6b3: Pull complete
+
+c9cc8d71eb21: Pull complete
+
+8731578f9165: Pull complete
+
+89732bc75041: Pull complete
+
+Digest: sha256:48318490d77731d2c474de6625d35144fdd23f8ca603a2d42cda023faff962d7
+
+Status: Downloaded newer image for <host>/<id>/vibe-platform/platform-paketo-builder-jammy-base@sha256:48318490d77731d2c474de6625d35144fdd23f8ca603a2d42cda023faff962d7
+
+<host>/<id>/vibe-platform/platform-paketo-run-jammy-libs@sha256:0bef0a94b1e265b412238c3b41b0a55bd5823474e69198274bc293781561d5a5: Pulling from <id>/vibe-platform/platform-paketo-run-jammy-libs
+
+18f5984ea70b: Pulling fs layer
+
+57a83e6d8259: Pulling fs layer
+
+23c5313ed81f: Pulling fs layer
+
+b1d0edefd2da: Pulling fs layer
+
+8015eb5879cb: Pulling fs layer
+
+b1d0edefd2da: Waiting
+
+8015eb5879cb: Waiting
+
+23c5313ed81f: Verifying Checksum
+
+23c5313ed81f: Download complete
+
+b1d0edefd2da: Download complete
+
+8015eb5879cb: Download complete
+
+18f5984ea70b: Verifying Checksum
+
+18f5984ea70b: Download complete
+
+18f5984ea70b: Pull complete
+
+57a83e6d8259: Verifying Checksum
+
+57a83e6d8259: Download complete
+
+57a83e6d8259: Pull complete
+
+23c5313ed81f: Pull complete
+
+b1d0edefd2da: Pull complete
+
+8015eb5879cb: Pull complete
+
+Digest: sha256:0bef0a94b1e265b412238c3b41b0a55bd5823474e69198274bc293781561d5a5
+
+Status: Downloaded newer image for <host>/<id>/vibe-platform/platform-paketo-run-jammy-libs@sha256:0bef0a94b1e265b412238c3b41b0a55bd5823474e69198274bc293781561d5a5
+
+docker.io/buildpacksio/lifecycle@sha256:b4dbf951e108e3a89cf4edf4e6d04015b756121b93f42f5b0f5823a0a4d7306d: Pulling from buildpacksio/lifecycle
+
+2cc7ee286bf3: Pulling fs layer
+
+c172f21841df: Pulling fs layer
+
+218cf840d0d9: Pulling fs layer
+
+f6069939f718: Pulling fs layer
+
+d6b1b89eccac: Pulling fs layer
+
+2780920e5dbf: Pulling fs layer
+
+7c12895b777b: Pulling fs layer
+
+3214acf345c0: Pulling fs layer
+
+52630fc75a18: Pulling fs layer
+
+dd64bf2dd177: Pulling fs layer
+
+b839dfae01f6: Pulling fs layer
+
+ebddc55facdc: Pulling fs layer
+
+ec1b04bf2eb2: Pulling fs layer
+
+ba3c60dfdff6: Pulling fs layer
+
+3214acf345c0: Waiting
+
+52630fc75a18: Waiting
+
+dd64bf2dd177: Waiting
+
+b839dfae01f6: Waiting
+
+ebddc55facdc: Waiting
+
+ec1b04bf2eb2: Waiting
+
+ba3c60dfdff6: Waiting
+
+d6b1b89eccac: Waiting
+
+2780920e5dbf: Waiting
+
+f6069939f718: Waiting
+
+7c12895b777b: Waiting
+
+c172f21841df: Download complete
+
+2cc7ee286bf3: Verifying Checksum
+
+2cc7ee286bf3: Download complete
+
+2cc7ee286bf3: Pull complete
+
+218cf840d0d9: Verifying Checksum
+
+218cf840d0d9: Download complete
+
+c172f21841df: Pull complete
+
+218cf840d0d9: Pull complete
+
+d6b1b89eccac: Download complete
+
+2780920e5dbf: Verifying Checksum
+
+2780920e5dbf: Download complete
+
+f6069939f718: Download complete
+
+f6069939f718: Pull complete
+
+d6b1b89eccac: Pull complete
+
+2780920e5dbf: Pull complete
+
+7c12895b777b: Verifying Checksum
+
+7c12895b777b: Download complete
+
+3214acf345c0: Verifying Checksum
+
+3214acf345c0: Download complete
+
+7c12895b777b: Pull complete
+
+52630fc75a18: Verifying Checksum
+
+52630fc75a18: Download complete
+
+3214acf345c0: Pull complete
+
+52630fc75a18: Pull complete
+
+dd64bf2dd177: Verifying Checksum
+
+dd64bf2dd177: Pull complete
+
+b839dfae01f6: Verifying Checksum
+
+b839dfae01f6: Download complete
+
+ebddc55facdc: Verifying Checksum
+
+ebddc55facdc: Download complete
+
+b839dfae01f6: Pull complete
+
+ebddc55facdc: Pull complete
+
+ec1b04bf2eb2: Verifying Checksum
+
+ec1b04bf2eb2: Download complete
+
+ec1b04bf2eb2: Pull complete
+
+ba3c60dfdff6: Verifying Checksum
+
+ba3c60dfdff6: Download complete
+
+ba3c60dfdff6: Pull complete
+
+Digest: sha256:b4dbf951e108e3a89cf4edf4e6d04015b756121b93f42f5b0f5823a0a4d7306d
+
+Status: Downloaded newer image for buildpacksio/lifecycle@sha256:b4dbf951e108e3a89cf4edf4e6d04015b756121b93f42f5b0f5823a0a4d7306d
+
+===> ANALYZING
+
+[analyzer] Image with name "<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:2.0.0" not found
+
+===> DETECTING
+
+[detector] target distro name/version labels not found, reading /etc/os-release file
+
+[detector] 3 of 7 buildpacks participating
+
+[detector] paketo-buildpacks/ca-certificates 3.14.3
+
+[detector] paketo-buildpacks/httpd           1.1.9
+
+[detector] paketo-buildpacks/source-removal  1.0.46
+
+===> RESTORING
+
+[restorer] No run metadata found at path "/cnb/run.toml"
+
+===> BUILDING
+
+[builder] target distro name/version labels not found, reading /etc/os-release file
+
+[builder] 
+
+[builder] Paketo Buildpack for CA Certificates 3.14.3
+
+[builder]   https://<host>/paketo-buildpacks/ca-certificates
+
+[builder]   Build Configuration:
+
+[builder]     $BP_EMBED_CERTS                    false  Embed certificates into the image
+
+[builder]     $BP_ENABLE_RUNTIME_CERT_BINDING    true   Deprecated: Enable/disable certificate helper layer to add certs at runtime
+
+[builder]     $BP_RUNTIME_CERT_BINDING_DISABLED  false  Disable certificate helper layer to add certs at runtime
+
+[builder]   Launch Helper: Contributing to layer
+
+[builder]     Creating /layers/paketo-buildpacks_ca-certificates/helper/exec.d/ca-certificates-helper
+
+[builder] Paketo Buildpack for Apache HTTP Server 1.1.9
+
+[builder]   Resolving Apache HTTP Server version
+
+[builder]     Candidate version sources (in priority order):
+
+[builder]       <unknown> -> ""
+
+[builder] 
+
+[builder]     Selected Apache HTTP Server version (using <unknown>): 2.4.69
+
+[builder] 
+
+[builder]   Generating httpd.conf
+
+[builder] 
+
+[builder]   Executing build process
+
+[builder]     Installing Apache HTTP Server 2.4.69
+
+[builder]       Completed in 278ms
+
+[builder] 
+
+[builder]   Configuring launch environment
+
+[builder]     APP_ROOT    -> "/workspace"
+
+[builder]     SERVER_ROOT -> "/layers/paketo-buildpacks_httpd/httpd"
+
+[builder] 
+
+[builder]   Assigning launch processes:
+
+[builder]     web (default): httpd -f /workspace/httpd.conf -k start -DFOREGROUND
+
+[builder] 
+
+[builder]   Generating SBOM for /layers/paketo-buildpacks_httpd/httpd
+
+[builder]       Completed in 0s
+
+[builder] 
+
+===> EXPORTING
+
+[exporter] Adding layer 'paketo-buildpacks/ca-certificates:helper'
+
+[exporter] Adding layer 'paketo-buildpacks/httpd:httpd'
+
+[exporter] Adding layer 'buildpacksio/lifecycle:launch.sbom'
+
+[exporter] Added 1/1 app layer(s)
+
+[exporter] Adding layer 'buildpacksio/lifecycle:launcher'
+
+[exporter] Adding layer 'buildpacksio/lifecycle:config'
+
+[exporter] Adding layer 'buildpacksio/lifecycle:process-types'
+
+[exporter] Adding label 'io.buildpacks.lifecycle.metadata'
+
+[exporter] Adding label 'io.buildpacks.build.metadata'
+
+[exporter] Adding label 'io.buildpacks.project.metadata'
+
+[exporter] Adding label 'io.buildpacks.exec-env'
+
+[exporter] Setting default process type 'web'
+
+[exporter] Saving <host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:2.0.0...
+
+[exporter] *** Images (d2991d6eb066):
+
+[exporter]       <host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:2.0.0
+
+Successfully built image '<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web:2.0.0'
+
+The push refers to repository [<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web]
+
+83d85471d9f8: Preparing
+
+1fb6e9723906: Preparing
+
+959afe6b4949: Preparing
+
+a8689e13e332: Preparing
+
+cb7edd192b6e: Preparing
+
+c215625b1992: Preparing
+
+c1f5ec3c15f6: Preparing
+
+ba1d687d776b: Preparing
+
+cc4298d8ea62: Preparing
+
+15a7b8278d47: Preparing
+
+8a141e254186: Preparing
+
+be42df8b41c9: Preparing
+
+ba1d687d776b: Waiting
+
+cc4298d8ea62: Waiting
+
+15a7b8278d47: Waiting
+
+8a141e254186: Waiting
+
+be42df8b41c9: Waiting
+
+c215625b1992: Waiting
+
+c1f5ec3c15f6: Waiting
+
+83d85471d9f8: Pushed
+
+1fb6e9723906: Pushed
+
+cb7edd192b6e: Pushed
+
+959afe6b4949: Pushed
+
+ba1d687d776b: Layer already exists
+
+a8689e13e332: Pushed
+
+cc4298d8ea62: Pushed
+
+c1f5ec3c15f6: Pushed
+
+15a7b8278d47: Pushed
+
+c215625b1992: Pushed
+
+be42df8b41c9: Pushed
+
+8a141e254186: Pushed
+
+2.0.0: digest: sha256:b03cf97af1b2b628c4b8b4f95abe320628fed583a7a29163ea4da1afe12b6e6d size: 2828
+
+time=2026-12-18T23:03:17.421Z level=INFO msg="build: image ready" image=<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web@sha256:b03cf97af1b2b628c4b8b4f95abe320628fed583a7a29163ea4da1afe12b6e6d
+
+time=2026-12-18T23:03:17.421Z level=INFO msg="generating chart" app_id=vibe-cli-sampl-gentle-ibex version=2.0.0 out=/harness/chart
+
+IMAGES=[{"workload":"web","ref":"<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web","tag":"2.0.0","digest":"sha256:b03cf97af1b2b628c4b8b4f95abe320628fed583a7a29163ea4da1afe12b6e6d"}]
+
+CHART_DIR=/harness/chart
+
+[INFO] Chart.yaml: icon is recommended
+
+CHART_PACKAGE=dist/vibe-cli-sampl-gentle-ibex-2.0.0.tgz
+
+time=2026-12-18T23:03:19.955Z level=INFO msg="chart pushed" ref=oci://<host>/<account>/vibe-helm-<request>/vibe-cli-sampl-gentle-ibex:2.0.0
+
+CHART_OCI_REF=oci://<host>/<account>/vibe-helm-<request>/vibe-cli-sampl-gentle-ibex:2.0.0
+
+
+
+images=[{"workload":"web","ref":"<host>/<account>/vibe-docker-<request>/vibe-cli-sampl-gentle-ibex-web","tag":"2.0.0","digest":"sha256:b03cf97af1b2b628c4b8b4f95abe320628fed583a7a29163ea4da1afe12b6e6d"}]
+
+published step output images (workloads: web)
+
+===== vibeapp_deployment BUILD download =====
+using space `<space>`
+Download status: queued
+Download URL: https://<host>/storage/harness-download/harness-qa0-log-service/<account>/<account>/pipeline/vibe_pipeline/3/<id>/Vibe_Build/Vibe_Builder/logs.zip?<redacted>
+Expires: 2026-12-20T19:17:59.865170646Z
+The log archive is still being prepared; retry the download shortly.
+
+Exit: 0
+Elapsed: 13s

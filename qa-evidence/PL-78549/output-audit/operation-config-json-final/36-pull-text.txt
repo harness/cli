@@ -1,0 +1,13 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 pull vibeapp <id> /tmp/pl78549-opcfg-final-0aa1d51/pull-text
+START_UTC: 2026-12-21T17:09:33+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 5s
+JSON_STDOUT: not requested
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+Cloned https://<host>/ng/account/<id>/all/code/orgs/default/projects/<project>/repos/pl78549-opcfg-cobalt-crab into /tmp/pl78549-opcfg-final-0aa1d51/pull-text
+Wrote .harness/vibeapp.yaml. Run 'harness execute vibeapp:deploy' from this directory to update the app.
+--- STDERR ---
+using space `<id>`
+Cloning into '/tmp/pl78549-opcfg-final-0aa1d51/pull-text'...

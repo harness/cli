@@ -1,0 +1,7 @@
+Case: P1-Q12b
+Date: 2026-12-19T19:15:07Z
+Command: harness-dev get vibeapp <app> --space= 
+API error 404: No route matches this path.
+
+Exit: 1
+Elapsed: 1s

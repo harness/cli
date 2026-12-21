@@ -1,0 +1,29 @@
+Case: P2-Q10
+Date: 2026-12-19T19:40:30Z
+Command: bash /tmp/pl78549-e2e/q210.sh 
+using space `<space>`
+REJECTED recorded for deployment <dep> at the publish gate.
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: FAILED
+  PUBLISH_GATE: FAILED
+PUBLISH: PENDING
+  PUBLISH: PENDING
+Preview URL: https://<host>
+Failure: The publish gate rejected this run.
+deployment <dep> failed
+using space `<space>`
+approval_already_decided: This run already has a different decision. (<request>)
+hint: the gate already has the opposite decision; follow the run to see its outcome
+reject_rc=1 opposite_approve_rc=1
+
+Exit: 0
+Elapsed: 3s

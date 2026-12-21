@@ -1,0 +1,71 @@
+Case: P3-Q07
+Date: 2026-12-19T19:50:02Z
+Command: harness-dev execute vibeapp:deploy --framework static 
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/static-main
+Files to deploy: 2 (82 B)
+Space: <space>
+Plan: will push a new source version to linked Vibe App <app> (PL78549-E2E-updated) and trigger a run
+Deploying to Vibe App <app>
+Identifier: static-main-polar-lark
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+the previous run is still settling; retrying...
+vibeapp_deployment started: <dep>
+BUILD: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+SECURITY: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+
+Local 180s test-tool timeout stopped only the follower; backend deployment continued.
+using space `<space>`
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+  INSTALL_PREVIEW: PENDING
+SECURITY: ACTIVE
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  DEPENDENCY_SCAN: FAILED
+  SECRETS_SCAN: SUCCESS
+  SAST_SCAN: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+Preview URL: https://<host>
+SECURITY: FAILED
+Failure: the security scans did not all complete
+deployment <dep> failed
+follow_rc=1
+using space `<space>`
+approval_not_pending: This run is not waiting for a decision. (<request>)
+hint: wait until the run is WAITING at the selected gate, then retry
+reject_rc=1
+EXPECTED unchanged deploy: started:false / existing run. ACTUAL: new deployment started, proving P3-Q07 failure.

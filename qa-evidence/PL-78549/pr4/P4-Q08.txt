@@ -1,0 +1,57 @@
+Case: P4-Q08
+Date: 2026-12-19T20:31:20Z
+Command: bash /tmp/pl78549-e2e/q408.sh 
+using space `<space>`
+resume workflow started: <id>
+Workflow status: RUNNING
+preview: RUNNING
+production: RUNNING
+preview: SUCCESS
+Workflow status: SUCCESS
+production: SUCCESS
+Workflow <id> succeeded.
+resume_elapsed=166s
+using space `<space>`
+Traceback (most recent call last):
+  File "<stdin>", line 2, in <module>
+AssertionError: STOPPED
+
+Exit: 1
+Elapsed: 168s
+
+Supplemental resume convergence verification:
+using space `<space>`
+poll=1 status=STOPPED
+using space `<space>`
+poll=2 status=STOPPED
+using space `<space>`
+poll=3 status=STOPPED
+using space `<space>`
+poll=4 status=STOPPED
+using space `<space>`
+poll=5 status=STOPPED
+using space `<space>`
+poll=6 status=STOPPED
+using space `<space>`
+poll=7 status=STOPPED
+using space `<space>`
+poll=8 status=STOPPED
+using space `<space>`
+poll=9 status=STOPPED
+using space `<space>`
+poll=10 status=STOPPED
+using space `<space>`
+poll=11 status=STOPPED
+using space `<space>`
+poll=12 status=STOPPED
+using space `<space>`
+poll=13 status=STOPPED
+using space `<space>`
+poll=14 status=STOPPED
+using space `<space>`
+poll=15 status=STOPPED
+using space `<space>`
+poll=16 status=ACTIVE
+production <!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v2</h1>
+
+ASSERT resume converged ACTIVE and production serves v2

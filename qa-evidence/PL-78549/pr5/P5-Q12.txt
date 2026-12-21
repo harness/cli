@@ -1,0 +1,12 @@
+Case: P5-Q12
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — YAML applied and flag took precedence.
+
+$ harness-dev update vibeapp_config <app> --env production --config-file /tmp/pl78549-pr5-final/production-config.yaml --env-var LOG_LEVEL=flag
+using space `<space>`
+Updated production config to revision 2.
+Config takes effect on the next deploy.
+Exit: 0
+Elapsed: 1s
+ASSERT YAML applied, flag won (LOG_LEVEL=flag), existing null overlay retained

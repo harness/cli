@@ -1,0 +1,6 @@
+Fresh pull verification: PASS
+Both destinations contain package.json, a git worktree, and exactly three link fields (space_id/app_id/source_id); IDs not printed.
+Text destination tracked files: 7
+
+JSON destination tracked files: 7
+

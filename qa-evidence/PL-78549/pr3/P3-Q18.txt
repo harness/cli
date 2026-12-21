@@ -1,0 +1,7 @@
+Case: P3-Q18
+Date: 2026-12-19T19:20:00Z
+Command: bash -c echo\ \"NOT\ TESTABLE\ cheaply:\ no\ limit-calibrated\ near-limit\ fixture\ is\ available\;\ generating/uploading\ a\ \>100\ MiB\ archive\ is\ not\ cheap\ on\ shared\ QA.\ No\ app\ created.\" 
+NOT TESTABLE cheaply: no limit-calibrated near-limit fixture is available; generating/uploading a >100 MiB archive is not cheap on shared QA. No app created.
+
+Exit: 0
+Elapsed: 0s

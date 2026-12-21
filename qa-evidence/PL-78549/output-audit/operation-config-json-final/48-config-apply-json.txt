@@ -1,0 +1,200 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 update vibeapp_config <id> --env default --env-var FEATURE_FLAG=final_apply_json --env-var GREETING=hello_apply_json --env-var LOG_LEVEL=warn --secret DEMO_SECRET=<secret-ref> --apply --format json
+START_UTC: 2026-12-21T17:18:06+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 145s
+JSON_STDOUT: PASS (dict, one document); redacted transcript also parses
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+{
+  "env": "default",
+  "appConfigs": {
+    "hpa": {
+      "enabled": true,
+      "maxReplicas": 3,
+      "minReplicas": 1
+    }
+  },
+  "runtimeConfigs": {
+    "FEATURE_FLAG": "final_apply_json",
+    "GREETING": "hello_apply_json",
+    "LOG_LEVEL": "warn"
+  },
+  "runtimeSecrets": {
+    "DEMO_SECRET": "<secret-ref>",
+    "VIBE_SAT_SECRET": "vibe_sat"
+  },
+  "revision": 10,
+  "updatedAt": "2026-12-21T17:18:08.971902001Z",
+  "updatedBy": "<email>",
+  "appId": "<id>",
+  "applyRequested": true,
+  "message": "Saved default config at revision 10; applying saved config.",
+  "liveVersionId": "<id>",
+  "applyCommand": "harness execute vibeapp_version:deploy <id>/<id>",
+  "deployment": {
+    "owner": "deployment",
+    "appId": "<id>",
+    "runId": "<id>",
+    "status": "WAITING",
+    "stages": [
+      {
+        "key": "BUILD",
+        "label": "Build",
+        "status": "SKIPPED",
+        "failure": null,
+        "message": null,
+        "steps": [
+          {
+            "key": "BUILD_APP",
+            "label": "Building app",
+            "status": "SKIPPED",
+            "message": null
+          }
+        ],
+        "details": {
+          "awaitingApproval": false,
+          "status": "",
+          "scans": null,
+          "secretsFindings": null,
+          "violations": null
+        }
+      },
+      {
+        "key": "PREVIEW",
+        "label": "Preview",
+        "status": "SUCCESS",
+        "failure": null,
+        "message": null,
+        "steps": [
+          {
+            "key": "PREPARE_CHARTS",
+            "label": "Setting up app",
+            "status": "SUCCESS",
+            "message": null
+          },
+          {
+            "key": "INSTALL_PREVIEW",
+            "label": "Booting up preview",
+            "status": "SUCCESS",
+            "message": null
+          }
+        ],
+        "details": {
+          "awaitingApproval": false,
+          "status": "",
+          "scans": null,
+          "secretsFindings": null,
+          "violations": null
+        }
+      },
+      {
+        "key": "SECURITY",
+        "label": "Security",
+        "status": "SUCCESS",
+        "failure": null,
+        "message": {
+          "content": "Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment."
+        },
+        "steps": [
+          {
+            "key": "SAST_SCAN",
+            "label": "SAST scan",
+            "status": "SKIPPED",
+            "message": null
+          },
+          {
+            "key": "DEPENDENCY_SCAN",
+            "label": "Dependency scan",
+            "status": "SKIPPED",
+            "message": null
+          },
+          {
+            "key": "SECRETS_SCAN",
+            "label": "Secrets scan",
+            "status": "SKIPPED",
+            "message": null
+          }
+        ],
+        "details": {
+          "awaitingApproval": false,
+          "status": "PASSED",
+          "scans": {
+            "DEPENDENCY": {
+              "status": "",
+              "critical": 3,
+              "high": 11,
+              "medium": 14,
+              "low": 2
+            },
+            "SAST": {
+              "status": "",
+              "critical": 0,
+              "high": 0,
+              "medium": 0,
+              "low": 0
+            }
+          },
+          "secretsFindings": 0,
+          "violations": []
+        }
+      },
+      {
+        "key": "PUBLISH_GATE",
+        "label": "Approval",
+        "status": "WAITING",
+        "failure": null,
+        "message": null,
+        "steps": [
+          {
+            "key": "PUBLISH_GATE",
+            "label": "Awaiting your go",
+            "status": "WAITING",
+            "message": null
+          }
+        ],
+        "details": {
+          "awaitingApproval": false,
+          "status": "",
+          "scans": null,
+          "secretsFindings": null,
+          "violations": null
+        }
+      },
+      {
+        "key": "PUBLISH",
+        "label": "Publish",
+        "status": "PENDING",
+        "failure": null,
+        "message": null,
+        "steps": [
+          {
+            "key": "PUBLISH",
+            "label": "Publish to production",
+            "status": "PENDING",
+            "message": null
+          }
+        ],
+        "details": {
+          "awaitingApproval": false,
+          "status": "",
+          "scans": null,
+          "secretsFindings": null,
+          "violations": null
+        }
+      }
+    ],
+    "previewReady": true,
+    "previewUrl": "https://<host>",
+    "productionUrl": "https://<host>",
+    "waitingGate": "publish",
+    "nextCommands": [
+      "harness execute vibeapp_deployment:approve <id>/<id>",
+      "harness execute vibeapp_deployment:reject <id>/<id>"
+    ],
+    "started": true,
+    "existingRun": false
+  }
+}
+--- STDERR ---
+using space `<id>`

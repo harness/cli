@@ -1,0 +1,264 @@
+Case: P5-Q15b
+Date: 2026-12-20
+Build: harness-dev 7af7a81
+Result: FAIL — CLI started and followed the correct no-build DEPLOY_VERSION run, but neither --apply nor the direct printed command changed production from before to after2; preview did show after2.
+Expected live workload version: <version> (v3.0.0)
+
+=== CONFIG UPDATE WITH APPLY ===
+$ harness-dev update vibeapp_config <app> --env default --env-var FEATURE_FLAG=after2 --apply
+using space `<space>`
+Saved default config at revision 2; it is not applied yet.
+vibeapp_deployment started: <apply-dep>
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+  PREPARE_CHARTS: ACTIVE
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<apply-dep>
+harness execute vibeapp_deployment:reject <app>/<apply-dep>
+Apply exit: 0
+Apply total to gate elapsed: 167s
+
+=== APPLIED DEPLOYMENT DETAIL ===
+$ harness-dev get vibeapp_deployment <app>/<apply-dep>
+using space `<space>`
+ID:                   <apply-dep>
+App ID:               <app>
+Workload Version ID:  <live-version>
+Version Tag:          v3.0.0
+Version:              3
+Kind:                 DEPLOY_VERSION
+Status:               WAITING
+Version Status:       
+Progress Status:      WAITING
+Awaiting Decision:    true
+Live:                 false
+Preview:              false
+Preview Ready:        true
+Commit:               
+Deployment ID:        
+Onboarding ID:        
+Stages:               [map[createdAt:2026-12-20T14:29:41.593384Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:29:41.795534Z key:BUILD label:Build message:<nil> startedAt:<nil> status:SKIPPED steps:[map[finishedAt:2026-12-20T14:29:41.795534Z key:BUILD_APP label:Building app startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-20T14:29:41.795534Z] map[createdAt:2026-12-20T14:29:41.593384Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:32:18.575618Z key:PREVIEW label:Preview message:<nil> startedAt:2026-12-20T14:29:41.795534Z status:SUCCESS steps:[map[finishedAt:2026-12-20T14:31:47.040404Z key:PREPARE_CHARTS label:Setting up app startedAt:2026-12-20T14:29:45.853883Z status:SUCCESS] map[finishedAt:2026-12-20T14:32:18.575618Z key:INSTALL_PREVIEW label:Booting up preview startedAt:2026-12-20T14:31:47.048585Z status:SUCCESS]] updatedAt:2026-12-20T14:32:18.575618Z] map[createdAt:2026-12-20T14:29:41.593384Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:29:41.835860Z key:SECURITY label:Security message:<nil> startedAt:2026-12-20T14:29:41.795534Z status:SKIPPED steps:[map[finishedAt:2026-12-20T14:29:41.835860Z key:SAST_SCAN label:SAST scan startedAt:<nil> status:SKIPPED] map[finishedAt:2026-12-20T14:29:41.835860Z key:DEPENDENCY_SCAN label:Dependency scan startedAt:<nil> status:SKIPPED] map[finishedAt:2026-12-20T14:29:41.835860Z key:SECRETS_SCAN label:Secrets scan startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-20T14:29:41.835860Z] map[createdAt:2026-12-20T14:29:41.593384Z details:<nil> failure:<nil> finishedAt:<nil> key:PUBLISH_GATE label:Approval message:<nil> startedAt:2026-12-20T14:32:18.575618Z status:WAITING steps:[map[finishedAt:<nil> key:PUBLISH_GATE label:Awaiting your go startedAt:2026-12-20T14:32:18.575618Z status:WAITING]] updatedAt:2026-12-20T14:32:23.960600Z] map[createdAt:2026-12-20T14:29:41.593384Z details:<nil> failure:<nil> finishedAt:<nil> key:PUBLISH label:Publish message:<nil> startedAt:<nil> status:PENDING steps:[map[finishedAt:<nil> key:PUBLISH label:Publish to production startedAt:<nil> status:PENDING]] updatedAt:2026-12-20T14:29:41.593384Z]]
+Failure:              
+Suggested Fix:        
+Created By:           <email>
+Created:              2026-12-20T14:29:41.592220Z
+
+$ harness-dev list vibeapp_version <app>
+using space `<space>`
+ ID                      Version Tag  Version  Status     Live   Preview  Commit                                    Created By               Deployment/Onboarding ID  Created                     
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <live-version>  v3.0.0             3  PENDING    true   true     ddf94dc9e585bad656667e724b4def8a6720fdaa  <email>  <apply-dep>    2026-12-20T14:17:54.040250Z 
+ <version>  v2.0.0             2  FAILED     false  false    e7eebc3cce53a44230035d5161f3f1e5aec6d6f4  <email>  <dep>    2026-12-20T14:09:13.220615Z 
+ <version>  v1.0.0             1  SUCCEEDED  false  false    87f57422e14c1b362494e939e389a2970abb1209  <email>  <dep>    2026-12-20T13:58:41.164813Z 
+─────
+Showing 1-3 of 3
+
+=== APPROVE APPLIED LIVE-VERSION DEPLOYMENT ===
+$ harness-dev execute vibeapp_deployment:approve <app>/<apply-dep>
+using space `<space>`
+APPROVED recorded for deployment <apply-dep> at the publish gate.
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+Applied deployment approval exit: 0
+Applied deployment approval elapsed: 145s
+$ curl production after applied deployment approval
+http=200 before=true after=false after2=false CONTENT_v3=true converged=false
+ASSERT DEPLOY_VERSION used live v3 workload ID, BUILD/SECURITY SKIPPED, no new source version, and production renders after2.
+Optional direct vibeapp_version:deploy path: not run; --apply exercised that same deployment path end to end.
+
+=== P5-Q15b FAILED PRODUCTION ASSERTION DIAGNOSTICS ===
+Observed: approval succeeded but production remained before after 200s post-approval polling.
+$ harness-dev get vibeapp_config <app> --env default
+using space `<space>`
+env: default
+appConfigs:
+    hpa:
+        enabled: true
+        maxReplicas: 3
+        minReplicas: 1
+runtimeConfigs:
+    FEATURE_FLAG: after2
+runtimeSecrets:
+    VIBE_SAT_SECRET: vibe_sat
+revision: 2
+updatedAt: "2026-12-20T14:29:40.536143Z"
+updatedBy: <email>
+$ harness-dev get vibeapp_deployment <app>/<apply-dep>
+using space `<space>`
+ID:                   <apply-dep>
+App ID:               <app>
+Workload Version ID:  <live-version>
+Version Tag:          v3.0.0
+Version:              3
+Kind:                 DEPLOY_VERSION
+Status:               SUCCESS
+Version Status:       
+Progress Status:      SUCCESS
+Awaiting Decision:    false
+Live:                 false
+Preview:              false
+Preview Ready:        true
+Commit:               
+Deployment ID:        
+Onboarding ID:        
+Stages:               [map[createdAt:2026-12-20T14:29:41.593384Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:29:41.795534Z key:BUILD label:Build message:<nil> startedAt:<nil> status:SKIPPED steps:[map[finishedAt:2026-12-20T14:29:41.795534Z key:BUILD_APP label:Building app startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-20T14:29:41.795534Z] map[createdAt:2026-12-20T14:29:41.593384Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:32:18.575618Z key:PREVIEW label:Preview message:<nil> startedAt:2026-12-20T14:29:41.795534Z status:SUCCESS steps:[map[finishedAt:2026-12-20T14:31:47.040404Z key:PREPARE_CHARTS label:Setting up app startedAt:2026-12-20T14:29:45.853883Z status:SUCCESS] map[finishedAt:2026-12-20T14:32:18.575618Z key:INSTALL_PREVIEW label:Booting up preview startedAt:2026-12-20T14:31:47.048585Z status:SUCCESS]] updatedAt:2026-12-20T14:32:18.575618Z] map[createdAt:2026-12-20T14:29:41.593384Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:29:41.835860Z key:SECURITY label:Security message:<nil> startedAt:2026-12-20T14:29:41.795534Z status:SKIPPED steps:[map[finishedAt:2026-12-20T14:29:41.835860Z key:SAST_SCAN label:SAST scan startedAt:<nil> status:SKIPPED] map[finishedAt:2026-12-20T14:29:41.835860Z key:DEPENDENCY_SCAN label:Dependency scan startedAt:<nil> status:SKIPPED] map[finishedAt:2026-12-20T14:29:41.835860Z key:SECRETS_SCAN label:Secrets scan startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-20T14:29:41.835860Z] map[createdAt:2026-12-20T14:29:41.593384Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:32:42.440470Z key:PUBLISH_GATE label:Approval message:<nil> startedAt:2026-12-20T14:32:18.575618Z status:SUCCESS steps:[map[finishedAt:2026-12-20T14:32:42.440470Z key:PUBLISH_GATE label:Awaiting your go startedAt:2026-12-20T14:32:18.575618Z status:SUCCESS]] updatedAt:2026-12-20T14:32:42.440470Z] map[createdAt:2026-12-20T14:29:41.593384Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:35:02.963209Z key:PUBLISH label:Publish message:<nil> startedAt:2026-12-20T14:32:42.440470Z status:SUCCESS steps:[map[finishedAt:2026-12-20T14:35:02.963209Z key:PUBLISH label:Publish to production startedAt:2026-12-20T14:32:42.440470Z status:SUCCESS]] updatedAt:2026-12-20T14:35:02.963209Z]]
+Failure:              
+Suggested Fix:        
+Created By:           <email>
+Created:              2026-12-20T14:29:41.592220Z
+
+$ harness-dev get vibeapp <app>
+using space `<space>`
+ID:                     <app>
+Space ID:               <space>
+Identifier:             <app-slug>
+Name:                   repo
+Description:            
+Status:                 ACTIVE
+Size:                   
+Expires At:             2027-01-19T14:35:08.607272Z
+Preview URL:            https://<host>
+Production URL:         https://<host>
+Repository URL:         https://<host>/ng/account/<account>/all/code/orgs/default/projects/vibe_mode_project/repos/<app-slug>
+Source ID:              <source>
+Source Repository URL:  https://<host>/ng/account/<account>/all/code/orgs/default/projects/vibe_mode_project/repos/<app-slug>
+Source Branch:          main
+Source Origin:          zip
+Latest Version:         v1
+Last Deployed At:       2026-12-20T14:09:12.852645Z
+Subdomain Slug:         validation-for-essen
+Subdomain Max Length:   26
+Latest Run ID:          
+Latest Run Status:      
+Created By:             <email>
+Created:                2026-12-20T13:58:39.499855Z
+Updated By:             vibe-mode
+Updated:                2026-12-20T14:35:08.617270Z
+
+cache-busted production http=200 before=true after=false after2=false CONTENT_v3=true
+cache-busted preview http=200 before=false after=false after2=true CONTENT_v3=true
+
+=== OPTIONAL DIRECT PRINTED COMMAND AFTER FIRST APPLY DID NOT UPDATE PRODUCTION ===
+$ harness-dev execute vibeapp_version:deploy <app>/<live-version-id>
+using space `<space>`
+vibeapp_deployment started: <direct-dep>
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+  PREPARE_CHARTS: ACTIVE
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<direct-dep>
+harness execute vibeapp_deployment:reject <app>/<direct-dep>
+Direct version deploy exit: 0
+Direct version deploy to gate elapsed: 161s
+$ harness-dev get vibeapp_deployment <app>/<direct-dep>
+using space `<space>`
+ID:                   <direct-dep>
+App ID:               <app>
+Workload Version ID:  <live-version>
+Version Tag:          v3.0.0
+Version:              3
+Kind:                 DEPLOY_VERSION
+Status:               WAITING
+Version Status:       
+Progress Status:      WAITING
+Awaiting Decision:    true
+Live:                 false
+Preview:              false
+Preview Ready:        true
+Commit:               
+Deployment ID:        
+Onboarding ID:        
+Stages:               [map[createdAt:2026-12-20T14:39:19.714168Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:39:19.948495Z key:BUILD label:Build message:<nil> startedAt:<nil> status:SKIPPED steps:[map[finishedAt:2026-12-20T14:39:19.948495Z key:BUILD_APP label:Building app startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-20T14:39:19.948495Z] map[createdAt:2026-12-20T14:39:19.714168Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:41:51.251195Z key:PREVIEW label:Preview message:<nil> startedAt:2026-12-20T14:39:19.948495Z status:SUCCESS steps:[map[finishedAt:2026-12-20T14:41:19.608129Z key:PREPARE_CHARTS label:Setting up app startedAt:2026-12-20T14:39:24.151909Z status:SUCCESS] map[finishedAt:2026-12-20T14:41:51.251195Z key:INSTALL_PREVIEW label:Booting up preview startedAt:2026-12-20T14:41:19.615603Z status:SUCCESS]] updatedAt:2026-12-20T14:41:51.251195Z] map[createdAt:2026-12-20T14:39:19.714168Z details:<nil> failure:<nil> finishedAt:2026-12-20T14:39:19.988317Z key:SECURITY label:Security message:<nil> startedAt:2026-12-20T14:39:19.948495Z status:SKIPPED steps:[map[finishedAt:2026-12-20T14:39:19.988317Z key:SAST_SCAN label:SAST scan startedAt:<nil> status:SKIPPED] map[finishedAt:2026-12-20T14:39:19.988317Z key:DEPENDENCY_SCAN label:Dependency scan startedAt:<nil> status:SKIPPED] map[finishedAt:2026-12-20T14:39:19.988317Z key:SECRETS_SCAN label:Secrets scan startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-20T14:39:19.988317Z] map[createdAt:2026-12-20T14:39:19.714168Z details:<nil> failure:<nil> finishedAt:<nil> key:PUBLISH_GATE label:Approval message:<nil> startedAt:2026-12-20T14:41:51.251195Z status:WAITING steps:[map[finishedAt:<nil> key:PUBLISH_GATE label:Awaiting your go startedAt:2026-12-20T14:41:51.251195Z status:WAITING]] updatedAt:2026-12-20T14:41:56.533193Z] map[createdAt:2026-12-20T14:39:19.714168Z details:<nil> failure:<nil> finishedAt:<nil> key:PUBLISH label:Publish message:<nil> startedAt:<nil> status:PENDING steps:[map[finishedAt:<nil> key:PUBLISH label:Publish to production startedAt:<nil> status:PENDING]] updatedAt:2026-12-20T14:39:19.714168Z]]
+Failure:              
+Suggested Fix:        
+Created By:           <email>
+Created:              2026-12-20T14:39:19.712756Z
+
+
+=== APPROVE OPTIONAL DIRECT VERSION DEPLOY ===
+$ harness-dev execute vibeapp_deployment:approve <app>/<direct-dep>
+using space `<space>`
+APPROVED recorded for deployment <direct-dep> at the publish gate.
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+Direct deployment approval exit: 0
+Direct deployment approval elapsed: 143s
+$ curl cache-busted production after direct deployment approval
+http=200 before=true after=false after2=false CONTENT_v3=true converged=false
+
+=== JUDGMENT ===
+P5-Q15b FAIL (runtime config not applied to production by QA backend).
+--apply: revision 2 saved; DEPLOY_VERSION of live v3 reached gate in 167s; approval 145s; BUILD/SECURITY SKIPPED. Production remained before after 200s of post-approval polling.
+Diagnostics: stored default FEATURE_FLAG=after2 at revision 2; deployment Kind=DEPLOY_VERSION with the expected live v3 workload ID; app ACTIVE; cache-busted preview after2=true, cache-busted production before=true and after2=false.
+Optional direct command: same live version, BUILD SKIPPED, gate 161s, approval 143s; production still before after another 200s. No new source version was built in either path.
+Repro: on the request-time Next.js fixture, update vibeapp_config <app> --env default --env-var FEATURE_FLAG=after2 --apply; approve; curl production. Expected after2, actual before. The direct printed vibeapp_version:deploy command reproduced it.

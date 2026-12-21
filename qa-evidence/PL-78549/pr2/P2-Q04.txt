@@ -1,0 +1,9 @@
+Case: P2-Q04
+Date: 2026-12-19T19:17:38Z
+Command: bash -c set\ -e\;\ harness-dev\ list\ vibeapp_deployment\ \"\$APP\"\ --kind\ NEW_VERSION\ --all\ --format\ json\ \>\"\$TMP/q04rows.json\"\;\ python3\ -c\ \'import\ json\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/q04rows.json\"\)\)\;\ assert\ a\ and\ all\(x\[\"kind\"\]==\"NEW_VERSION\"\ for\ x\ in\ a\)\;\ print\(\"ASSERT\ NEW_VERSION\ fallback\ filter\ rows\"\,len\(a\)\)\' 
+using space `<space>`
+Deployments list is unavailable (HTTP 405); showing version-derived onboarding and deployment rows.
+ASSERT NEW_VERSION fallback filter rows 2
+
+Exit: 0
+Elapsed: 2s

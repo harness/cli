@@ -1,0 +1,20 @@
+Disposable git state before removal:
+
+[source]
+No remote was configured; two deliberate fixture commits plus CLI-written git-notes commits existed:
+2cada2c Notes added by 'git notes add'
+65cb26a Update disposable fixture to v2
+4cf01f1 Notes added by 'git notes add'
+3efcff2 Initial disposable QA fixture
+Status:
+
+[pull-text]
+Status:
+Unpushed commits relative to origin HEAD (if available):
+
+[pull-json]
+Status:
+Unpushed commits relative to origin HEAD (if available):
+
+Protected vibe-cli-demo status after run (pre-existing .gitignore modification only):
+ M .gitignore

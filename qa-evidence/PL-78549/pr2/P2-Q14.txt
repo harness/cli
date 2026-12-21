@@ -1,0 +1,13 @@
+Case: P2-Q14
+Date: 2026-12-19T19:17:59Z
+Command: bash -c set\ -e\;\ dep=\$\(python3\ -c\ \'import\ json\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/fixture-versions.json\"\)\)\;\ print\(next\(x\[\"deploymentId\"\]\ for\ x\ in\ a\ if\ x\[\"versionTag\"\]==\"v1.0.0\"\)\)\'\)\;\ harness-dev\ get\ vibeapp_deployment:log\ \"\$APP/\$dep\"\ --stage\ PUBLISH_GATE\;\ ob=\$\(harness-dev\ list\ vibeapp_onboarding\ \"\$APP\"\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\;\ print\(json.load\(sys.stdin\)\[0\]\[\"id\"\]\)\'\)\;\ harness-dev\ get\ vibeapp_onboarding:log\ \"\$APP/\$ob\"\ --stage\ PUBLISH_GATE 
+using space `<space>`
+Stage status: FAILED
+Rejected
+using space `<space>`
+using space `<space>`
+Stage status: SUCCESS
+Approved for production
+
+Exit: 0
+Elapsed: 5s

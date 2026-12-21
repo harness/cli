@@ -1,0 +1,46 @@
+Case: P2-Q12
+Date: 2026-12-19T19:23:58Z
+Command: bash /tmp/pl78549-e2e/q212.sh 
+UI action: uploaded ui-static.zip and clicked Deploy to production; this is a new UI-created app.
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=RUNNING
+observed progressStatus=WAITING
+using space `<space>`
+APPROVED recorded for onboarding <id> at the publish gate.
+BUILD: SUCCESS
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+
+Exit: 0
+Elapsed: 268s

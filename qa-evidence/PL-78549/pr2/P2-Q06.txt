@@ -1,0 +1,7 @@
+Case: P2-Q06
+Date: 2026-12-19T19:30:17Z
+Command: bash -c echo\ \"NOT\ TESTABLE\ as\ specified:\ authenticated\ UI\ was\ used\ to\ create/approve\ this\ app\,\ but\ its\ current\ run\ menu\ has\ only\ View\ pipeline\ execution/Open\ repository/View\ app\ and\ Update\ app\ offers\ only\ Upload\ a\ new\ ZIP.\ No\ Redeploy\ latest\ control\ exists\;\ deployments\ route\ is\ blank\ while\ GET\ deployments\ is\ 405.\ No\ CLI/API\ start\ substituted\ for\ the\ UI\ requirement.\ Follower\ coverage\ is\ exercised\ independently\ in\ P3-Q08.\" 
+NOT TESTABLE as specified: authenticated UI was used to create/approve this app, but its current run menu has only View pipeline execution/Open repository/View app and Update app offers only Upload a new ZIP. No Redeploy latest control exists; deployments route is blank while GET deployments is 405. No CLI/API start substituted for the UI requirement. Follower coverage is exercised independently in P3-Q08.
+
+Exit: 0
+Elapsed: 0s

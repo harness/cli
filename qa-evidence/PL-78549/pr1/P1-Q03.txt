@@ -1,0 +1,17 @@
+Case: P1-Q03
+Date: 2026-12-19T19:15:29Z
+Command: bash -c set\ -e\;\ harness-dev\ list\ vibeapp\;\ harness-dev\ list\ vibeapp\ --format\ json\ 2\>\"\$TMP/q03.err\"\ \|\ python3\ -c\ \'import\ json\,sys\,os\;\ a=json.load\(sys.stdin\)\ or\ \[\]\;\ assert\ any\(x\[\"id\"\]==os.environ\[\"FIXTURE_APP\"\]\ for\ x\ in\ a\)\;\ print\(\"ASSERT\ read-only\ fixture\ listed\;\ rows\"\,len\(a\)\)\'\;\ test\ \"\$\(cat\ \"\$TMP/q03.err\"\)\"\ =\ \"using\ space\ \\\`\$SPACE\\\`\"\;\ cat\ \"\$TMP/q03.err\" 
+using space `<space>`
+ ID                      Identifier                  Name                   Status        Preview URL                                                                         Production URL                                                              Created By               Updated                     
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <app>  vibe-cli-sampl-gentle-ibex  vibe-cli-sample        FAILED        https://<host>  https://<host>  <email>  2026-12-19T05:58:13.237751Z 
+ <id>  ui-control-fierce-wolf      ui-control             PROVISIONING  https://<host>      https://<host>      <email>  2026-12-19T14:48:10.600370Z 
+ <id>  pl78672-review-quick-panda  pl78672-review.4Xkp4V  FAILED        https://<host>  https://<host>  <email>  2026-12-19T15:17:52.335169Z 
+ <app>  static-main-polar-lark      static-main            PROVISIONING  https://<host>      https://<host>      <email>  2026-12-19T19:14:45.143862Z 
+─────
+Showing 1-4 of 4
+ASSERT read-only fixture listed; rows 4
+using space `<space>`
+
+Exit: 0
+Elapsed: 3s

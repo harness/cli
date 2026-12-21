@@ -1,0 +1,350 @@
+Case: P4-Q02-rerun2
+Date: 2026-12-20
+Build: harness-dev 7af7a81
+Result: PASS — immediate rollback printed the settling retry once and started in 21s; it reached the gate and was rejected, leaving v3 live. Active-run pause failed immediately without retry, but QA returned app_workflow_in_progress rather than deploy_in_progress.
+
+=== SETUP RETRIES BEFORE THE SUCCESSFUL SHARED APP ===
+Initial App Router fixture failed BUILD_APP in 284s: "page.js doesn't have a root layout". Corrected to Pages Router with getServerSideProps.
+Two unchanged-source retries of the failed onboarding ended before BUILD_APP (131s and 133s): PROVISION_INFRA SUCCESS, BUILD_APP SKIPPED, "the workflow run ended before this stage completed"; no build log was available.
+The disposable failed-setup app was deleted and GET returned 404. One fresh corrected app was then used for all cases below.
+
+=== FRESH CORRECTED APP: V1 DEPLOY TO GATE ===
+$ harness-dev execute vibeapp:deploy --framework nextjs --env-var FEATURE_FLAG=before
+using space `<space>`
+Project root: /private/tmp/pl78549-live-rerun2/repo
+Files to deploy: 3 (425 B)
+Space: <space>
+Plan: no linked app found — will create a new Vibe App
+Creating a new Vibe App...
+Created Vibe App repo (<app>)
+Identifier: <app-slug>
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_onboarding started: <dep>
+BUILD: PENDING
+  PROVISION_INFRA: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  PROVISION_INFRA: ACTIVE
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+SECURITY: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  SECRETS_SCAN: SUCCESS
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_onboarding:approve <app>/<dep>
+harness execute vibeapp_onboarding:reject <app>/<dep>
+Fresh corrected V1 deploy exit: 0
+Fresh corrected V1 deploy elapsed: 469s
+
+=== V1 APPROVAL ===
+$ harness-dev execute vibeapp_onboarding:approve <app>/<ob>
+using space `<space>`
+APPROVED recorded for onboarding <dep> at the publish gate.
+BUILD: SUCCESS
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+V1 approval exit: 0
+V1 approval elapsed: 139s
+$ curl production after V1 approval
+http=200 before=true after=false CONTENT_v1=true
+
+=== V2 DEPLOY TO GATE ===
+$ harness-dev execute vibeapp:deploy --framework nextjs
+using space `<space>`
+Project root: /private/tmp/pl78549-live-rerun2/repo
+Files to deploy: 3 (425 B)
+Space: <space>
+Plan: will push a new source version to linked Vibe App <app> (repo) and trigger a run
+Deploying to Vibe App <app>
+Identifier: <app-slug>
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_deployment started: <dep>
+BUILD: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+SECURITY: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  SECRETS_SCAN: SUCCESS
+  SAST_SCAN: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  DEPENDENCY_SCAN: SUCCESS
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<dep>
+harness execute vibeapp_deployment:reject <app>/<dep>
+V2 deploy exit: 0
+V2 deploy elapsed: 324s
+
+=== V2 APPROVAL ===
+$ harness-dev execute vibeapp_deployment:approve <app>/<dep>
+using space `<space>`
+APPROVED recorded for deployment <dep> at the publish gate.
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+V2 approval exit: 0
+V2 approval elapsed: 156s
+$ curl production after V2 approval
+http=200 before=true CONTENT_v1=false CONTENT_v2=true
+$ harness-dev list vibeapp_version <app>
+using space `<space>`
+ ID                      Version Tag  Version  Status     Live   Preview  Commit                                    Created By               Deployment/Onboarding ID  Created                     
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <version>  v2.0.0             2  PENDING    false  true                                               <email>  <dep>    2026-12-20T14:09:13.220615Z 
+ <version>  v1.0.0             1  SUCCEEDED  true   false    87f57422e14c1b362494e939e389a2970abb1209  <email>  <dep>    2026-12-20T13:58:41.164813Z 
+─────
+Showing 1-2 of 2
+
+=== V2 VERSION READ-BACK CONVERGENCE ===
+using space `<space>`
+ ID                      Version Tag  Version  Status     Live   Preview  Commit                                    Created By               Deployment/Onboarding ID  Created                     
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <version>  v2.0.0             2  SUCCEEDED  true   true     e7eebc3cce53a44230035d5161f3f1e5aec6d6f4  <email>  <dep>    2026-12-20T14:09:13.220615Z 
+ <version>  v1.0.0             1  SUCCEEDED  false  false    87f57422e14c1b362494e939e389a2970abb1209  <email>  <dep>    2026-12-20T13:58:41.164813Z 
+─────
+Showing 1-2 of 2
+v2_succeeded_and_live=true
+
+=== P4-Q02: V3 DEPLOY TO GATE ===
+$ harness-dev execute vibeapp:deploy --framework nextjs
+using space `<space>`
+Project root: /private/tmp/pl78549-live-rerun2/repo
+Files to deploy: 3 (425 B)
+Space: <space>
+Plan: will push a new source version to linked Vibe App <app> (repo) and trigger a run
+Deploying to Vibe App <app>
+Identifier: <app-slug>
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_deployment started: <dep>
+BUILD: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+SECURITY: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  SECRETS_SCAN: SUCCESS
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<dep>
+harness execute vibeapp_deployment:reject <app>/<dep>
+V3 deploy exit: 0
+V3 deploy elapsed: 331s
+
+=== P4-Q02: IMMEDIATE APPROVE -> ROLLBACK -> ACTIVE-RUN PAUSE ===
+$ harness-dev execute vibeapp_deployment:approve <app>/<v3-dep> && harness-dev execute vibeapp:rollback <app> --no-follow
+using space `<space>`
+APPROVED recorded for deployment <dep> at the publish gate.
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+V3 approval exit: 0
+V3 approval elapsed: 147s
+using space `<space>`
+the previous run is still settling; retrying...
+vibeapp_deployment started: <dep>
+To follow:
+harness get vibeapp_deployment:log <app>/<dep> --follow
+Immediate rollback exit: 0
+Immediate rollback elapsed/start latency: 21s
+$ harness-dev execute vibeapp:pause <app>  # immediately after rollback start
+using space `<space>`
+starting pause for app <app>: app_workflow_in_progress: Another workflow is already running on this app. Try again when it has finished. (<request>)
+hint: wait for the current app workflow to finish, then retry
+Active-run pause exit: 1
+Active-run pause elapsed: 1s
+
+=== P4-Q02: FOLLOW AND REJECT IMMEDIATE ROLLBACK ===
+$ harness-dev get vibeapp_deployment:log <app>/<rollback-dep> --follow
+using space `<space>`
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+  INSTALL_PREVIEW: PENDING
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<dep>
+harness execute vibeapp_deployment:reject <app>/<dep>
+Rollback follow exit: 0
+Rollback follow to gate elapsed: 124s
+$ harness-dev execute vibeapp_deployment:reject <app>/<rollback-dep>
+using space `<space>`
+REJECTED recorded for deployment <dep> at the publish gate.
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: FAILED
+  PUBLISH_GATE: FAILED
+PUBLISH: PENDING
+  PUBLISH: PENDING
+Preview URL: https://<host>
+Failure: The publish gate rejected this run.
+deployment <dep> failed
+Rollback reject exit: 1 (terminal FAILED may be nonzero)
+Rollback reject elapsed: 3s
+$ curl production after rejecting rollback
+http=200 before=true after=false CONTENT_v2=false CONTENT_v3=true
+
+=== JUDGMENT ===
+P4-Q02 PASS: rollback started within ~40s (21s), with exactly one "the previous run is still settling; retrying..." line. Rollback rejection left production on CONTENT=v3 and FEATURE_FLAG=before.
+Active-run pause: immediate nonzero exit in 1s and no retry message. Expected deploy_in_progress; actual backend code app_workflow_in_progress with "Another workflow is already running on this app." This is recorded verbatim above.

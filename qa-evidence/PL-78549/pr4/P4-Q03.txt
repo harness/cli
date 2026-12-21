@@ -1,0 +1,81 @@
+Case: P4-Q03
+Date: 2026-12-19T20:22:38Z
+Command: bash /tmp/pl78549-e2e/q403.sh 
+using space `<space>`
+vibeapp_deployment started: <dep>
+BUILD: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: ACTIVE
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+  PREPARE_CHARTS: ACTIVE
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<dep>
+harness execute vibeapp_deployment:reject <app>/<dep>
+immediate_rollback_to_gate=169s
+using space `<space>`
+REJECTED recorded for deployment <dep> at the publish gate.
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: FAILED
+  PUBLISH_GATE: FAILED
+PUBLISH: PENDING
+  PUBLISH: PENDING
+Preview URL: https://<host>
+Failure: The publish gate rejected this run.
+deployment <dep> failed
+rollback_reject_rc=1 (nonzero expected for rejected run)
+using space `<space>`
+production <!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v2</h1>
+
+HTTP 200
+
+Traceback (most recent call last):
+  File "<stdin>", line 4, in <module>
+AssertionError: ('production', 0, '<!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v2</h1>\n\nHTTP 200\n')
+
+Exit: 1
+Elapsed: 174s
+
+Supplemental corrected verification for the actual setup (production v2, rollback target v1):
+production <!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v2</h1>
+
+HTTP 200
+
+preview <!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v1</h1>
+
+HTTP 200
+
+ASSERT rejected rollback left production v2 unchanged; preview shows rejected v1 divergence
+Corrected case result: PASS; earlier assertion in this transcript used the superseded v1-production setup.

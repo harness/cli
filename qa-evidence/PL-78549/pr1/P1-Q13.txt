@@ -1,0 +1,16 @@
+Case: P1-Q13
+Date: 2026-12-19T19:15:51Z
+Command: bash -c $'set -e; harness-dev get vibeapp:summary --format json >"$TMP/q13summary.json"; python3 - <<\'PY\'\nimport json,subprocess\np="/tmp/pl78549-e2e/"; s=json.load(open(p+"q13summary.json"))["status"]\nfor st,n in sorted(s.items()):\n out=subprocess.check_output(["harness-dev","list","vibeapp","--status",st,"--all","--format","json"],stderr=subprocess.DEVNULL)\n rows=json.loads(out) or []; print(st,"summary",n,"list",len(rows)); assert len(rows)==n,(st,n,len(rows))\nprint("ASSERT every summary count equals filtered list")\nPY' 
+using space `<space>`
+ACTIVE summary 0 list 0
+ADMIN_APPROVAL_WAITING summary 0 list 0
+DEGRADED summary 0 list 0
+DEPLOYING summary 0 list 0
+EXPIRING summary 0 list 0
+FAILED summary 2 list 2
+PROVISIONING summary 2 list 2
+STOPPED summary 0 list 0
+ASSERT every summary count equals filtered list
+
+Exit: 0
+Elapsed: 10s

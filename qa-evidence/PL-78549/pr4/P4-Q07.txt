@@ -1,0 +1,10 @@
+Case: P4-Q07
+Date: 2026-12-19T20:31:14Z
+Command: bash -c set\ +e\;\ harness-dev\ execute\ vibeapp:pause\ \"\$APP\"\;\ rc=\$\?\;\ echo\ rc=\$rc\;\ test\ \$rc\ -ne\ 0 
+using space `<space>`
+starting pause for app <app>: app_already_in_state: The app is already paused. (<request>)
+hint: no change is needed because the app is already in the requested state
+rc=1
+
+Exit: 0
+Elapsed: 1s

@@ -1,0 +1,44 @@
+Case: P3-Q09
+Date: 2026-12-19T19:35:30Z
+Command: bash /tmp/pl78549-e2e/q309.sh 
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/static-main
+Files to deploy: 3 (64.0 MiB)
+Space: <space>
+Plan: will push a new source version to linked Vibe App <app> (static-main) and trigger a run
+Deploying to Vibe App <app>
+Identifier: static-main-polar-lark
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+uploading source version <ver>: Put "https://<host>/harness-qa0-vibe-mode-assets/<account>/<space>/<app>/<source>/4.zip?<redacted>": context canceled
+interrupted_deploy_rc=1
+RECEIVING before recovery [('<ver>', 4)]
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/static-main
+Files to deploy: 2 (82 B)
+Space: <space>
+Plan: will push a new source version to linked Vibe App <app> (static-main) and trigger a run
+Deploying to Vibe App <app>
+Identifier: static-main-polar-lark
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_deployment started: <dep>
+To follow:
+harness get vibeapp_deployment:log <app>/<dep> --follow
+recovery_deploy_rc=0
+using space `<space>`
+resumed version in version list []
+Traceback (most recent call last):
+  File "<stdin>", line 2, in <module>
+AssertionError
+
+Exit: 1
+Elapsed: 11s
+
+Supplemental corrected verification (source-version IDs differ from workload-version IDs; the earlier list assertion was a test-harness error):
+resumed source version <ver> status READY
+recovered deployment <dep>
+ASSERT source version READY, no RECEIVING orphan, deployment started
+Corrected case result: PASS (interrupt and recovery both exercised).

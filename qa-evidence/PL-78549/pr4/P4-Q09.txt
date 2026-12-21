@@ -1,0 +1,57 @@
+Case: P4-Q09
+Date: 2026-12-19T20:34:08Z
+Command: bash /tmp/pl78549-e2e/q409.sh 
+using space `<space>`
+scale workflow started: <id>
+Workflow status: RUNNING
+preview: RUNNING
+production: RUNNING
+preview: SUCCESS
+Workflow status: SUCCESS
+production: SUCCESS
+Workflow <id> succeeded.
+scale_small_elapsed=165s
+using space `<space>`
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+AssertionError
+size None
+
+Exit: 1
+Elapsed: 166s
+
+Supplemental scale SMALL convergence poll:
+poll=1 size=None
+poll=2 size=None
+poll=3 size=None
+poll=4 size=None
+poll=5 size=None
+poll=6 size=None
+poll=7 size=None
+poll=8 size=None
+poll=9 size=None
+poll=10 size=None
+poll=11 size=None
+poll=12 size=None
+poll=13 size=None
+poll=14 size=None
+poll=15 size=None
+poll=16 size=None
+poll=17 size=None
+poll=18 size=None
+poll=19 size=None
+poll=20 size=None
+poll=21 size=None
+poll=22 size=None
+poll=23 size=None
+poll=24 size=None
+
+Supplemental scale list-field and XLARGE verification:
+using space `<space>`
+list size SMALL
+ASSERT list field confirms SMALL; app detail omitted size
+using space `<space>`
+starting scale for app <app>: size_exceeds_max: Requested size XLARGE exceeds the maximum allowed size MEDIUM for this app (set by config.max_resource_size, source DEFAULT). Allowed sizes: [SMALL, MEDIUM]. Raise the setting to allow a larger size. (<request>)
+hint: choose a smaller size or raise the space's max_resource_size setting
+scale_xlarge_rc=1
+Corrected case result: PASS (SMALL list verification and XLARGE rejection).

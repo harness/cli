@@ -1,0 +1,15 @@
+Case: P2-Q17
+Date: 2026-12-19T19:18:04Z
+Command: bash -c set\ +e\;\ fail=0\;\ for\ c\ in\ \"execute\ vibeapp:run\"\ \"execute\ vibeapp_deployment:decision\"\ \"execute\ vibeapp_deployment:redeploy\"\;\ do\ echo\ \"---\ \$c\ ---\"\;\ harness-dev\ \$c\;\ rc=\$\?\;\ echo\ rc=\$rc\;\ test\ \$rc\ -ne\ 0\ \|\|\ fail=1\;\ done\;\ exit\ \$fail 
+--- execute vibeapp:run ---
+"vibeapp:run" is not a valid noun for "execute"
+rc=1
+--- execute vibeapp_deployment:decision ---
+"vibeapp_deployment:decision" is not a valid noun for "execute"
+rc=1
+--- execute vibeapp_deployment:redeploy ---
+"vibeapp_deployment:redeploy" is not a valid noun for "execute"
+rc=1
+
+Exit: 0
+Elapsed: 0s

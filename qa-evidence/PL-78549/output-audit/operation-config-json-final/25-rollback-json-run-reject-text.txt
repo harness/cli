@@ -1,0 +1,28 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 execute vibeapp_deployment:reject <id>/<id> --wait
+START_UTC: 2026-12-21T16:24:02+00:00
+EXIT: 1
+EXPECTED_EXIT: 1
+ELAPSED: 2s
+JSON_STDOUT: not requested
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+REJECTED recorded for deployment <id> at the publish gate.
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: FAILED
+  PUBLISH_GATE: FAILED
+PUBLISH: PENDING
+  PUBLISH: PENDING
+Preview URL: https://<host>
+--- STDERR ---
+using space `<id>`
+Failure: The publish gate rejected this run.
+deployment <id> failed

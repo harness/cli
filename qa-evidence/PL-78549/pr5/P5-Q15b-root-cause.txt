@@ -1,0 +1,10 @@
+P5-Q15b root cause evidence (2026-12-20). Source: GET /pipeline/api/pipelines/execution/<id>/inputset for vibe_pipeline runs in default/vibe_mode_project, read with the QA PAT. Ids redacted.
+
+run 79: vibe_env=prod     only_deploy=true  chart version=1.0.0  runtime_configs.FEATURE_FLAG=before
+run 81: vibe_env=prod     only_deploy=true  chart version=2.0.0  runtime_configs.FEATURE_FLAG=before
+run 83: vibe_env=prod     only_deploy=true  chart version=3.0.0  runtime_configs.FEATURE_FLAG=before
+run 84: vibe_env=preview  only_deploy=true  chart version=2.0.0  runtime_configs.FEATURE_FLAG=before
+run 85: vibe_env=preview  only_deploy=true  chart version=3.0.0  runtime_configs.FEATURE_FLAG=after2
+run 86: vibe_env=prod     only_deploy=true  chart version=3.0.0  runtime_configs.FEATURE_FLAG=after2
+run 87: vibe_env=preview  only_deploy=true  chart version=3.0.0  runtime_configs.FEATURE_FLAG=after2
+run 88: vibe_env=prod     only_deploy=true  chart version=3.0.0  runtime_configs.FEATURE_FLAG=after2

@@ -1,0 +1,12 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 execute vibeapp:rollback <id> --no-follow --format json
+START_UTC: 2026-12-21T16:08:55+00:00
+EXIT: 1
+EXPECTED_EXIT: 0
+ELAPSED: 2s
+JSON_STDOUT: FAIL: Expecting value: line 1 column 1 (char 0)
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+--- STDERR ---
+using space `<id>`
+rolling back app <id>: no_rollback_target: There is no earlier successful version to roll back to. (<uuid>)
+hint: deploy at least two successful versions before rolling back

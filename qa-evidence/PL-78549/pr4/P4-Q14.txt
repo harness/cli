@@ -1,0 +1,11 @@
+Case: P4-Q14
+Date: 2026-12-19T19:19:57Z
+Command: bash -c set\ -e\;\ dest=\"\$TMP/pulls/git-app\"\;\ harness-dev\ pull\ vibeapp\ \"\$GITAPP\"\ \"\$dest\"\;\ test\ -f\ \"\$dest/README\"\;\ test\ -f\ \"\$dest/.harness/vibeapp.yaml\"\;\ grep\ -q\ \"space_id:\"\ \"\$dest/.harness/vibeapp.yaml\"\;\ grep\ -q\ \"app_id:\"\ \"\$dest/.harness/vibeapp.yaml\"\;\ grep\ -q\ \"source_id:\"\ \"\$dest/.harness/vibeapp.yaml\"\;\ git\ -C\ \"\$dest\"\ remote\ -v\;\ if\ git\ -C\ \"\$dest\"\ config\ --get\ remote.origin.url\ \|\ grep\ -Eq\ \"x-api-key\|Authorization\|pat\\\\.\|Harness-Account\"\;\ then\ exit\ 1\;\ fi\;\ echo\ \"ASSERT\ public\ Git\ clone\,\ README\,\ 3-field\ link\,\ no\ credentials\ in\ remote\" 
+using space `<space>`
+Cloning into '/tmp/pl78549-e2e/pulls/git-app'...
+origin	https://<host>/octocat/Hello-World (fetch)
+origin	https://<host>/octocat/Hello-World (push)
+ASSERT public Git clone, README, 3-field link, no credentials in remote
+
+Exit: 0
+Elapsed: 2s

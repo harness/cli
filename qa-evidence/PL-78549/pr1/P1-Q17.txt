@@ -1,0 +1,29 @@
+Case: P1-Q17
+Date: 2026-12-19T19:16:29Z
+Command: bash -c set\ +e\;\ cmds=\(\"list\ vibeapp_approval\"\ \"get\ vibeapp_source\"\ \"push\ vibeapp_source\"\ \"create\ vibeapp\"\ \"execute\ vibeapp:archive\"\ \"execute\ vibeapp:restore\"\ \"execute\ vibeapp_deployment:cancel\"\)\;\ fail=0\;\ for\ c\ in\ \"\$\{cmds\[@\]\}\"\;\ do\ echo\ \"---\ \$c\ ---\"\;\ harness-dev\ \$c\;\ rc=\$\?\;\ echo\ \"rc=\$rc\"\;\ test\ \$rc\ -ne\ 0\ \|\|\ fail=1\;\ done\;\ harness-dev\ --help\ \>\"\$TMP/q17help.txt\"\;\ for\ n\ in\ vibeapp_approval\ vibeapp_source\;\ do\ if\ grep\ -q\ \"\$n\"\ \"\$TMP/q17help.txt\"\;\ then\ echo\ \"removed\ noun\ still\ listed:\ \$n\"\;\ fail=1\;\ fi\;\ done\;\ exit\ \$fail 
+--- list vibeapp_approval ---
+"vibeapp_approval" is not a valid noun for "list"
+rc=1
+--- get vibeapp_source ---
+"vibeapp_source" is not a valid noun for "get"
+rc=1
+--- push vibeapp_source ---
+"vibeapp_source" is not a valid noun for "push"
+rc=1
+--- create vibeapp ---
+"vibeapp" is not supported for "create"
+rc=1
+--- execute vibeapp:archive ---
+"vibeapp:archive" is not a valid noun for "execute"
+rc=1
+--- execute vibeapp:restore ---
+"vibeapp:restore" is not a valid noun for "execute"
+
+Did you mean: vibeapp:resume?
+rc=1
+--- execute vibeapp_deployment:cancel ---
+"vibeapp_deployment:cancel" is not a valid noun for "execute"
+rc=1
+
+Exit: 0
+Elapsed: 0s

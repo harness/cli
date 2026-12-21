@@ -1,0 +1,19 @@
+Case: P3-Q05
+Date: 2026-12-19T19:32:16Z
+Command: bash /tmp/pl78549-e2e/q305.sh 
+using space `<space>`
+using space `<space>`
+versions [('v2.0.0', 'PENDING', False, True, '<dep>'), ('v1.0.0', 'SUCCEEDED', True, False, None)]
+preview <!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v2</h1>
+
+HTTP 200
+
+production <!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v1</h1>
+
+HTTP 200
+
+gated deployment <dep>
+ASSERT preview serves v2 and production remains v1
+
+Exit: 0
+Elapsed: 4s

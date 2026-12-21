@@ -1,0 +1,139 @@
+Case: P4-Q02-rerun
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: FAIL — immediate rollback returned deploy_in_progress in 0.9s without retry/start; a later invocation retried and started in 12.1s, reaching the gate in 170.3s.
+Suspected CLI area if immediate deploy_in_progress must be absorbed: modules/vibeapps/operations.go rollback retry discrimination. Backend also reports PUBLISH SUCCESS before rollback reconciliation finishes.
+
+
+=== THIRD DEPLOY TO GATE ===
+$ harness-dev execute vibeapp:deploy --framework nextjs
+using space `<space>`
+Project root: /private/tmp/pl78549-pr5-final/repos/p5next
+Files to deploy: 3 (501 B)
+Space: <space>
+Plan: will push a new source version to linked Vibe App <app> (p5next) and trigger a run
+Deploying to Vibe App <app>
+Identifier: p5next-sleek-finch
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_deployment started: <dep>
+BUILD: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+SECURITY: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  SECRETS_SCAN: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<dep>
+harness execute vibeapp_deployment:reject <app>/<dep>
+
+Third deploy exit: 0
+Elapsed: 324s
+
+
+=== THIRD APPROVAL ===
+$ harness-dev execute vibeapp_deployment:approve <app>/<dep>
+using space `<space>`
+APPROVED recorded for deployment <dep> at the publish gate.
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+
+Exit: 0
+Elapsed: 156s
+
+
+=== REQUIRED IMMEDIATE ROLLBACK ===
+Before third approval: [('v3.0.0', 'PENDING', False), ('v2.0.0', 'SUCCEEDED', True), ('v1.0.0', 'SUCCEEDED', False)]
+$ harness-dev execute vibeapp:rollback <app>  # immediately after third approval returned SUCCESS
+[+   0.1s] using space `<space>`
+[+   0.9s] rolling back app <app>: deploy_in_progress: A deploy of this app is already in progress. (<request>)
+[+   0.9s] hint: wait for the current deployment to finish, then retry
+Rollback exit: 1
+Rollback total to gate/failure: 0.9s
+Rollback start latency: not started
+Expected: retry/start within ~40s. Actual: deploy_in_progress exited 1 without a retry or start.
+
+
+=== SUPPLEMENTAL LATER ROLLBACK ===
+$ harness-dev execute vibeapp:rollback <app>  # supplemental later retry after the failed immediate attempt
+[+   0.1s] using space `<space>`
+[+   0.9s] the previous run is still settling; retrying...
+[+  12.1s] vibeapp_deployment started: <dep>
+[+  12.8s] BUILD: SKIPPED
+[+  12.8s]   BUILD_APP: SKIPPED
+[+  12.8s] PREVIEW: ACTIVE
+[+  12.8s]   PREPARE_CHARTS: PENDING
+[+  12.8s]   INSTALL_PREVIEW: PENDING
+[+  12.8s] SECURITY: SKIPPED
+[+  12.8s]   SAST_SCAN: SKIPPED
+[+  12.8s]   DEPENDENCY_SCAN: SKIPPED
+[+  12.8s]   SECRETS_SCAN: SKIPPED
+[+  12.8s] PUBLISH_GATE: PENDING
+[+  12.8s]   PUBLISH_GATE: PENDING
+[+  12.8s] PUBLISH: PENDING
+[+  12.8s]   PUBLISH: PENDING
+[+  20.5s]   PREPARE_CHARTS: ACTIVE
+[+ 134.9s]   PREPARE_CHARTS: SUCCESS
+[+ 134.9s]   INSTALL_PREVIEW: ACTIVE
+[+ 159.4s] PREVIEW: SUCCESS
+[+ 159.4s]   INSTALL_PREVIEW: SUCCESS
+[+ 159.4s] PUBLISH_GATE: ACTIVE
+[+ 159.4s]   PUBLISH_GATE: ACTIVE
+[+ 159.8s] Preview URL: https://<host>
+[+ 170.3s] PUBLISH_GATE: WAITING
+[+ 170.3s]   PUBLISH_GATE: WAITING
+[+ 170.3s] Waiting at the publish gate.
+[+ 170.3s] harness execute vibeapp_deployment:approve <app>/<dep>
+[+ 170.3s] harness execute vibeapp_deployment:reject <app>/<dep>
+Later rollback exit: 0
+Later rollback start latency: 12.143293667
+Later rollback total: 170.3
+

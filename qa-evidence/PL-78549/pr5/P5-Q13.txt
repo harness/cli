@@ -1,0 +1,171 @@
+Case: P5-Q13
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — first onboarding stored runtime variable and real project secret reference.
+
+
+=== FIRST DEPLOY TO GATE ===
+$ harness-dev execute vibeapp:deploy --framework nextjs --env-var FEATURE_FLAG=before --secret DB_URL=pl78549_cli_test_secret
+using space `<space>`
+Project root: /private/tmp/pl78549-pr5-final/repos/p5next
+Files to deploy: 3 (501 B)
+Space: <space>
+Plan: no linked app found — will create a new Vibe App
+Creating a new Vibe App...
+Created Vibe App p5next (<app>)
+Identifier: p5next-sleek-finch
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_onboarding started: <ob>
+BUILD: PENDING
+  PROVISION_INFRA: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  PROVISION_INFRA: ACTIVE
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+SECURITY: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  SECRETS_SCAN: SUCCESS
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_onboarding:approve <app>/<ob>
+harness execute vibeapp_onboarding:reject <app>/<ob>
+
+Exit: 0
+Elapsed: 500s
+
+
+=== CONFIG IMMEDIATELY AFTER START ===
+$ harness-dev get vibeapp_config <app>
+using space `<space>`
+- env: default
+  appConfigs:
+    hpa:
+        enabled: true
+        maxReplicas: 3
+        minReplicas: 1
+  runtimeConfigs:
+    FEATURE_FLAG: before
+  runtimeSecrets:
+    DB_URL: pl78549_cli_test_secret
+    VIBE_SAT_SECRET: vibe_sat
+  revision: 0
+  updatedAt: "2026-12-20T03:24:21.590843Z"
+  updatedBy: <email>
+- env: preview
+  appConfigs: {}
+  runtimeConfigs: {}
+  runtimeSecrets: {}
+  revision: 0
+  updatedAt: ""
+  updatedBy: ""
+- env: production
+  appConfigs: {}
+  runtimeConfigs: {}
+  runtimeSecrets: {}
+  revision: 0
+  updatedAt: ""
+  updatedBy: ""
+$ harness-dev get vibeapp_config <app> --format json
+using space `<space>`
+[
+  {
+    "env": "default",
+    "appConfigs": {
+      "hpa": {
+        "enabled": true,
+        "maxReplicas": 3,
+        "minReplicas": 1
+      }
+    },
+    "runtimeConfigs": {
+      "FEATURE_FLAG": "before"
+    },
+    "runtimeSecrets": {
+      "DB_URL": "pl78549_cli_test_secret",
+      "VIBE_SAT_SECRET": "vibe_sat"
+    },
+    "revision": 0,
+    "updatedAt": "2026-12-20T03:24:21.590843Z",
+    "updatedBy": "<email>"
+  },
+  {
+    "env": "preview",
+    "appConfigs": {},
+    "runtimeConfigs": {},
+    "runtimeSecrets": {},
+    "revision": 0,
+    "updatedAt": "",
+    "updatedBy": ""
+  },
+  {
+    "env": "production",
+    "appConfigs": {},
+    "runtimeConfigs": {},
+    "runtimeSecrets": {},
+    "revision": 0,
+    "updatedAt": "",
+    "updatedBy": ""
+  }
+]
+ASSERT first-deploy FEATURE_FLAG and DB_URL reference stored; VIBE_SAT_SECRET present; overlays revision 0
+
+
+=== APPROVAL ===
+$ harness-dev execute vibeapp_onboarding:approve <app>/<ob>
+using space `<space>`
+APPROVED recorded for onboarding <ob> at the publish gate.
+BUILD: SUCCESS
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+
+Exit: 0
+Elapsed: 262s
+

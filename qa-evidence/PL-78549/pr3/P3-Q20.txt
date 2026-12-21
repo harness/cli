@@ -1,0 +1,11 @@
+Case: P3-Q20
+Date: 2026-12-19T21:06:39Z
+Command: bash -c set\ -o\ pipefail\;\ harness-dev\ execute\ vibeapp:deploy\ --check\ --framework\ static\ 2\>\&1\ \|\ cat\ \>\"\$TMP/q320pipe.txt\"\;\ ok=\$\?\;\ python3\ -c\ \'import\ sys\;\ s=open\(\"/tmp/pl78549-e2e/q320pipe.txt\"\).read\(\)\;\ assert\ s\ and\ \"\\x1b\"\ not\ in\ s\;\ print\(\"ASSERT\ successful\ piped\ output\ has\ no\ control\ sequences\"\)\'\;\ set\ +e\;\ cd\ \"\$TMP/not-a-repo\"\;\ HARNESS_CLI_HOME=\"\$TMP/home-no-api\"\ harness-dev\ execute\ vibeapp:deploy\ --check\ --space\ \"\$SPACE\"\ 2\>\&1\ \|\ cat\ \>\"\$TMP/q320failpipe.txt\"\;\ bad=\$\?\;\ set\ -e\;\ python3\ -c\ \'import\ sys\;\ s=open\(\"/tmp/pl78549-e2e/q320failpipe.txt\"\).read\(\)\;\ assert\ s\ and\ \"\\x1b\"\ not\ in\ s\;\ print\(\"ASSERT\ failed\ piped\ output\ has\ no\ control\ sequences\"\)\'\;\ test\ \"\$ok\"\ -eq\ 0\ -a\ \"\$bad\"\ -ne\ 0\;\ echo\ \"ASSERT\ pipe\ statuses\ success=\$ok\ failure=\$bad\"\;\ harness-dev\ get\ vibeapp\ \"\$MAINAPP\"\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\;\ x=json.load\(sys.stdin\)\;\ assert\ x\[\"id\"\]\;\ print\(\"supported\ JSON\ output\ parsed\"\)\' 
+ASSERT successful piped output has no control sequences
+ASSERT failed piped output has no control sequences
+ASSERT pipe statuses success=0 failure=1
+using space `<space>`
+supported JSON output parsed
+
+Exit: 0
+Elapsed: 3s

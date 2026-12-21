@@ -1,0 +1,12 @@
+Case: P5-Q03
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — production overlay stored without changing default.
+
+$ harness-dev update vibeapp_config <app> --env production --env-var LOG_LEVEL=warn
+using space `<space>`
+Updated production config to revision 0.
+Config takes effect on the next deploy.
+Exit: 0
+Elapsed: 2s
+ASSERT production overlay stored; default and preview unchanged; revision 0

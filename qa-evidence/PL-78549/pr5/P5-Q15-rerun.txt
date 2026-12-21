@@ -1,0 +1,58 @@
+Case: P5-Q15-rerun
+Date: 2026-12-20
+Build: harness-dev 7af7a81
+Result: PASS — saved revision and live-version apply guidance were correct; already-built redeploy returned in 2s and production remained before.
+
+=== LIVE V3 READ-BACK ===
+$ harness-dev list vibeapp_version <app>
+using space `<space>`
+ ID                      Version Tag  Version  Status     Live   Preview  Commit                                    Created By               Deployment/Onboarding ID  Created                     
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <live-version>  v3.0.0             3  SUCCEEDED  true   false    ddf94dc9e585bad656667e724b4def8a6720fdaa  <email>  <dep>    2026-12-20T14:17:54.040250Z 
+ <version>  v2.0.0             2  FAILED     false  true     e7eebc3cce53a44230035d5161f3f1e5aec6d6f4  <email>  <dep>    2026-12-20T14:09:13.220615Z 
+ <version>  v1.0.0             1  SUCCEEDED  false  false    87f57422e14c1b362494e939e389a2970abb1209  <email>  <dep>    2026-12-20T13:58:41.164813Z 
+─────
+Showing 1-3 of 3
+live_v3_converged=true
+$ curl production before config update
+http=200 before=true after=false
+
+=== CONFIG UPDATE WITHOUT APPLY ===
+$ harness-dev update vibeapp_config <app> --env default --env-var FEATURE_FLAG=after
+using space `<space>`
+Saved default config at revision 1; it is not applied yet.
+To apply it to the running app, run:
+harness execute vibeapp_version:deploy <app>/<live-version>
+Note: execute vibeapp:redeploy does not start a new run or apply config when the newest upload is already built.
+Config update exit: 0
+Config update elapsed: 3s
+
+=== REDEPLOY AFTER SAVED CONFIG ===
+$ harness-dev execute vibeapp:redeploy <app>
+using space `<space>`
+the newest source version is already built or building
+following existing deployment <dep>
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Preview URL: https://<host>
+Production URL: https://<host>
+Redeploy exit: 0
+Redeploy elapsed: 2s
+$ curl production after started:false redeploy
+http=200 before=true after=false after2=false
+ASSERT update output named live version and exact vibeapp_version:deploy command; redeploy took already-built path; production unchanged.
+
+=== JUDGMENT ===
+P5-Q15 PASS. Update output named the live v3 workload ID and printed "harness execute vibeapp_version:deploy <app>/<live-version>". Redeploy reported "the newest source version is already built or building", followed the completed deployment in 2s, and did not apply FEATURE_FLAG=after.

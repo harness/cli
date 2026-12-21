@@ -1,0 +1,99 @@
+Case: P3-Q13
+Date: 2026-12-19T21:08:54Z
+Command: bash -c $'set -euo pipefail; set +e; printf "n\\n" | harness-dev execute vibeapp:deploy "$MAINAPP" --framework static; declined=$?; set -e; echo "declined_adopt_rc=$declined link_exists=$([ -e .harness/vibeapp.yaml ] && echo yes || echo no)"; test "$declined" -ne 0 -a ! -e .harness/vibeapp.yaml; start=$(date +%s); harness-dev execute vibeapp:deploy "$MAINAPP" --force --framework static | tee "$TMP/q313-force.txt"; echo "forced_adopt_to_gate_or_terminal=$(( $(date +%s)-start ))s"; for f in space_id app_id source_id; do grep -q "^$f:" .harness/vibeapp.yaml; done; python3 -c \'import os,yaml; x=yaml.safe_load(open(".harness/vibeapp.yaml")); assert x["app_id"]==os.environ["MAINAPP"] and len(x)==3; print("ASSERT forced adoption linked the same app with exactly three fields")\'; DEP=$(sed -n "s/^vibeapp_deployment started: //p" "$TMP/q313-force.txt" | tail -1); test -n "$DEP"; python3 - "$DEP" <<\'PY\'\nimport json,sys\np="/tmp/pl78549-e2e/state.json"; s=json.load(open(p)); s["runs"]["forced_adopt"]={"deployment":sys.argv[1]}; json.dump(s,open(p,"w"))\nPY\nstart=$(date +%s); harness-dev execute vibeapp_deployment:approve "$MAINAPP/$DEP"; echo "forced_adopt_approve=$(( $(date +%s)-start ))s"; harness-dev get vibeapp "$MAINAPP" --format json >"$TMP/q313-app.json"; python3 - <<\'PY\'\nimport json,subprocess\nx=json.load(open("/tmp/pl78549-e2e/q313-app.json")); r=subprocess.run(["curl","-fsS","--max-time","60","-w","\\nHTTP %{http_code}\\n",x["productionUrl"]],capture_output=True,text=True); print(r.stdout); assert r.returncode==0 and "static v2" in r.stdout; print("ASSERT forced-adoption deployment approved and production serves v2")\nPY' 
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/adopt-force
+Files to deploy: 2 (82 B)
+Space: <space>
+Plan: Vibe App <app> (PL78549-E2E-updated) already exists — will prompt to adopt it, link this directory to it, push a new source version, and trigger a run
+canceled
+declined_adopt_rc=1 link_exists=no
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/adopt-force
+Files to deploy: 2 (82 B)
+Space: <space>
+Plan: Vibe App <app> (PL78549-E2E-updated) already exists — will adopt it, link this directory to it, push a new source version, and trigger a run
+Deploying to Vibe App <app>
+Identifier: static-main-polar-lark
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+the previous run is still settling; retrying...
+vibeapp_deployment started: <id>
+BUILD: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+SECURITY: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<id>
+harness execute vibeapp_deployment:reject <app>/<id>
+forced_adopt_to_gate_or_terminal=331s
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+ModuleNotFoundError: No module named 'yaml'
+
+Exit: 1
+Elapsed: 332s
+
+Supplemental forced-adoption completion after replacing unavailable PyYAML assertion:
+ASSERT forced adoption linked the same app with exactly three fields
+using space `<space>`
+APPROVED recorded for deployment <dep> at the publish gate.
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+forced_adopt_approve=166s
+using space `<space>`
+<!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v2</h1>
+
+HTTP 200
+
+ASSERT forced-adoption deployment approved and production serves v2

@@ -1,0 +1,24 @@
+Case: P4-Q16
+Date: 2026-12-19
+Build: harness-dev a3ead43 (full stack)
+Result: PASS — all 13 R-designated cases from PRs 1–3 passed in this run.
+
+| Regression case | Result | Evidence |
+|---|---|---|
+| P1-Q01 list vibespace | ✅ pass | ../pr1/P1-Q01.txt |
+| P1-Q02 get vibespace | ✅ pass | ../pr1/P1-Q02.txt |
+| P1-Q03 list vibeapp with auto space | ✅ pass | ../pr1/P1-Q03.txt |
+| P1-Q11 get vibeapp | ✅ pass | ../pr1/P1-Q11.txt |
+| P1-Q13 summary counts | ✅ pass | ../pr1/P1-Q13.txt |
+| P2-Q01 versions and serving URLs | ✅ pass | ../pr2/P2-Q01.txt |
+| P2-Q02 onboarding list/get | ✅ pass | ../pr2/P2-Q02.txt |
+| P2-Q03 deployment-list 405 fallback | ✅ pass | ../pr2/P2-Q03.txt |
+| P3-Q01 deploy check creates nothing | ✅ pass | ../pr3/P3-Q01.txt |
+| P3-Q02 first deploy to gate and preview | ✅ pass | ../pr3/P3-Q02.txt |
+| P3-Q03 onboarding approval to production | ✅ pass | ../pr3/P3-Q03.txt |
+| P3-Q04 three-field ignored link | ✅ pass | ../pr3/P3-Q04.txt |
+| P3-Q05 NEW_VERSION preview/production isolation | ✅ pass | ../pr3/P3-Q05.txt |
+
+P4-Q15, the R-designated delete case in layer 4, also passed: non-TTY delete without `--force` was canceled safely; forced delete succeeded; list omitted the app; get returned 404 (P4-Q15.txt).
+
+Non-R failures are reported in their owning PR descriptions: P1-Q14, P1-Q16, P3-Q07, and P4-Q02. They do not change the 13/13 result for this specifically scoped PR1–PR3 R matrix.

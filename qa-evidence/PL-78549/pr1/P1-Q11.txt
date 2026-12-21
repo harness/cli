@@ -1,0 +1,35 @@
+Case: P1-Q11
+Date: 2026-12-19T19:15:02Z
+Command: bash -c set\ -e\;\ harness-dev\ get\ vibeapp\ \"\$FIXTURE_APP\"\;\ harness-dev\ get\ vibeapp\ \"\$FIXTURE_APP\"\ --format\ json\ \|\ python3\ -c\ \'import\ json\,sys\;\ x=json.load\(sys.stdin\)\;\ assert\ all\(x.get\(k\)\ for\ k\ in\ \(\"id\"\,\"identifier\"\,\"name\"\,\"status\"\,\"previewUrl\"\,\"productionUrl\"\,\"source\"\,\"subdomain\"\)\)\;\ print\(\"ASSERT\ required\ app\ detail\ fields\ present\"\)\' 
+using space `<space>`
+ID:                     <app>
+Space ID:               <space>
+Identifier:             vibe-cli-sampl-gentle-ibex
+Name:                   vibe-cli-sample
+Description:            
+Status:                 FAILED
+Size:                   
+Expires At:             2027-01-17T23:10:59.961981Z
+Preview URL:            https://<host>
+Production URL:         https://<host>
+Repository URL:         https://<host>/ng/account/<account>/all/code/orgs/<org>/projects/<project>/repos/vibe-cli-sampl-gentle-ibex
+Source ID:              <id>
+Source Repository URL:  https://<host>/ng/account/<account>/all/code/orgs/<org>/projects/<project>/repos/vibe-cli-sampl-gentle-ibex
+Source Branch:          main
+Source Origin:          zip
+Latest Version:         v1
+Last Deployed At:       2026-12-18T22:57:26.460864Z
+Subdomain Slug:         validation-for-essen
+Subdomain Max Length:   26
+Latest Run ID:          
+Latest Run Status:      
+Created By:             <email>
+Created:                2026-12-18T22:46:06.968253Z
+Updated By:             vibe-mode
+Updated:                2026-12-19T05:58:13.237751Z
+
+using space `<space>`
+ASSERT required app detail fields present
+
+Exit: 0
+Elapsed: 3s

@@ -1,0 +1,17 @@
+Case: cleanup-rerun
+Date: 2026-12-20
+Build: harness-dev 7af7a81
+
+$ harness-dev delete vibeapp <app> --force
+using space `<space>`
+
+Deleted Vibe App <app>
+
+$ harness-dev get vibeapp <app>
+using space `<space>`
+API error 404: App not found.
+Get after delete exit: 1
+ASSERT deleted app GET returned 404.
+vibe-cli-sample: not touched; no space-wide settings changed.
+Product worktree clean: true
+Temporary directory /private/tmp/pl78549-live-rerun2 removed: true

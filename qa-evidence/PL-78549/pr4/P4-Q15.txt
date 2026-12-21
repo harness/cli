@@ -1,0 +1,21 @@
+Case: P4-Q15
+Date: 2026-12-19T21:20:46Z
+Command: bash -c set\ -euo\ pipefail\;\ echo\ \"Attempt\ without\ --force\,\ stdin\ closed:\"\;\ set\ +e\;\ harness-dev\ delete\ vibeapp\ \"\$APP\"\ \</dev/null\;\ prompt_rc=\$\?\;\ set\ -e\;\ echo\ \"delete_without_force_rc=\$prompt_rc\"\;\ set\ +e\;\ harness-dev\ get\ vibeapp\ \"\$APP\"\ --format\ json\ \>\"\$TMP/q415-after-prompt.json\"\ 2\>\"\$TMP/q415-after-prompt.err\"\;\ still_there=\$\?\;\ set\ -e\;\ cat\ \"\$TMP/q415-after-prompt.err\"\;\ if\ test\ \"\$still_there\"\ -ne\ 0\;\ then\ echo\ \"ERROR\ app\ was\ deleted\ without\ confirmation\;\ cannot\ execute\ forced-delete\ variant\"\;\ exit\ 1\;\ fi\;\ echo\ \"ASSERT\ app\ remains\ after\ non-interactive\ confirmation\ attempt\"\;\ harness-dev\ delete\ vibeapp\ \"\$APP\"\ --force\;\ harness-dev\ list\ vibeapp\ --all\ --format\ json\ \>\"\$TMP/q415-list.json\"\;\ python3\ -c\ \'import\ json\,os\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/q415-list.json\"\)\)\ or\ \[\]\;\ assert\ all\(x\[\"id\"\]\!=os.environ\[\"APP\"\]\ for\ x\ in\ a\)\;\ print\(\"ASSERT\ deleted\ app\ absent\ from\ list\ vibeapp\"\)\'\;\ set\ +e\;\ harness-dev\ get\ vibeapp\ \"\$APP\"\;\ get_rc=\$\?\;\ set\ -e\;\ echo\ \"get_after_delete_rc=\$get_rc\"\;\ test\ \"\$get_rc\"\ -ne\ 0 
+Attempt without --force, stdin closed:
+using space `<space>`
+Request canceled: stdin is not a terminal; re-run with --force to skip this prompt
+delete_without_force_rc=1
+using space `<space>`
+ASSERT app remains after non-interactive confirmation attempt
+using space `<space>`
+
+Deleted Vibe App <app>
+
+using space `<space>`
+ASSERT deleted app absent from list vibeapp
+using space `<space>`
+API error 404: App not found.
+get_after_delete_rc=1
+
+Exit: 0
+Elapsed: 7s

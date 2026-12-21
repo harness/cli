@@ -1,0 +1,7 @@
+Case: P2-Q16
+Date: 2026-12-19T19:18:04Z
+Command: bash -c echo\ \"NOT\ TESTABLE:\ a\ second\ non-admin\ QA\ user\ is\ unavailable\;\ no\ impersonation\ or\ principal\ changes\ attempted.\" 
+NOT TESTABLE: a second non-admin QA user is unavailable; no impersonation or principal changes attempted.
+
+Exit: 0
+Elapsed: 0s

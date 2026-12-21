@@ -1,0 +1,10 @@
+Case: P1-Q09
+Date: 2026-12-19T19:15:47Z
+Command: bash -c $'set -e; harness-dev list vibeapp --all --format json >"$TMP/q09own.json"; harness-dev list vibeapp --all-owners --all --format json >"$TMP/q09all.json"; python3 - <<\'PY\'\nimport json\np="/tmp/pl78549-e2e/"; own=json.load(open(p+"q09own.json")) or []; a=json.load(open(p+"q09all.json")) or []; assert len(a)>=len(own); creators={x.get("createdBy") for x in a}; print("own",len(own),"all-owners",len(a),"creators",creators); print("other-owner rows",len(a)-len(own))\nPY' 
+using space `<space>`
+using space `<space>`
+own 4 all-owners 4 creators {'<email>'}
+other-owner rows 0
+
+Exit: 0
+Elapsed: 4s

@@ -1,0 +1,11 @@
+Case: P1-Q12
+Date: 2026-12-19T19:15:05Z
+Command: bash -c set\ +e\;\ harness-dev\ get\ vibeapp\ <id>\;\ a=\$\?\;\ harness-dev\ get\ vibeapp\ not-an-id\;\ b=\$\?\;\ echo\ \"unknown\ rc=\$a\ malformed\ rc=\$b\"\;\ test\ \$a\ -ne\ 0\ -a\ \$b\ -ne\ 0 
+using space `<space>`
+API error 404: App not found.
+using space `<space>`
+API error 404: App not found.
+unknown rc=1 malformed rc=1
+
+Exit: 0
+Elapsed: 2s

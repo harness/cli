@@ -1,0 +1,29 @@
+Case: cleanup-final
+Date: 2026-12-19T21:21:08Z
+Command: delete ui-control and pl78672-review.4Xkp4V with --force; verify 404 and shared fixture presence
+PL78549-E2E-updated deletion and 404: see P4-Q15.txt (passed).
+using space `<space>`
+
+Deleted Vibe App <app>
+
+using space `<space>`
+API error 404: App not found.
+ui_control_get_after_delete_rc=1
+using space `<space>`
+
+Deleted Vibe App <app>
+
+using space `<space>`
+API error 404: App not found.
+review_get_after_delete_rc=1
+using space `<space>`
+ASSERT only shared read-only fixture vibe-cli-sample remains
+using space `<space>`
+ASSERT vibe-cli-sample remains FAILED zip fixture; no write/delete operation issued against it
+
+Exit: 0
+Elapsed: 9s
+
+Temporary artifact cleanup:
+Removed /tmp/pl78549-e2e, /tmp/pl78549-ui, and /tmp/pl78549-uictl.ids.
+Verified all three paths are absent after removal.

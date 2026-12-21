@@ -1,0 +1,11 @@
+Case: P5-Q07
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — secret_not_found with hint; config unchanged.
+
+$ harness-dev update vibeapp_config <app> --env default --secret X=does_not_exist
+using space `<space>`
+replacing default config: secret_not_found: These secrets do not exist or are not visible to you: [does_not_exist]. (<request>)
+hint: use the identifier of a Harness secret visible to you, prefixed with org. or account. when needed
+Exit: 1
+Elapsed: 2s

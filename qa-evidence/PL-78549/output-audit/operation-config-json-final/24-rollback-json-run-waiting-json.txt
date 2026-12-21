@@ -1,0 +1,195 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 get vibeapp_deployment <id>/<id> --format json (no-follow run reached gate)
+START_UTC: 2026-12-21T16:24:00+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 2s
+JSON_STDOUT: PASS (dict, one document); redacted transcript also parses
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+{
+  "appId": "<id>",
+  "awaitingDecision": true,
+  "createdAt": "2026-12-21T16:21:17.473433Z",
+  "createdBy": "<email>",
+  "execution": {
+    "executionId": "<id>",
+    "pipelineIdentifier": "vibe_pipeline",
+    "startedAt": "2026-12-21T16:21:21.757539Z",
+    "url": "https://<host>/ng/account/<id>/all/orgs/default/projects/<project>/pipelines/vibe_pipeline/executions/<id>/pipeline"
+  },
+  "failure": null,
+  "id": "<id>",
+  "kind": "DEPLOY_VERSION",
+  "previewReady": true,
+  "progressStatus": "WAITING",
+  "repository": {
+    "branchName": "main",
+    "provider": null,
+    "ref": null,
+    "repositoryUrl": "https://<host>/ng/account/<id>/all/code/orgs/default/projects/<project>/repos/pl78549-opcfg-cobalt-crab",
+    "sourceType": "ZIP_UPLOAD"
+  },
+  "stages": [
+    {
+      "createdAt": "2026-12-21T16:21:17.475509Z",
+      "details": null,
+      "failure": null,
+      "finishedAt": "2026-12-21T16:21:17.744868Z",
+      "key": "BUILD",
+      "label": "Build",
+      "message": null,
+      "startedAt": null,
+      "status": "SKIPPED",
+      "steps": [
+        {
+          "finishedAt": "2026-12-21T16:21:17.744868Z",
+          "key": "BUILD_APP",
+          "label": "Building app",
+          "startedAt": null,
+          "status": "SKIPPED"
+        }
+      ],
+      "updatedAt": "2026-12-21T16:21:17.744868Z"
+    },
+    {
+      "createdAt": "2026-12-21T16:21:17.475509Z",
+      "details": null,
+      "failure": null,
+      "finishedAt": "2026-12-21T16:23:43.797287Z",
+      "key": "PREVIEW",
+      "label": "Preview",
+      "message": null,
+      "startedAt": "2026-12-21T16:21:17.744868Z",
+      "status": "SUCCESS",
+      "steps": [
+        {
+          "finishedAt": "2026-12-21T16:23:11.936934Z",
+          "key": "PREPARE_CHARTS",
+          "label": "Setting up app",
+          "startedAt": "2026-12-21T16:21:21.770702Z",
+          "status": "SUCCESS"
+        },
+        {
+          "finishedAt": "2026-12-21T16:23:43.797287Z",
+          "key": "INSTALL_PREVIEW",
+          "label": "Booting up preview",
+          "startedAt": "2026-12-21T16:23:11.947246Z",
+          "status": "SUCCESS"
+        }
+      ],
+      "updatedAt": "2026-12-21T16:23:43.797287Z"
+    },
+    {
+      "createdAt": "2026-12-21T16:21:17.475509Z",
+      "details": {
+        "awaitingApproval": false,
+        "policy": {
+          "approval": "AUTO",
+          "dependencyBlockAt": "NONE",
+          "sastBlockAt": "NONE",
+          "secretsBlocking": false
+        },
+        "scans": {
+          "DEPENDENCY": {
+            "critical": 3,
+            "high": 11,
+            "low": 2,
+            "medium": 14
+          },
+          "SAST": {
+            "critical": 0,
+            "high": 0,
+            "low": 0,
+            "medium": 0
+          }
+        },
+        "secretsFindings": 0,
+        "securityUrl": "https://<host>/ng/account/<id>/all/orgs/default/projects/<project>/pipelines/vibe_pipeline/executions/<id>/security",
+        "status": "PASSED",
+        "violations": []
+      },
+      "failure": null,
+      "finishedAt": "2026-12-21T16:21:17.821495Z",
+      "key": "SECURITY",
+      "label": "Security",
+      "message": {
+        "content": "Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.",
+        "type": "success"
+      },
+      "startedAt": "2026-12-21T16:21:17.744868Z",
+      "status": "SUCCESS",
+      "steps": [
+        {
+          "finishedAt": "2026-12-21T16:21:17.821495Z",
+          "key": "SAST_SCAN",
+          "label": "SAST scan",
+          "startedAt": null,
+          "status": "SKIPPED"
+        },
+        {
+          "finishedAt": "2026-12-21T16:21:17.821495Z",
+          "key": "DEPENDENCY_SCAN",
+          "label": "Dependency scan",
+          "startedAt": null,
+          "status": "SKIPPED"
+        },
+        {
+          "finishedAt": "2026-12-21T16:21:17.821495Z",
+          "key": "SECRETS_SCAN",
+          "label": "Secrets scan",
+          "startedAt": null,
+          "status": "SKIPPED"
+        }
+      ],
+      "updatedAt": "2026-12-21T16:21:17.821495Z"
+    },
+    {
+      "createdAt": "2026-12-21T16:21:17.475509Z",
+      "details": null,
+      "failure": null,
+      "finishedAt": null,
+      "key": "PUBLISH_GATE",
+      "label": "Approval",
+      "message": null,
+      "startedAt": "2026-12-21T16:23:43.797287Z",
+      "status": "WAITING",
+      "steps": [
+        {
+          "finishedAt": null,
+          "key": "PUBLISH_GATE",
+          "label": "Awaiting your go",
+          "startedAt": "2026-12-21T16:23:43.797287Z",
+          "status": "WAITING"
+        }
+      ],
+      "updatedAt": "2026-12-21T16:23:54.468320Z"
+    },
+    {
+      "createdAt": "2026-12-21T16:21:17.475509Z",
+      "details": null,
+      "failure": null,
+      "finishedAt": null,
+      "key": "PUBLISH",
+      "label": "Publish",
+      "message": null,
+      "startedAt": null,
+      "status": "PENDING",
+      "steps": [
+        {
+          "finishedAt": null,
+          "key": "PUBLISH",
+          "label": "Publish to production",
+          "startedAt": null,
+          "status": "PENDING"
+        }
+      ],
+      "updatedAt": "2026-12-21T16:21:17.475509Z"
+    }
+  ],
+  "status": "WAITING",
+  "versionNumber": 2,
+  "versionTag": "v2.0.0",
+  "workloadVersionId": "<id>"
+}
+--- STDERR ---
+using space `<id>`

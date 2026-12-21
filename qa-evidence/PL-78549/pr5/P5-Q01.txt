@@ -1,0 +1,34 @@
+Case: P5-Q01
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — fresh onboarded app has server default HPA and registry secret; empty overlays at revision 0.
+
+$ harness-dev get vibeapp_config <app> on fresh onboarded static app
+using space `<space>`
+- env: default
+  appConfigs:
+    hpa:
+        enabled: true
+        maxReplicas: 3
+        minReplicas: 1
+  runtimeConfigs: {}
+  runtimeSecrets:
+    VIBE_SAT_SECRET: vibe_sat
+  revision: 0
+  updatedAt: "2026-12-20T03:24:21.555675Z"
+  updatedBy: <email>
+- env: preview
+  appConfigs: {}
+  runtimeConfigs: {}
+  runtimeSecrets: {}
+  revision: 0
+  updatedAt: ""
+  updatedBy: ""
+- env: production
+  appConfigs: {}
+  runtimeConfigs: {}
+  runtimeSecrets: {}
+  revision: 0
+  updatedAt: ""
+  updatedBy: ""
+ASSERT fresh default HPA and VIBE_SAT_SECRET; preview/production empty at revision 0

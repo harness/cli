@@ -1,0 +1,12 @@
+Case: P1-Q08
+Date: 2026-12-19T19:15:41Z
+Command: bash -c $'set -e; harness-dev list vibeapp --sort updatedAt --order asc --all --format json >"$TMP/q08all.json"; harness-dev list vibeapp --sort updatedAt --order asc --offset 0 --limit 1 --format json >"$TMP/q08p0.json"; harness-dev list vibeapp --sort updatedAt --order asc --offset 1 --limit 1 --format json >"$TMP/q08p1.json"; harness-dev list vibeapp --count >"$TMP/q08count.txt"; python3 - <<\'PY\'\nimport json\np="/tmp/pl78549-e2e/"; a=json.load(open(p+"q08all.json")) or []; x=json.load(open(p+"q08p0.json")) or []; y=json.load(open(p+"q08p1.json")) or []; ids=[v["id"] for v in a]; assert len(ids)==len(set(ids)); assert [v["id"] for v in x+y]==ids[:2]; ts=[v["updatedAt"] for v in a]; assert ts==sorted(ts); print("ASSERT ascending sort; offset/limit matches --all; no duplicates",len(ids)); print("count:",open(p+"q08count.txt").read().strip())\nPY' 
+using space `<space>`
+using space `<space>`
+using space `<space>`
+using space `<space>`
+ASSERT ascending sort; offset/limit matches --all; no duplicates 4
+count: 4
+
+Exit: 0
+Elapsed: 6s

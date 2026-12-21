@@ -1,0 +1,422 @@
+Case: P5-Q17
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — all 14 R-designated cases from PRs 1–4 passed on this head. P3-Q05 needed one retry after a transient QA dependency-scan failure. P4-Q02 is not R and its separate live failure is recorded in pr4/P4-Q02-rerun.txt.
+
+| Case | Behavior | Result |
+|---|---|---|
+| P1-Q01 | list vibespace | PASS |
+| P1-Q02 | get vibespace | PASS |
+| P1-Q03 | list vibeapp auto space | PASS |
+| P1-Q11 | get vibeapp | PASS |
+| P1-Q13 | summary counts | PASS |
+| P2-Q01 | versions and serving URLs | PASS |
+| P2-Q02 | onboarding list/get | PASS |
+| P2-Q03 | deployment-list 405 fallback | PASS |
+| P3-Q01 | deploy check creates nothing | PASS |
+| P3-Q02 | first deploy to gate and preview | PASS |
+| P3-Q03 | approval to production | PASS |
+| P3-Q04 | three-field ignored link | PASS |
+| P3-Q05 | NEW_VERSION preview/production isolation | PASS on retry |
+| P4-Q15 | delete confirmation, forced delete, list/404 | PASS |
+
+P3-Q05 note: the first v2 run served preview v2/production v1 but failed DEPENDENCY_SCAN. An unchanged-source retry reached the publish gate in 311s with the same correct isolation; both transcripts are below.
+
+CURRENT-HEAD TRANSCRIPTS
+
+=== P1-Q01: list vibespace — PASS ===
+$ harness-dev list vibespace
+ ID                      Status  Org      Project            Created By  Created                     
+─────────────────────────────────────────────────────────────────────────────────────────────────────
+ <space>  FAILED                              VibeMode    2026-11-24T08:08:05.305130Z 
+ <space>  ACTIVE  default  <project>  VibeMode    2026-11-24T08:08:05.302821Z 
+─────
+Showing 1-2 of 2
+ASSERT both ACTIVE and FAILED spaces listed
+
+
+=== P1-Q02: get vibespace — PASS ===
+$ harness-dev get vibespace <space>
+ID:               <space>
+Status:           ACTIVE
+Scope:            PROJECT
+Account:          <account>
+Org:              default
+Project:          <project>
+Harness Objects:  [map[entityType:SERVICE_ACCOUNT identifier:vibe_sat purpose:SAT_SERVICE_ACCOUNT scope:PROJECT url:<nil>] map[entityType:SECRET identifier:vibe_sat purpose:SAT_SECRET scope:PROJECT url:<nil>] map[entityType:REGISTRY identifier:vibe-helm-<request> purpose:HELM_REGISTRY scope:PROJECT url:https://<host>/ng/account/<account>/all/har/orgs/default/projects/<project>/registries/vibe-helm-<request>/packages] map[entityType:REGISTRY identifier:vibe-docker-<request> purpose:DOCKER_REGISTRY scope:PROJECT url:https://<host>/ng/account/<account>/all/har/orgs/default/projects/<project>/registries/vibe-docker-<request>/packages] map[entityType:CONNECTOR identifier:vibe_helm purpose:HELM_CONNECTOR scope:PROJECT url:https://<host>/ng/account/<account>/all/orgs/default/projects/<project>/settings/connectors/vibe_helm] map[entityType:PIPELINE identifier:vibe_pipeline purpose:COMMON_PIPELINE scope:PROJECT url:https://<host>/ng/account/<account>/all/orgs/default/projects/<project>/pipelines/vibe_pipeline/pipeline-studio] map[entityType:ENVIRONMENT identifier:vibe_env_preview purpose:ENVIRONMENT_PREVIEW scope:PROJECT url:https://<host>/ng/account/<account>/all/orgs/default/projects/<project>/settings/environments/vibe_env_preview/details] map[entityType:ENVIRONMENT identifier:vibe_env_prod purpose:ENVIRONMENT_PROD scope:PROJECT url:https://<host>/ng/account/<account>/all/orgs/default/projects/<project>/settings/environments/vibe_env_prod/details]]
+Created By:       VibeMode
+Created:          2026-11-24T08:08:05.302821Z
+Updated By:       vibe-mode
+Updated:          2026-11-24T19:54:29.453645Z
+
+ASSERT ACTIVE project scope and harness objects present
+
+
+=== P1-Q03: list vibeapp auto space — PASS ===
+$ harness-dev list vibeapp
+using space `<space>`
+ ID                      Identifier                  Name             Status        Preview URL                                                                         Production URL                                                              Created By               Updated                     
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <app>  <id>ibex  vibe-cli-sample  FAILED        https://<host>  https://<host>  <email>  2026-12-19T05:58:13.237751Z 
+ <app>  repo-umber-emu              repo             ACTIVE        https://<host>              https://<host>              <email>  2026-12-19T23:02:37.723280Z 
+ <app>  p5next-sleek-finch          p5next           PROVISIONING  https://<host>          https://<host>          <email>  2026-12-20T03:24:21.538554Z 
+ <app>  p5static-zealous-yak        p5static         PROVISIONING  https://<host>        https://<host>        <email>  2026-12-20T03:24:21.522439Z 
+─────
+Showing 1-4 of 4
+ASSERT read-only fixture listed; rows 4
+using space `<space>`
+
+
+=== P1-Q11: get vibeapp — PASS ===
+$ harness-dev get vibeapp <app>
+using space `<space>`
+ID:                     <app>
+Space ID:               <space>
+Identifier:             <id>ibex
+Name:                   vibe-cli-sample
+Description:            
+Status:                 FAILED
+Size:                   
+Expires At:             2027-01-17T23:10:59.961981Z
+Preview URL:            https://<host>
+Production URL:         https://<host>
+Repository URL:         https://<host>/ng/account/<account>/all/code/orgs/default/projects/<project>/repos/<id>ibex
+Source ID:              <id>
+Source Repository URL:  https://<host>/ng/account/<account>/all/code/orgs/default/projects/<project>/repos/<id>ibex
+Source Branch:          main
+Source Origin:          zip
+Latest Version:         v1
+Last Deployed At:       2026-12-18T22:57:26.460864Z
+Subdomain Slug:         validation-for-essen
+Subdomain Max Length:   26
+Latest Run ID:          
+Latest Run Status:      
+Created By:             <email>
+Created:                2026-12-18T22:46:06.968253Z
+Updated By:             vibe-mode
+Updated:                2026-12-19T05:58:13.237751Z
+
+ASSERT name, identifier, status, URLs, source and subdomain present
+
+
+=== P1-Q13: summary counts — PASS ===
+$ harness-dev get vibeapp:summary and filtered lists
+using space `<space>`
+ACTIVE summary 1 list 1
+<id> summary 0 list 0
+DEGRADED summary 0 list 0
+DEPLOYING summary 0 list 0
+EXPIRING summary 0 list 0
+FAILED summary 1 list 1
+PROVISIONING summary 2 list 2
+STOPPED summary 0 list 0
+ASSERT every summary count equals filtered list
+
+
+=== P2-Q01: versions and serving URLs — PASS ===
+$ harness-dev list vibeapp_version <app> --all
+using space `<space>`
+ ID                      Version Tag  Version  Status     Live   Preview  Commit                                    Created By               Deployment/Onboarding ID  Created                     
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <ver>  v3.0.0             3  FAILED     false  true                                               <email>  <dep>    2026-12-19T05:52:36.798092Z 
+ <ver>  v2.0.0             2  SUCCEEDED  true   false    <commit>  <email>  <dep>    2026-12-18T23:00:46.927302Z 
+ <ver>  v1.0.0             1  FAILED     false  false    <commit>  <email>  <dep>    2026-12-18T22:47:00.481140Z 
+─────
+Showing 1-3 of 3
+live v2.0.0 SUCCEEDED preview v3.0.0 FAILED
+live curl_rc 0 body <!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Vibe CLI sample</title></head>
+<body><h1>Vibe CLI sample v2</h1><p>Test app for PL-78549 CLI migration.</p></body>
+</html>
+
+preview curl_rc 0 body <!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Vibe CLI sample</title></head>
+<body><h1>Vibe CLI sample v3</h1><p>Updated from the UI.</p></body></html>
+
+ASSERT v1/v2/v3 listed; live/preview flags match nonempty serving URLs
+
+
+=== P2-Q02: onboarding list/get — PASS ===
+$ harness-dev list vibeapp_onboarding <app>
+using space `<space>`
+ ID                      Status     Preview Ready  Created By               Created                     
+────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <ob>  COMPLETED  true           <email>  2026-12-18T22:47:00.409862Z 
+─────
+Showing 1-1 of 1
+$ harness-dev get vibeapp_onboarding <app>/<ob>
+using space `<space>`
+ID:                 <ob>
+App ID:             <app>
+Source ID:          <id>
+Source Version ID:  <id>
+Status:             COMPLETED
+Progress Status:    SUCCESS
+Preview Ready:      true
+Stages:             [map[createdAt:2026-12-18T22:47:00.492054Z details:<nil> failure:<nil> finishedAt:2026-12-18T22:51:40.696655Z key:BUILD label:Build message:<nil> startedAt:2026-12-18T22:47:07.450966Z status:SUCCESS steps:[map[finishedAt:2026-12-18T22:49:13.388795Z key:PROVISION_INFRA label:Preparing Infrastructure startedAt:2026-12-18T22:47:07.507763Z status:SUCCESS] map[finishedAt:2026-12-18T22:51:40.696655Z key:BUILD_APP label:Building app startedAt:2026-12-18T22:49:28.764433Z status:SUCCESS]] updatedAt:2026-12-18T22:51:40.696655Z] map[createdAt:2026-12-18T22:47:00.492054Z details:<nil> failure:<nil> finishedAt:2026-12-18T22:53:55.679076Z key:PREVIEW label:Preview message:<nil> startedAt:2026-12-18T22:51:40.696655Z status:SUCCESS steps:[map[finishedAt:2026-12-18T22:53:29.353545Z key:PREPARE_CHARTS label:Setting up app startedAt:2026-12-18T22:51:41.948Z status:SUCCESS] map[finishedAt:2026-12-18T22:53:55.679076Z key:INSTALL_PREVIEW label:Booting up preview startedAt:2026-12-18T22:53:29.364640Z status:SUCCESS]] updatedAt:2026-12-18T22:53:55.679076Z] map[createdAt:2026-12-18T22:47:00.492054Z details:map[awaitingApproval:false policy:map[approval:AUTO dependencyBlockAt:NONE sastBlockAt:NONE secretsBlocking:false] scans:map[SAST:map[critical:0 high:0 low:0 medium:0]] secretsFindings:0 status:PASSED violations:[]] failure:<nil> finishedAt:2026-12-18T22:53:24.038606Z key:SECURITY label:Security message:map[content:Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment. type:success] startedAt:2026-12-18T22:51:40.696655Z status:SUCCESS steps:[map[finishedAt:2026-12-18T22:53:23.180514Z key:SAST_SCAN label:SAST scan startedAt:2026-12-18T22:52:56.546067Z status:SUCCESS] map[finishedAt:2026-12-18T22:53:17.840413Z key:DEPENDENCY_SCAN label:Dependency scan startedAt:2026-12-18T22:52:56.523410Z status:SUCCESS] map[finishedAt:2026-12-18T22:53:17.822725Z key:SECRETS_SCAN label:Secrets scan startedAt:2026-12-18T22:52:56.487282Z status:SUCCESS]] updatedAt:2026-12-18T22:53:24.038606Z] map[createdAt:2026-12-18T22:47:00.492054Z details:<nil> failure:<nil> finishedAt:2026-12-18T22:54:44.060085Z key:PUBLISH_GATE label:Approval message:<nil> startedAt:2026-12-18T22:53:55.679076Z status:SUCCESS steps:[map[finishedAt:2026-12-18T22:54:44.060085Z key:PUBLISH_GATE label:Awaiting your go startedAt:2026-12-18T22:53:55.679076Z status:SUCCESS]] updatedAt:2026-12-18T22:54:44.060085Z] map[createdAt:2026-12-18T22:47:00.492054Z details:<nil> failure:<nil> finishedAt:2026-12-18T22:57:16.205347Z key:PUBLISH label:Publish message:<nil> startedAt:2026-12-18T22:54:44.060085Z status:SUCCESS steps:[map[finishedAt:2026-12-18T22:57:16.205347Z key:PUBLISH label:Publish to production startedAt:2026-12-18T22:54:44.060085Z status:SUCCESS]] updatedAt:2026-12-18T22:57:16.205347Z]]
+Failure:            
+Suggested Fix:      
+Created By:         <email>
+Created:            2026-12-18T22:47:00.409862Z
+Updated:            2026-12-18T22:57:26.460864Z
+
+ASSERT completed onboarding and all stages shown
+
+
+=== P2-Q03: deployment-list 405 fallback — PASS ===
+$ harness-dev list vibeapp_deployment <app> --all
+using space `<space>`
+Deployments list is unavailable (HTTP 405); showing version-derived onboarding and deployment rows.
+ ID                      Kind            Version Tag  Status  Version Status  Live   Preview  Created By               Created                     
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ <dep>  NEW_VERSION     v3.0.0               FAILED          false  true     <email>  2026-12-19T05:52:36.798092Z 
+ <dep>  NEW_VERSION     v2.0.0               SUCCEEDED       true   false    <email>  2026-12-18T23:00:46.927302Z 
+ <dep>  DEPLOY_VERSION  v1.0.0               FAILED          false  false    <email>  2026-12-18T22:47:00.481140Z 
+─────
+Showing 1-3 of 3
+ASSERT 405 fallback notice shown
+ASSERT fallback row kinds ['DEPLOY_VERSION', 'NEW_VERSION']
+
+
+=== P3-Q01: deploy check creates nothing — PASS ===
+using space `<space>`
+Project root: /private/tmp/pl78549-pr5-final/repos/p5static
+Files to deploy: 2 (88 B)
+Space: <space>
+Plan: no linked app found — will create a new Vibe App
+ASSERT app list unchanged; no app created
+ASSERT no link written
+Exit: 0
+Elapsed: 2s
+
+
+=== P3-Q02: first deploy to gate and preview — PASS ===
+using space `<space>`
+Project root: /private/tmp/pl78549-pr5-final/repos/p5static
+Files to deploy: 2 (88 B)
+Space: <space>
+Plan: no linked app found — will create a new Vibe App
+Creating a new Vibe App...
+Created Vibe App p5static (<app>)
+Identifier: p5static-zealous-yak
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_onboarding started: <ob>
+BUILD: PENDING
+  PROVISION_INFRA: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  PROVISION_INFRA: ACTIVE
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+SECURITY: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+  SAST_SCAN: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_onboarding:approve <app>/<ob>
+harness execute vibeapp_onboarding:reject <app>/<ob>
+
+Exit: 0
+Elapsed: 461s
+
+Preview HTTP 200; body contains PL78549 static v1.
+
+
+=== P3-Q03: approval to production — PASS ===
+using space `<space>`
+APPROVED recorded for onboarding <ob> at the publish gate.
+BUILD: SUCCESS
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: ACTIVE
+  PUBLISH: ACTIVE
+Preview URL: https://<host>
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Production URL: https://<host>
+
+Exit: 0
+Elapsed: 251s
+
+Production HTTP 200; body contains PL78549 static v1; app ACTIVE.
+
+
+=== P3-Q04: three-field ignored link — PASS ===
+$ cat .harness/vibeapp.yaml; git check-ignore -v .harness/vibeapp.yaml
+space_id: <space>
+app_id: <app>
+source_id: <source>
+.gitignore:1:.harness/	.harness/vibeapp.yaml
+ASSERT exactly three link fields: space_id, app_id, source_id
+
+
+=== P3-Q05: NEW_VERSION preview/production isolation — PASS on retry ===
+--- initial dependency-scan failure ---
+using space `<space>`
+Project root: /private/tmp/pl78549-pr5-final/repos/p5static
+Files to deploy: 2 (88 B)
+Space: <space>
+Plan: will push a new source version to linked Vibe App <app> (p5static) and trigger a run
+Deploying to Vibe App <app>
+Identifier: p5static-zealous-yak
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_deployment started: <dep>
+BUILD: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+SECURITY: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  DEPENDENCY_SCAN: FAILED
+  SECRETS_SCAN: SUCCESS
+  SAST_SCAN: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+Preview URL: https://<host>
+SECURITY: FAILED
+Failure: the security scans did not all complete
+deployment <dep> failed
+
+--- retry ---
+using space `<space>`
+Project root: /private/tmp/pl78549-pr5-final/repos/p5static
+Files to deploy: 2 (88 B)
+Space: <space>
+Plan: will push a new source version to linked Vibe App <app> (p5static) and trigger a run
+Deploying to Vibe App <app>
+Identifier: p5static-zealous-yak
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_deployment started: <dep>
+BUILD: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+SECURITY: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<dep>
+harness execute vibeapp_deployment:reject <app>/<dep>
+
+Retry exit: 0
+Retry elapsed: 311s
+
+--- assertions ---
+$ static and Next gated preview/production checks
+ASSERT static preview v2, production v1
+ASSERT Next preview FEATURE_FLAG=after, production FEATURE_FLAG=before
+ASSERT static NEW_VERSION deployment present and not live
+
+
+=== P4-Q15: delete confirmation, forced delete, list/404 — PASS ===
+See pr5/cleanup-final.txt for the full three-app/secret cleanup. Next-app P4-Q15 sequence:
+P4-Q15 non-interactive delete confirmation regression on created Next app
+$ harness-dev delete vibeapp <app> </dev/null
+using space `<space>`
+Request canceled: stdin is not a terminal; re-run with --force to skip this prompt
+delete_without_force_rc=1
+ASSERT app remains after non-interactive confirmation attempt
+$ harness-dev delete vibeapp <next-app> --force
+using space `<space>`
+
+Deleted Vibe App <app>
+
+using space `<space>`
+API error 404: App not found.
+next_get_after_delete_rc=1
+

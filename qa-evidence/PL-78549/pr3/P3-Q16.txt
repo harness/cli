@@ -1,0 +1,47 @@
+Case: P3-Q16
+Date: 2026-12-19T19:20:00Z
+Command: harness-dev execute vibeapp:deploy --framework vite 
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/build-fail
+warning: no .gitignore found at /private/tmp/pl78549-e2e/repos/build-fail — everything under the project root not already tracked by git will be zipped and uploaded
+Files to deploy: 2 (180 B)
+Space: <space>
+Plan: no linked app found — will create a new Vibe App
+Creating a new Vibe App...
+Created Vibe App build-fail (<app>)
+Identifier: build-fail-bright-jaguar
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_onboarding started: <ob>
+BUILD: PENDING
+  PROVISION_INFRA: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  PROVISION_INFRA: ACTIVE
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: ACTIVE
+BUILD: FAILED
+  BUILD_APP: FAILED
+Failure: We could not pinpoint the cause of this failure.
+onboarding <ob> failed
+
+Exit: 1
+Elapsed: 275s
+
+Supplemental API/log verification:
+API BUILD failure.shortSummary: We could not pinpoint the cause of this failure.
+API BUILD failure.suggestedFix: null
+BUILD log executed: node -e "process.exit(23)"; exit status 23.
+Classification: BUILD_FAILED handling and nonzero exit passed; suggestedFix unavailable from backend.

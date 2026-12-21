@@ -1,0 +1,26 @@
+Case: P4-Q05
+Date: 2026-12-19T19:30:14Z
+Command: harness-dev execute vibeapp:redeploy <app> 
+using space `<space>`
+the newest source version is already built or building
+following existing onboarding <id>
+BUILD: SUCCESS
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+  SECRETS_SCAN: SUCCESS
+PUBLISH_GATE: SUCCESS
+  PUBLISH_GATE: SUCCESS
+PUBLISH: SUCCESS
+  PUBLISH: SUCCESS
+Preview URL: https://<host>
+Production URL: https://<host>
+
+Exit: 0
+Elapsed: 3s

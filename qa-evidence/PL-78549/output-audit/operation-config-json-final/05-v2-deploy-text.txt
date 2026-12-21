@@ -1,0 +1,60 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 execute vibeapp:deploy
+START_UTC: 2026-12-21T15:57:08+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 319s
+JSON_STDOUT: not requested
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+Identifier: pl78549-opcfg-cobalt-crab
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<id>/all/vibe-mode/rvc/apps/<id>
+vibeapp_deployment started: <id>
+BUILD: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  BUILD_APP: ACTIVE
+BUILD: SUCCESS
+  BUILD_APP: SUCCESS
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: ACTIVE
+SECURITY: ACTIVE
+  SECRETS_SCAN: ACTIVE
+  SAST_SCAN: ACTIVE
+  DEPENDENCY_SCAN: ACTIVE
+  SECRETS_SCAN: SUCCESS
+  SAST_SCAN: SUCCESS
+  DEPENDENCY_SCAN: SUCCESS
+SECURITY: SUCCESS
+  Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment.
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <id>/<id>
+harness execute vibeapp_deployment:reject <id>/<id>
+--- STDERR ---
+using space `<id>`
+Project root: /private/tmp/pl78549-opcfg-final-0aa1d51/source
+Files to deploy: 7 (17.1 KiB)
+Space: <id>
+Plan: will push a new source version to linked Vibe App <id> (pl78549-opcfg-final-0aa1d51) and trigger a run
+Deploying to Vibe App <id>

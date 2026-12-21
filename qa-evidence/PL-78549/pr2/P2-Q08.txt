@@ -1,0 +1,64 @@
+Case: P2-Q08
+Date: 2026-12-19T21:17:24Z
+Command: bash /tmp/pl78549-e2e/q208.sh 
+rollback API attempt=1 HTTP=409
+{"type":"ERROR","status":409,"code":"no_rollback_target","message":"There is no earlier successful version to roll back to.","requestId":"<request>"}
+rollback API attempt=2 HTTP=409
+{"type":"ERROR","status":409,"code":"no_rollback_target","message":"There is no earlier successful version to roll back to.","requestId":"<request>"}
+rollback API attempt=3 HTTP=409
+{"type":"ERROR","status":409,"code":"conflict","message":"The change conflicts with an existing resource.","requestId":"<request>"}
+rollback API attempt=4 HTTP=202
+raw API rollback started deployment=<dep>
+using space `<space>`
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: ACTIVE
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+  PREPARE_CHARTS: ACTIVE
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: ACTIVE
+PREVIEW: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+PUBLISH_GATE: ACTIVE
+  PUBLISH_GATE: ACTIVE
+Preview URL: https://<host>
+PUBLISH_GATE: WAITING
+  PUBLISH_GATE: WAITING
+Waiting at the publish gate.
+harness execute vibeapp_deployment:approve <app>/<dep>
+harness execute vibeapp_deployment:reject <app>/<dep>
+using space `<space>`
+REJECTED recorded for deployment <dep> at the publish gate.
+BUILD: SKIPPED
+  BUILD_APP: SKIPPED
+PREVIEW: SUCCESS
+  PREPARE_CHARTS: SUCCESS
+  INSTALL_PREVIEW: SUCCESS
+SECURITY: SKIPPED
+  SAST_SCAN: SKIPPED
+  DEPENDENCY_SCAN: SKIPPED
+  SECRETS_SCAN: SKIPPED
+PUBLISH_GATE: FAILED
+  PUBLISH_GATE: FAILED
+PUBLISH: PENDING
+  PUBLISH: PENDING
+Preview URL: https://<host>
+Failure: The publish gate rejected this run.
+deployment <dep> failed
+reject_rc=1 (nonzero expected for rejected run)
+using space `<space>`
+production <!doctype html><title>PL78549 E2E</title><h1>PL78549 E2E static v2</h1>
+
+ASSERT API-started rollback rejected; production unchanged v2
+
+Exit: 0
+Elapsed: 182s

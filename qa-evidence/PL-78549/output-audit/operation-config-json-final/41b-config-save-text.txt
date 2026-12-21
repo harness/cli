@@ -1,0 +1,14 @@
+COMMAND: /tmp/harness-dev-output-audit-0aa1d51 update vibeapp_config <id> --env default --env-var FEATURE_FLAG=final_text --env-var GREETING=hello_text --env-var LOG_LEVEL=info --secret DEMO_SECRET=<secret-ref>
+START_UTC: 2026-12-21T17:11:17+00:00
+EXIT: 0
+EXPECTED_EXIT: 0
+ELAPSED: 3s
+JSON_STDOUT: not requested
+OUTPUT_SCAN: PASS
+--- STDOUT ---
+Saved default config at revision 7; it is not applied yet.
+To apply it to the running app, run:
+harness execute vibeapp_version:deploy <id>/<id>
+Note: execute vibeapp:redeploy does not start a new run or apply config when the newest upload is already built.
+--- STDERR ---
+using space `<id>`

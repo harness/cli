@@ -1,0 +1,11 @@
+Case: P5-Q10
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — invalid_environment with hint; config unchanged.
+
+$ harness-dev update vibeapp_config <app> --env staging --env-var X=y
+using space `<space>`
+reading current config: invalid_environment: env must be one of [default, preview, production]. (<request>)
+hint: use default, preview, or production
+Exit: 1
+Elapsed: 1s

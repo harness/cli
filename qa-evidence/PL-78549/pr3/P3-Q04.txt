@@ -1,0 +1,11 @@
+Case: P3-Q04
+Date: 2026-12-19T19:21:23Z
+Command: bash -c set\ -e\;\ cat\ .harness/vibeapp.yaml\;\ for\ f\ in\ space_id\ app_id\ source_id\;\ do\ grep\ -q\ \"\^\$f:\"\ .harness/vibeapp.yaml\;\ done\;\ git\ check-ignore\ -v\ .harness/vibeapp.yaml\;\ echo\ \"ASSERT\ exactly\ three\ link\ keys\"\;\ test\ \"\$\(grep\ -cE\ \'\^\(space_id\|app_id\|source_id\):\'\ .harness/vibeapp.yaml\)\"\ -eq\ 3\;\ test\ \"\$\(grep\ -c\ \':\'\ .harness/vibeapp.yaml\)\"\ -eq\ 3 
+space_id: <space>
+app_id: <app>
+source_id: <source>
+.gitignore:1:.harness/	.harness/vibeapp.yaml
+ASSERT exactly three link keys
+
+Exit: 0
+Elapsed: 0s

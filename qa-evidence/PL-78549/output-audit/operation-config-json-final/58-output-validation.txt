@@ -1,0 +1,35 @@
+Final required-output validation: PASS
+
+JSON 11-redeploy-json.txt: exit 0, 3s, one dict document; redacted transcript reparsed
+JSON 23-rollback-json-no-follow.txt: exit 0, 8s, one dict document; redacted transcript reparsed
+JSON 21-version-deploy-v1-json.txt: exit 0, 165s, one dict document; redacted transcript reparsed
+JSON 30-pause-json.txt: exit 0, 147s, one dict document; redacted transcript reparsed
+JSON 29b-resume-json-success.txt: exit 0, 156s, one dict document; redacted transcript reparsed
+JSON 33-scale-small-json.txt: exit 0, 154s, one dict document; redacted transcript reparsed
+JSON 35-subdomain-json.txt: exit 0, 144s, one dict document; redacted transcript reparsed
+JSON 37-pull-json.txt: exit 0, 4s, one dict document; redacted transcript reparsed
+JSON 42-config-save-json.txt: exit 0, 4s, one dict document; redacted transcript reparsed
+JSON 48-config-apply-json.txt: exit 0, 145s, one dict document; redacted transcript reparsed
+JSON 13-rollback-text-reject-json.txt: exit 1, 3s, one dict document; redacted transcript reparsed
+JSON 49-config-apply-json-approve.txt: exit 0, 136s, one dict document; redacted transcript reparsed
+TEXT 10-redeploy-text.txt: exit 0, 2s, non-empty readable stdout
+TEXT 12-rollback-text.txt: exit 0, 155s, non-empty readable stdout
+TEXT 17-version-deploy-v1-text.txt: exit 0, 188s, non-empty readable stdout
+TEXT 28-pause-text-retry.txt: exit 0, 151s, non-empty readable stdout
+TEXT 31-resume-text.txt: exit 0, 142s, non-empty readable stdout
+TEXT 32-scale-small-text.txt: exit 0, 158s, non-empty readable stdout
+TEXT 34-subdomain-text.txt: exit 0, 150s, non-empty readable stdout
+TEXT 36-pull-text.txt: exit 0, 5s, non-empty readable stdout
+TEXT 41b-config-save-text.txt: exit 0, 3s, non-empty readable stdout
+TEXT 45-config-apply-text.txt: exit 0, 180s, non-empty readable stdout
+
+Contract checks: PASS
+- redeploy existingRun/started semantics
+- rollback no-follow followCommand
+- version deploy and apply approve/reject nextCommands
+- saved config env/revision/three blocks/message/applyCommand/note
+- nested config --apply deployment/run
+- rejected rollback exit 1 with structured FAILED/REJECTED document
+- all recorded OUTPUT_SCAN checks passed; no map[...] or <nil>
+- no dummy secret value in evidence
+- using-space diagnostics are on stderr, not JSON stdout

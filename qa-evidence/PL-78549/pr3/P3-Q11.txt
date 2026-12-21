@@ -1,0 +1,52 @@
+Case: P3-Q11
+Date: 2026-12-19T19:26:32Z
+Command: bash /tmp/pl78549-e2e/q311.sh 
+old_app=<app>
+using space `<space>`
+
+Deleted Vibe App <app>
+
+using space `<space>`
+API error 404: App not found.
+get_deleted_rc=1
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/build-fail
+Files to deploy: 3 (190 B)
+Space: <space>
+Plan: .harness/vibeapp.yaml points at Vibe App <app>, which no longer exists — will create a new Vibe App and replace the link
+Creating a new Vibe App...
+Created Vibe App build-fail (<app>)
+Identifier: build-fail-happy-eagle
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+vibeapp_onboarding started: <ob>
+BUILD: PENDING
+  PROVISION_INFRA: PENDING
+  BUILD_APP: PENDING
+PREVIEW: PENDING
+  PREPARE_CHARTS: PENDING
+  INSTALL_PREVIEW: PENDING
+SECURITY: PENDING
+  SAST_SCAN: PENDING
+  DEPENDENCY_SCAN: PENDING
+  SECRETS_SCAN: PENDING
+PUBLISH_GATE: PENDING
+  PUBLISH_GATE: PENDING
+PUBLISH: PENDING
+  PUBLISH: PENDING
+BUILD: ACTIVE
+  PROVISION_INFRA: ACTIVE
+  PROVISION_INFRA: SUCCESS
+  BUILD_APP: ACTIVE
+BUILD: FAILED
+  BUILD_APP: FAILED
+Failure: We could not pinpoint the cause of this failure.
+onboarding <ob> failed
+new_app=<app> deploy_rc=1
+space_id: <space>
+app_id: <app>
+source_id: <id>
+
+Exit: 0
+Elapsed: 267s

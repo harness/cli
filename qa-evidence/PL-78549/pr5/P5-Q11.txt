@@ -1,0 +1,22 @@
+Case: P5-Q11
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — two concurrent updates caused one live stale retry; both writes retained.
+
+Two update commands launched concurrently from the same linked directory.
+--- update A ---
+$ harness-dev update vibeapp_config <app> --env default --env-var STALE_A=one
+using space `<space>`
+Updated default config to revision 4.
+Config takes effect on the next deploy.
+Exit: 0
+--- update B ---
+$ harness-dev update vibeapp_config <app> --env default --env-var STALE_B=two
+using space `<space>`
+Config changed concurrently; re-reading and retrying once.
+Updated default config to revision 5.
+Config takes effect on the next deploy.
+Exit: 0
+Combined elapsed: 7s
+Final STALE_A= one STALE_B= two revision= 5
+ASSERT concurrent updates both retained after stale re-read/retry

@@ -1,0 +1,8 @@
+Case: P1-Q18
+Date: 2026-12-19T19:16:29Z
+Command: bash -c set\ -e\;\ export\ HARNESS_CLI_HOME=\"\$TMP/home-nonharness\"\;\ harness-dev\ --help\ \>\"\$TMP/q18hidden.txt\"\;\ if\ grep\ -q\ \"vibeapps\"\ \"\$TMP/q18hidden.txt\"\;\ then\ echo\ \"unexpected\ visible\ without\ opt-in\"\;\ exit\ 1\;\ fi\;\ HARNESS_ENABLE_BETA_MODULES=1\ harness-dev\ --help\ \>\"\$TMP/q18visible.txt\"\;\ grep\ \"vibeapps\"\ \"\$TMP/q18visible.txt\"\;\ echo\ \"ASSERT\ hidden\ for\ non-Harness\ identity\;\ visible\ with\ HARNESS_ENABLE_BETA_MODULES\" 
+  vibeapps         Harness Vibe Mode — apps built and deployed in Vibe spaces
+ASSERT hidden for non-Harness identity; visible with HARNESS_ENABLE_BETA_MODULES
+
+Exit: 0
+Elapsed: 0s

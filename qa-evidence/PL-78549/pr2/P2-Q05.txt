@@ -1,0 +1,79 @@
+Case: P2-Q05
+Date: 2026-12-19T19:17:40Z
+Command: bash -c set\ -e\;\ success=\$\(python3\ -c\ \'import\ json\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/fixture-versions.json\"\)\)\;\ print\(next\(x\[\"deploymentId\"\]\ for\ x\ in\ a\ if\ x\[\"versionTag\"\]==\"v2.0.0\"\)\)\'\)\;\ security=\$\(python3\ -c\ \'import\ json\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/fixture-versions.json\"\)\)\;\ print\(next\(x\[\"deploymentId\"\]\ for\ x\ in\ a\ if\ x\[\"versionTag\"\]==\"v3.0.0\"\)\)\'\)\;\ rejected=\$\(python3\ -c\ \'import\ json\;\ a=json.load\(open\(\"/tmp/pl78549-e2e/fixture-versions.json\"\)\)\;\ print\(next\(x\[\"deploymentId\"\]\ for\ x\ in\ a\ if\ x\[\"versionTag\"\]==\"v1.0.0\"\)\)\'\)\;\ for\ item\ in\ \"SUCCESS:\$success\"\ \"SECURITY:\$security\"\ \"REJECTED:\$rejected\"\;\ do\ label=\$\{item%%:\*\}\;\ id=\$\{item#\*:\}\;\ echo\ \"=====\ \$label\ =====\"\;\ harness-dev\ get\ vibeapp_deployment\ \"\$APP/\$id\"\ \|\ tee\ \"\$TMP/q05\$label.txt\"\;\ done\;\ grep\ -q\ \"SUCCESS\"\ \"\$TMP/q05SUCCESS.txt\"\;\ grep\ -q\ \"security\ scans\ did\ not\ all\ complete\"\ \"\$TMP/q05SECURITY.txt\"\;\ grep\ -q\ \"publish\ gate\ rejected\"\ \"\$TMP/q05REJECTED.txt\"\;\ echo\ \"ASSERT\ SUCCESS\,\ security\ failure\,\ and\ rejected\ rollback\ details\ shown\" 
+===== SUCCESS =====
+using space `<space>`
+ID:                   <dep>
+App ID:               <app>
+Workload Version ID:  <ver>
+Version Tag:          v2.0.0
+Version:              2
+Kind:                 NEW_VERSION
+Status:               SUCCESS
+Version Status:       
+Progress Status:      SUCCESS
+Awaiting Decision:    false
+Live:                 false
+Preview:              false
+Preview Ready:        true
+Commit:               
+Deployment ID:        
+Onboarding ID:        
+Stages:               [map[createdAt:2026-12-18T23:00:47.070014Z details:<nil> failure:<nil> finishedAt:2026-12-18T23:03:25.687076Z key:BUILD label:Build message:<nil> startedAt:2026-12-18T23:00:57.564229Z status:SUCCESS steps:[map[finishedAt:2026-12-18T23:03:25.687076Z key:BUILD_APP label:Building app startedAt:2026-12-18T23:00:57.579272Z status:SUCCESS]] updatedAt:2026-12-18T23:03:25.687076Z] map[createdAt:2026-12-18T23:00:47.070014Z details:<nil> failure:<nil> finishedAt:2026-12-18T23:07:33.366912Z key:PREVIEW label:Preview message:<nil> startedAt:2026-12-18T23:03:25.687076Z status:SUCCESS steps:[map[finishedAt:2026-12-18T23:05:23.878269Z key:PREPARE_CHARTS label:Setting up app startedAt:2026-12-18T23:03:26.635493Z status:SUCCESS] map[finishedAt:2026-12-18T23:07:33.366912Z key:INSTALL_PREVIEW label:Booting up preview startedAt:2026-12-18T23:05:23.893418Z status:SUCCESS]] updatedAt:2026-12-18T23:07:33.366912Z] map[createdAt:2026-12-18T23:00:47.070014Z details:map[awaitingApproval:false policy:map[approval:AUTO dependencyBlockAt:NONE sastBlockAt:NONE secretsBlocking:false] scans:map[SAST:map[critical:0 high:0 low:0 medium:0]] secretsFindings:0 status:PASSED violations:[]] failure:<nil> finishedAt:2026-12-18T23:05:30.255280Z key:SECURITY label:Security message:map[content:Successfully passed all security checks, including SAST and Dependency Scanning — the application is security-validated and ready for production deployment. type:success] startedAt:2026-12-18T23:03:25.687076Z status:SUCCESS steps:[map[finishedAt:2026-12-18T23:05:29.324483Z key:SAST_SCAN label:SAST scan startedAt:2026-12-18T23:05:02.324788Z status:SUCCESS] map[finishedAt:2026-12-18T23:05:23.858Z key:DEPENDENCY_SCAN label:Dependency scan startedAt:2026-12-18T23:05:02.341407Z status:SUCCESS] map[finishedAt:2026-12-18T23:05:23.904506Z key:SECRETS_SCAN label:Secrets scan startedAt:2026-12-18T23:05:02.362744Z status:SUCCESS]] updatedAt:2026-12-18T23:05:30.255280Z] map[createdAt:2026-12-18T23:00:47.070014Z details:<nil> failure:<nil> finishedAt:2026-12-18T23:08:19.998401Z key:PUBLISH_GATE label:Approval message:<nil> startedAt:2026-12-18T23:07:33.366912Z status:SUCCESS steps:[map[finishedAt:2026-12-18T23:08:19.998401Z key:PUBLISH_GATE label:Awaiting your go startedAt:2026-12-18T23:07:33.366912Z status:SUCCESS]] updatedAt:2026-12-18T23:08:19.998401Z] map[createdAt:2026-12-18T23:00:47.070014Z details:<nil> failure:<nil> finishedAt:2026-12-18T23:10:48.639721Z key:PUBLISH label:Publish message:<nil> startedAt:2026-12-18T23:08:19.998401Z status:SUCCESS steps:[map[finishedAt:2026-12-18T23:10:48.639721Z key:PUBLISH label:Publish to production startedAt:2026-12-18T23:08:19.998401Z status:SUCCESS]] updatedAt:2026-12-18T23:10:48.639721Z]]
+Failure:              
+Suggested Fix:        
+Created By:           <email>
+Created:              2026-12-18T23:00:47.068342Z
+
+===== SECURITY =====
+using space `<space>`
+ID:                   <dep>
+App ID:               <app>
+Workload Version ID:  <ver>
+Version Tag:          v3.0.0
+Version:              3
+Kind:                 NEW_VERSION
+Status:               FAILED
+Version Status:       
+Progress Status:      FAILED
+Awaiting Decision:    false
+Live:                 false
+Preview:              false
+Preview Ready:        true
+Commit:               
+Deployment ID:        
+Onboarding ID:        
+Stages:               [map[createdAt:2026-12-19T05:52:36.886291Z details:<nil> failure:<nil> finishedAt:2026-12-19T05:55:12.845605Z key:BUILD label:Build message:<nil> startedAt:2026-12-19T05:52:50.697734Z status:SUCCESS steps:[map[finishedAt:2026-12-19T05:55:12.845605Z key:BUILD_APP label:Building app startedAt:2026-12-19T05:52:50.709666Z status:SUCCESS]] updatedAt:2026-12-19T05:55:12.845605Z] map[createdAt:2026-12-19T05:52:36.886291Z details:<nil> failure:<nil> finishedAt:2026-12-19T05:57:53.280947Z key:PREVIEW label:Preview message:<nil> startedAt:2026-12-19T05:55:12.845605Z status:SUCCESS steps:[map[finishedAt:2026-12-19T05:57:21.451419Z key:PREPARE_CHARTS label:Setting up app startedAt:2026-12-19T05:55:14.020494Z status:SUCCESS] map[finishedAt:2026-12-19T05:57:53.280947Z key:INSTALL_PREVIEW label:Booting up preview startedAt:2026-12-19T05:57:21.461966Z status:SUCCESS]] updatedAt:2026-12-19T05:57:53.280947Z] map[createdAt:2026-12-19T05:52:36.886291Z details:<nil> failure:map[fixPrompt:<nil> generatedInMs:<nil> primaryError:<nil> shortSummary:the security scans did not all complete suggestedFix:<nil>] finishedAt:2026-12-19T05:57:58.620759Z key:SECURITY label:Security message:<nil> startedAt:2026-12-19T05:55:12.845605Z status:FAILED steps:[map[finishedAt:2026-12-19T05:56:54.965706Z key:SAST_SCAN label:SAST scan startedAt:2026-12-19T05:56:33.483394Z status:SUCCESS] map[finishedAt:2026-12-19T05:56:49.604681Z key:DEPENDENCY_SCAN label:Dependency scan startedAt:2026-12-19T05:56:33.440395Z status:FAILED] map[finishedAt:2026-12-19T05:56:54.977950Z key:SECRETS_SCAN label:Secrets scan startedAt:2026-12-19T05:56:33.464100Z status:SUCCESS]] updatedAt:2026-12-19T05:57:58.620759Z] map[createdAt:2026-12-19T05:52:36.886291Z details:<nil> failure:<nil> finishedAt:2026-12-19T05:58:13.227897Z key:PUBLISH_GATE label:Approval message:<nil> startedAt:<nil> status:SKIPPED steps:[map[finishedAt:2026-12-19T05:58:13.227897Z key:PUBLISH_GATE label:Awaiting your go startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-19T05:58:13.227897Z] map[createdAt:2026-12-19T05:52:36.886291Z details:<nil> failure:<nil> finishedAt:2026-12-19T05:58:13.227897Z key:PUBLISH label:Publish message:<nil> startedAt:<nil> status:SKIPPED steps:[map[finishedAt:2026-12-19T05:58:13.227897Z key:PUBLISH label:Publish to production startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-19T05:58:13.227897Z]]
+Failure:              the security scans did not all complete
+Suggested Fix:        
+Created By:           <email>
+Created:              2026-12-19T05:52:36.885113Z
+
+===== REJECTED =====
+using space `<space>`
+ID:                   <dep>
+App ID:               <app>
+Workload Version ID:  <ver>
+Version Tag:          v1.0.0
+Version:              1
+Kind:                 DEPLOY_VERSION
+Status:               FAILED
+Version Status:       
+Progress Status:      FAILED
+Awaiting Decision:    false
+Live:                 false
+Preview:              false
+Preview Ready:        true
+Commit:               
+Deployment ID:        
+Onboarding ID:        
+Stages:               [map[createdAt:2026-12-18T23:13:51.083401Z details:<nil> failure:<nil> finishedAt:2026-12-18T23:13:51.376211Z key:BUILD label:Build message:<nil> startedAt:<nil> status:SKIPPED steps:[map[finishedAt:2026-12-18T23:13:51.376211Z key:BUILD_APP label:Building app startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-18T23:13:51.376211Z] map[createdAt:2026-12-18T23:13:51.083401Z details:<nil> failure:<nil> finishedAt:2026-12-18T23:16:17.668114Z key:PREVIEW label:Preview message:<nil> startedAt:2026-12-18T23:13:51.376211Z status:SUCCESS steps:[map[finishedAt:2026-12-18T23:15:51.276322Z key:PREPARE_CHARTS label:Setting up app startedAt:2026-12-18T23:13:55.459854Z status:SUCCESS] map[finishedAt:2026-12-18T23:16:17.668114Z key:INSTALL_PREVIEW label:Booting up preview startedAt:2026-12-18T23:15:51.288381Z status:SUCCESS]] updatedAt:2026-12-18T23:16:17.668114Z] map[createdAt:2026-12-18T23:13:51.083401Z details:<nil> failure:<nil> finishedAt:2026-12-18T23:13:51.420831Z key:SECURITY label:Security message:<nil> startedAt:2026-12-18T23:13:51.376211Z status:SKIPPED steps:[map[finishedAt:2026-12-18T23:13:51.420831Z key:SAST_SCAN label:SAST scan startedAt:<nil> status:SKIPPED] map[finishedAt:2026-12-18T23:13:51.420831Z key:DEPENDENCY_SCAN label:Dependency scan startedAt:<nil> status:SKIPPED] map[finishedAt:2026-12-18T23:13:51.420831Z key:SECRETS_SCAN label:Secrets scan startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-18T23:13:51.420831Z] map[createdAt:2026-12-18T23:13:51.083401Z details:<nil> failure:map[fixPrompt:<nil> generatedInMs:<nil> primaryError:<nil> shortSummary:The publish gate rejected this run. suggestedFix:<nil>] finishedAt:2026-12-18T23:16:53.393516Z key:PUBLISH_GATE label:Approval message:<nil> startedAt:2026-12-18T23:16:17.668114Z status:FAILED steps:[map[finishedAt:2026-12-18T23:16:53.393516Z key:PUBLISH_GATE label:Awaiting your go startedAt:2026-12-18T23:16:17.668114Z status:FAILED]] updatedAt:2026-12-18T23:16:53.393516Z] map[createdAt:2026-12-18T23:13:51.083401Z details:<nil> failure:<nil> finishedAt:2026-12-18T23:17:03.024758Z key:PUBLISH label:Publish message:<nil> startedAt:<nil> status:SKIPPED steps:[map[finishedAt:2026-12-18T23:17:03.024758Z key:PUBLISH label:Publish to production startedAt:<nil> status:SKIPPED]] updatedAt:2026-12-18T23:17:03.024758Z]]
+Failure:              The publish gate rejected this run.
+Suggested Fix:        
+Created By:           <email>
+Created:              2026-12-18T23:13:51.081428Z
+
+ASSERT SUCCESS, security failure, and rejected rollback details shown
+
+Exit: 0
+Elapsed: 6s

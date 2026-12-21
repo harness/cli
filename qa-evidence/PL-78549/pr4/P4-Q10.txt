@@ -1,0 +1,19 @@
+Case: P4-Q10
+Date: 2026-12-19T20:31:15Z
+Command: bash -c set\ +e\;\ harness-dev\ execute\ vibeapp:deploy\ --framework\ static\ --no-follow\;\ rc=\$\?\;\ echo\ rc=\$rc\;\ test\ \$rc\ -ne\ 0 
+using space `<space>`
+Project root: /private/tmp/pl78549-e2e/repos/static-main
+Files to deploy: 2 (82 B)
+Space: <space>
+Plan: will push a new source version to linked Vibe App <app> (PL78549-E2E-updated) and trigger a run
+Deploying to Vibe App <app>
+Identifier: static-main-polar-lark
+Preview URL: https://<host>
+Production URL: https://<host>
+View in Vibe UI: https://<host>/ng/account/<account>/all/vibe-mode/rvc/apps/<app>
+starting deployment: app_paused: The app is paused. Resume it before deploying. (<request>)
+hint: resume the app before deploying
+rc=1
+
+Exit: 0
+Elapsed: 5s

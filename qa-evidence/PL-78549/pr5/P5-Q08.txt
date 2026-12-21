@@ -1,0 +1,15 @@
+Case: P5-Q08
+Date: 2026-12-20
+Build: harness-dev c91cf27
+Result: PASS — both invalid runtime inputs rejected with hints; config unchanged.
+
+$ harness-dev update vibeapp_config <app> --env default --env-var 1BAD=x
+using space `<space>`
+replacing default config: <id>: runtimeConfigs key 1BAD is not a valid environment variable name. (<request>)
+hint: use valid environment variable names and non-empty values without control characters or Harness expressions
+Exit: 1
+$ harness-dev update vibeapp_config <app> --env default --env-var BAD_EXPR=<+expression>
+using space `<space>`
+replacing default config: <id>: runtimeConfigs.BAD_EXPR must be 1 to 4096 characters, with no control characters and no expression. (<request>)
+hint: use valid environment variable names and non-empty values without control characters or Harness expressions
+Exit: 1
