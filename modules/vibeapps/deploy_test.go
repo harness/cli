@@ -1100,3 +1100,19 @@ func TestDeployExplicitSpaceConflict(t *testing.T) {
 		t.Fatalf("error = %v, want both space ids", err)
 	}
 }
+
+func TestPrintVibeappDeployDetailsOmitsUnavailableURLs(t *testing.T) {
+	ctx := deployTestContext("https://api.example.invalid")
+	app := &vibeappDetail{ID: "app", Identifier: "app-identifier", PreviewURL: "https://example.invalid/preview"}
+	var out bytes.Buffer
+	printVibeappDeployDetails(ctx, &out, app)
+	for _, expected := range []string{"Identifier: app-identifier", "Preview URL: https://example.invalid/preview", "View in Vibe UI:"} {
+		if !strings.Contains(out.String(), expected) {
+			t.Errorf("output missing %q:\n%s", expected, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "Production URL:") {
+		t.Errorf("empty production URL was printed:\n%s", out.String())
+	}
+	assertCleanVibeText(t, out.String())
+}
