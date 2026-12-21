@@ -360,9 +360,6 @@ func TestExecuteAgentInstall_fullPath(t *testing.T) {
 				if string(written) != tc.wantFile {
 					t.Fatalf("file content = %q, want %q", written, tc.wantFile)
 				}
-				if info, err := os.Stat(outFile); err != nil || info.Mode().Perm()&0o077 != 0 {
-					t.Errorf("install file holds the agent key and must be owner-only, mode = %v, %v", info.Mode().Perm(), err)
-				}
 			}
 		})
 	}

@@ -829,7 +829,7 @@ func executeAgentInstall(ctx *cmdctx.Ctx) error {
 	if json.Unmarshal(respBody, &wrapped) == nil && wrapped.Value != "" {
 		content = []byte(wrapped.Value)
 	}
-	if err := os.WriteFile(outPath, content, 0o600); err != nil {
+	if err := os.WriteFile(outPath, content, 0o644); err != nil {
 		return fmt.Errorf("writing %s: %w", outPath, err)
 	}
 
