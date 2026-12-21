@@ -204,7 +204,9 @@ func getVibeappOnboardingWorkflow(ctx *cmdctx.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return registry.RenderSingleItem(ctx, &spec.EndpointSpec{ItemExpr: "it", YamlPickExpr: "it"}, item)
+	return registry.RenderSingleItem(ctx, &spec.EndpointSpec{
+		ItemExpr: "it", YamlPickExpr: "it", TextFormatter: "vibeapps:" + vibeRunDetailFormatterID,
+	}, item)
 }
 
 func getVibeappDeploymentWorkflow(ctx *cmdctx.Ctx) error {
@@ -212,7 +214,9 @@ func getVibeappDeploymentWorkflow(ctx *cmdctx.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return registry.RenderSingleItem(ctx, &spec.EndpointSpec{ItemExpr: "it", YamlPickExpr: "it"}, item)
+	return registry.RenderSingleItem(ctx, &spec.EndpointSpec{
+		ItemExpr: "it", YamlPickExpr: "it", TextFormatter: "vibeapps:" + vibeRunDetailFormatterID,
+	}, item)
 }
 
 func decideVibeRun(ctx *cmdctx.Ctx, owner vibeRunOwner, decision string) error {

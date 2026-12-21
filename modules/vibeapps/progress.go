@@ -57,16 +57,30 @@ type vibeRunStep struct {
 	Message *vibeStageMessage `json:"message"`
 }
 
+type vibeSecurityScan struct {
+	Status   string `json:"status"`
+	Critical *int   `json:"critical"`
+	High     *int   `json:"high"`
+	Medium   *int   `json:"medium"`
+	Low      *int   `json:"low"`
+}
+
+type vibeSecurityDetails struct {
+	AwaitingApproval bool                        `json:"awaitingApproval"`
+	Status           string                      `json:"status"`
+	Scans            map[string]vibeSecurityScan `json:"scans"`
+	SecretsFindings  *int                        `json:"secretsFindings"`
+	Violations       []any                       `json:"violations"`
+}
+
 type vibeRunStage struct {
-	Key     string            `json:"key"`
-	Label   string            `json:"label"`
-	Status  string            `json:"status"`
-	Failure *vibeFailure      `json:"failure"`
-	Message *vibeStageMessage `json:"message"`
-	Steps   []vibeRunStep     `json:"steps"`
-	Details struct {
-		AwaitingApproval bool `json:"awaitingApproval"`
-	} `json:"details"`
+	Key     string              `json:"key"`
+	Label   string              `json:"label"`
+	Status  string              `json:"status"`
+	Failure *vibeFailure        `json:"failure"`
+	Message *vibeStageMessage   `json:"message"`
+	Steps   []vibeRunStep       `json:"steps"`
+	Details vibeSecurityDetails `json:"details"`
 }
 
 type vibeRunStatus struct {

@@ -598,11 +598,17 @@ commands:
         keep_order: true
     handler_type: workflow
     workflow_id: get_vibeapp_onboarding
+    endpoint:
+      item_expr: it
+      yaml_pick_expr: it
+      text_formatter: vibe_run_detail
     flags:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
         description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: fields
+        description: "Fields to extract, tab-separated on one line (for example id,status)"
 
   - command: execute vibeapp_onboarding:approve
     verb: execute
@@ -737,11 +743,17 @@ commands:
         keep_order: true
     handler_type: workflow
     workflow_id: get_vibeapp_deployment
+    endpoint:
+      item_expr: it
+      yaml_pick_expr: it
+      text_formatter: vibe_run_detail
     flags:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
         description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+      - name: fields
+        description: "Fields to extract, tab-separated on one line (for example id,status)"
 
   - command: execute vibeapp_deployment:approve
     verb: execute
