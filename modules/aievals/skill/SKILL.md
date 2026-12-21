@@ -76,15 +76,17 @@ curl -fsSL https://raw.githubusercontent.com/harness/cli/main/install.sh | sh
 harness install module aievals
 ```
 
-If `ai-evals onboard-metrics` fails because the runner is missing or has the wrong version, show the failure and ask before installing the pinned runner. Do not silently upgrade or install a second SDK.
+Before running `ai-evals onboard-metrics`, check the installed `ai-evals-runner` version in the Python environment that supplies `ai-evals`. If it is missing or older than 0.7.21, show the result and ask before installing or upgrading the pinned runner in its dedicated environment. Do not silently upgrade or install a second SDK.
 
-The install command below pins `ai-evals-runner` 0.7.18 for dataset-only onboarding. For mixed test/monitor onboarding, replace that pin with `ai-evals-runner==0.7.20` once it is published and confirm the linked-monitor backend is deployed to the selected environment. If either prerequisite is unavailable, stop before registration. Updating the unified CLI alone does not update the runner or the backend.
+The install command pins `ai-evals-runner` 0.7.21, which brings `harness-evals` 0.33.1 without forcing protobuf 7 users back to 6. For mixed test/monitor onboarding, confirm the linked-monitor backend is deployed to the selected environment before registration. Updating the unified CLI alone does not update the runner or the backend.
 
-The pinned runner and its Harness SDK are not published to public PyPI. They are published to Harness's private `harness-pip-internal` HAR registry. Use this exact [Harness `harness-pip-internal` simple index](https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/) for runner installation; do not substitute public PyPI or guess a `pkg.harness.io` URL. The registry requires read credentials: have the user configure them for `harness0.harness.io` in `.netrc` or uv's supported keyring provider, outside the repository and chat. Never put credentials in the index URL or command arguments, and never print environment-variable values.
+The pinned runner is not published to public PyPI. It is published to Harness's private `harness-pip-internal` HAR registry. Use this exact [Harness `harness-pip-internal` simple index](https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/) for runner installation; do not substitute public PyPI or guess a `pkg.harness.io` URL. The registry requires read credentials: have the user configure them for `harness0.harness.io` in `.netrc` or uv's supported keyring provider, outside the repository and chat. Never put credentials in the index URL or command arguments, and never print environment-variable values.
 
 ```bash
-uv venv "$HOME/.harness/aievals-runner"
-uv pip install --python "$HOME/.harness/aievals-runner/bin/python" --extra-index-url 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/' 'ai-evals-runner==0.7.18'
+if [ ! -x "$HOME/.harness/aievals-runner/bin/python" ]; then
+  uv venv "$HOME/.harness/aievals-runner"
+fi
+uv pip install --python "$HOME/.harness/aievals-runner/bin/python" --extra-index-url 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/' 'ai-evals-runner==0.7.21'
 export PATH="$HOME/.harness/aievals-runner/bin:$PATH"
 ```
 
@@ -174,7 +176,7 @@ Then run `ai-evals onboard-run --agent <agent-id> --root "<repository>/.harness/
 
 ### Preview a captured trace
 
-Use a trusted capture and `harness-evals` 0.32.0 or later. Preview the same `AgentEvaluationConfiguration` that you intend to register. `onboard-stage` generates the dataset test; add `monitor` to the existing `evals[]` entry through the repository's review process. Keep its identifier and `test` block. Do not create a second Evaluation or run `harness create observability_eval` for this Git workflow.
+Use a trusted capture and `harness-evals` 0.33.1 or later. Preview the same `AgentEvaluationConfiguration` that you intend to register. `onboard-stage` generates the dataset test; add `monitor` to the existing `evals[]` entry through the repository's review process. Keep its identifier and `test` block. Do not create a second Evaluation or run `harness create observability_eval` for this Git workflow.
 
 By default both modes use `evals[].metricSets`. When dataset tests need reference answers, keep their existing set and use `monitor.metricSets` for an agent-relative set of metrics that can score production evidence without those answers. For example, add this block to the existing Evaluation entry (replace the sample service, sampling percentage, and path with confirmed values):
 

@@ -71,7 +71,7 @@ func TestSkillDocumentsPrivateRunnerRegistry(t *testing.T) {
 		"`harness-pip-internal`",
 		"https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/",
 		"--extra-index-url 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/harness-pip-internal/python/simple/'",
-		"'ai-evals-runner==0.7.18'",
+		"'ai-evals-runner==0.7.21'",
 		".netrc",
 	} {
 		if !strings.Contains(text, want) {
