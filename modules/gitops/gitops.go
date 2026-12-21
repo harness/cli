@@ -680,6 +680,7 @@ type installInput struct {
 	DisasterRecoveryIdentifier string         `yaml:"disasterRecoveryIdentifier"`
 	SkipCrds                   bool           `yaml:"skipCrds"`
 	CaData                     string         `yaml:"caData"`
+	PrivateKey                 string         `yaml:"privateKey"`
 	Proxy                      map[string]any `yaml:"proxy"`
 	ArgocdSettings             map[string]any `yaml:"argocdSettings"`
 }
@@ -746,12 +747,13 @@ func executeAgentInstall(ctx *cmdctx.Ctx) error {
 		return fmt.Errorf("fetching agent %q: %w (has it been created with 'harness create gitops_agent'?)", agentID, err)
 	}
 	namespace := ""
-	existingArgo := false
+	existingArgo, hasConnected := false, false
 	if m, ok := agentResp.(map[string]any); ok {
 		if md, ok := m["metadata"].(map[string]any); ok {
 			namespace, _ = md["namespace"].(string)
 			existingArgo, _ = md["existingInstallation"].(bool)
 		}
+		hasConnected = m["health"] != nil
 	}
 
 	if input.Namespace != "" {
@@ -778,7 +780,13 @@ func executeAgentInstall(ctx *cmdctx.Ctx) error {
 	if input.SkipCrds {
 		reqBody["skipCrds"] = true
 	}
-	for k, v := range map[string]string{"disasterRecoveryIdentifier": drID, "caData": input.CaData} {
+	if hasConnected && input.PrivateKey == "" {
+		msg := "This agent has connected before, so generating its install file replaces its credentials: " +
+			"the running agent stays disconnected until the new file is applied. " +
+			"To keep the current key, set privateKey in the -f file."
+		fmt.Fprintln(os.Stderr, console.WithColor(console.ColorYellow, "⚠ "+msg))
+	}
+	for k, v := range map[string]string{"disasterRecoveryIdentifier": drID, "caData": input.CaData, "privateKey": input.PrivateKey} {
 		if v != "" {
 			reqBody[k] = v
 		}
@@ -821,7 +829,7 @@ func executeAgentInstall(ctx *cmdctx.Ctx) error {
 	if json.Unmarshal(respBody, &wrapped) == nil && wrapped.Value != "" {
 		content = []byte(wrapped.Value)
 	}
-	if err := os.WriteFile(outPath, content, 0o644); err != nil {
+	if err := os.WriteFile(outPath, content, 0o600); err != nil {
 		return fmt.Errorf("writing %s: %w", outPath, err)
 	}
 

@@ -745,7 +745,7 @@ commands:
     flags:
       - name: file
         short: f
-        description: "Optional YAML file with install settings (namespace, skipCrds, caData, proxy, argocdSettings, disasterRecoveryIdentifier)"
+        description: "Optional YAML file with install settings (namespace, skipCrds, caData, privateKey, proxy, argocdSettings, disasterRecoveryIdentifier)"
       - name: method
         description: "Install method: helm (values file, default), yaml (kubectl manifest), or operator (GitopsAgent resource for the Harness GitOps operator)"
         completion_values: [helm, yaml, operator]

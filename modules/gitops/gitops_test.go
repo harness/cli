@@ -360,6 +360,9 @@ func TestExecuteAgentInstall_fullPath(t *testing.T) {
 				if string(written) != tc.wantFile {
 					t.Fatalf("file content = %q, want %q", written, tc.wantFile)
 				}
+				if info, err := os.Stat(outFile); err != nil || info.Mode().Perm()&0o077 != 0 {
+					t.Errorf("install file holds the agent key and must be owner-only, mode = %v, %v", info.Mode().Perm(), err)
+				}
 			}
 		})
 	}
@@ -1422,5 +1425,56 @@ func TestExecuteAgentInstall_existingArgoHint(t *testing.T) {
 		if got := strings.Contains(string(out), "gitops_agent:import my-agent"); got != existing {
 			t.Errorf("existingInstallation=%v: hint printed = %v\n%s", existing, got, out)
 		}
+	}
+}
+
+func TestExecuteAgentInstall_privateKeyAndCredentialNotice(t *testing.T) {
+	fresh := jsonOf(map[string]any{"metadata": map[string]any{"namespace": "ns"}})
+	connected := jsonOf(map[string]any{"metadata": map[string]any{"namespace": "ns"}, "health": map[string]any{"connectionStatus": "CONNECTED"}})
+	tests := []struct {
+		name       string
+		agent      []byte
+		file       string
+		wantKey    string
+		wantNotice bool
+	}{
+		{"fresh agent sends no key and no notice", fresh, "", "", false},
+		{"connected agent without a key is warned", connected, "", "", true},
+		{"connected agent with a key reuses it silently", connected, "privateKey: saved-key\n", "saved-key", false},
+		{"fresh agent with a key still sends it", fresh, "privateKey: saved-key\n", "saved-key", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var posted map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodGet {
+					w.Write(tc.agent)
+					return
+				}
+				json.NewDecoder(r.Body).Decode(&posted)
+				w.Write(jsonOf(map[string]any{"value": "data\n"}))
+			}))
+			defer srv.Close()
+
+			dir := t.TempDir()
+			flags := map[string]any{"output_file": filepath.Join(dir, "out.yaml")}
+			if tc.file != "" {
+				f := filepath.Join(dir, "install.yaml")
+				os.WriteFile(f, []byte(tc.file), 0o600)
+				flags["file"] = f
+			}
+			var err error
+			notice := captureStderr(t, func() { err = executeAgentInstall(newAgentCtx(flags, srv.URL)) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := posted["privateKey"].(string); got != tc.wantKey {
+				t.Errorf("privateKey sent = %q, want %q", got, tc.wantKey)
+			}
+			if has := strings.Contains(notice, "replaces its credentials"); has != tc.wantNotice {
+				t.Errorf("notice shown = %v, want %v (stderr %q)", has, tc.wantNotice, notice)
+			}
+		})
 	}
 }
