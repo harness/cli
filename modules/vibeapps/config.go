@@ -42,8 +42,8 @@ type vibeWorkloadConfig struct {
 	RuntimeConfigs map[string]any `json:"runtimeConfigs" yaml:"runtimeConfigs"`
 	RuntimeSecrets map[string]any `json:"runtimeSecrets" yaml:"runtimeSecrets"`
 	Revision       int64          `json:"revision" yaml:"revision"`
-	UpdatedAt      string         `json:"updatedAt" yaml:"updatedAt"`
-	UpdatedBy      string         `json:"updatedBy" yaml:"updatedBy"`
+	UpdatedAt      string         `json:"updatedAt" yaml:"updatedAt,omitempty"`
+	UpdatedBy      string         `json:"updatedBy" yaml:"updatedBy,omitempty"`
 }
 
 type vibeWorkloadConfigRequest struct {

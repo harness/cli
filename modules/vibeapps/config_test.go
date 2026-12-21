@@ -224,6 +224,43 @@ func TestRenderVibeappConfigYAMLPreservesNumbers(t *testing.T) {
 	}
 }
 
+func TestRenderVibeappConfigTextOmitsEmptyMetadata(t *testing.T) {
+	outputPath := filepath.Join(t.TempDir(), "config.txt")
+	ctx := deployTestContext("http://unused.invalid")
+	ctx.FormatFlags = cmdctx.FormatFlags{Format: "text", OutFile: outputPath}
+	configs := []vibeWorkloadConfig{
+		{Env: "default", AppConfigs: map[string]any{}, RuntimeConfigs: map[string]any{}, RuntimeSecrets: map[string]any{}, UpdatedAt: "updated", UpdatedBy: "system"},
+		{Env: "preview", AppConfigs: map[string]any{}, RuntimeConfigs: map[string]any{}, RuntimeSecrets: map[string]any{}},
+		{Env: "production", AppConfigs: map[string]any{}, RuntimeConfigs: map[string]any{"INHERIT": nil}, RuntimeSecrets: map[string]any{}},
+	}
+	if err := renderVibeappConfigs(ctx, configs); err != nil {
+		t.Fatalf("render text: %v", err)
+	}
+	data, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := string(data)
+	for _, expected := range []string{"updatedAt: updated", "updatedBy: system", "appConfigs: {}", "runtimeConfigs: {}", "INHERIT: null"} {
+		if !strings.Contains(output, expected) {
+			t.Errorf("output missing %q:\n%s", expected, output)
+		}
+	}
+	for _, absent := range []string{"updatedAt: \"\"", "updatedBy: \"\""} {
+		if strings.Contains(output, absent) {
+			t.Errorf("output contains blank metadata %q:\n%s", absent, output)
+		}
+	}
+	if strings.Count(output, "updatedBy:") != 1 || strings.Count(output, "updatedAt:") != 1 {
+		t.Errorf("empty environment metadata was not omitted:\n%s", output)
+	}
+	for _, unwanted := range []string{"map[", "<nil>", ": \"\"", ": ''"} {
+		if strings.Contains(output, unwanted) {
+			t.Errorf("output contains invalid human-readable value %q:\n%s", unwanted, output)
+		}
+	}
+}
+
 func TestReplaceVibeWorkloadConfigRetriesStaleVersion(t *testing.T) {
 	t.Run("retry merges onto new state", func(t *testing.T) {
 		getCalls, putCalls := 0, 0
