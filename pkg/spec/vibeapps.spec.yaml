@@ -19,7 +19,8 @@ help_text: |
 
   App commands default to `--space auto`: an explicit space id wins, then a
   linked project's `.harness/vibeapp.yaml`, then the configured org/project's
-  space. Without a configured project, the newest ACTIVE space is used.
+  space. Configure org and project with `harness auth setscope` before using
+  automatic resolution; they are required for every authenticated command.
 
   ### Deploying
 
