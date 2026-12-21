@@ -136,9 +136,48 @@ func TestAPIErrorMessageProblemJSON(t *testing.T) {
 	}
 }
 
+func TestDoRequest_APIErrorProblemJSONBehindBasePath(t *testing.T) {
+	body := []byte(`{"status":402,"title":"Payment Required","detail":"Account is read-only"}`)
+	tests := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{name: "list", method: http.MethodGet, path: fmeSDKAPIKeyPath},
+		{name: "delete child", method: http.MethodDelete, path: fmeSDKAPIKeyPath + "/key-id"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if want := "/gateway" + tt.path; r.URL.Path != want {
+					t.Errorf("request path = %q, want %q", r.URL.Path, want)
+				}
+				w.WriteHeader(http.StatusPaymentRequired)
+				w.Write(body)
+			}))
+			defer srv.Close()
+
+			_, _, err := testClient(srv.URL + "/gateway").DoRequest(Request{Method: tt.method, Path: tt.path})
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("want *APIError, got %T: %v", err, err)
+			}
+			if apiErr.Msg != "Account is read-only" {
+				t.Errorf("error message = %q, want %q", apiErr.Msg, "Account is read-only")
+			}
+		})
+	}
+}
+
 func TestAPIErrorMessageProblemJSONScope(t *testing.T) {
 	body := []byte(`{"status":402,"title":"Payment Required","detail":"Account is read-only"}`)
-	for _, path := range []string{"/ng/api/connectors", "/fme/api/v4/feature-flags", "/fme/api/v4/sdk-api-keys-extra"} {
+	for _, path := range []string{
+		"/ng/api/connectors",
+		"/fme/api/v4/feature-flags",
+		"/fme/api/v4/sdk-api-keys-extra",
+		"/gateway/fme/api/v4/sdk-api-keys-extra",
+		"/gateway/fme/api/v4/sdk-api-keys-extra/key-id",
+	} {
 		if got := apiErrorMessage(402, path, body); got != string(body) {
 			t.Errorf("apiErrorMessage() for %s = %q, want unchanged body", path, got)
 		}

@@ -75,7 +75,7 @@ const fmeSDKAPIKeyPath = "/fme/api/v4/sdk-api-keys"
 const maxAPIErrorDetailChars = 200
 
 func apiErrorMessage(status int, path string, body []byte) string {
-	if status == http.StatusPaymentRequired && (path == fmeSDKAPIKeyPath || strings.HasPrefix(path, fmeSDKAPIKeyPath+"/")) {
+	if status == http.StatusPaymentRequired && (strings.HasSuffix(path, fmeSDKAPIKeyPath) || strings.Contains(path, fmeSDKAPIKeyPath+"/")) {
 		var parsed struct {
 			Detail string `json:"detail"`
 			Title  string `json:"title"`
