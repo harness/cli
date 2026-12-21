@@ -223,23 +223,22 @@ func pullVibeapp(ctx *cmdctx.Ctx, opts pullVibeappOptions) error {
 		return err
 	}
 	repoURL, harnessCode := vibeappRepositoryForPull(app)
-	destDir := repoDirFromURL(repoURL)
-	explicitDest := len(ctx.Args) > 0
-	if explicitDest {
+	gitURL, fromCodeAPI, err := vibeappRepositoryGitURL(ctx, repoURL, harnessCode)
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(gitURL, "-") {
+		return fmt.Errorf("invalid git URL %q: URLs starting with '-' are not allowed", gitURL)
+	}
+	destDir := repoDirFromURL(gitURL)
+	if len(ctx.Args) > 0 {
 		destDir = ctx.Args[0]
 	}
 	destinationExisted, err := checkVibeappPullDestination(destDir)
 	if err != nil {
 		return err
 	}
-	gitURL, fromCodeAPI, err := vibeappRepositoryGitURL(ctx, repoURL, harnessCode)
-	if err != nil {
-		return err
-	}
-	args := []string{"clone", gitURL}
-	if explicitDest {
-		args = append(args, destDir)
-	}
+	args := []string{"clone", "--", gitURL, destDir}
 	credURL := ""
 	if fromCodeAPI && (isHTTPSURL(gitURL) || sameOrigin(gitURL, ctx.Auth.APIUrl)) {
 		credURL = gitURL

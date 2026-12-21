@@ -668,7 +668,7 @@ func TestPullVibeapp(t *testing.T) {
 				fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
 				clone: func(_ *cmdctx.Ctx, cloneURL, credURL string, args []string) error {
 					clonedURL, credentialURL = cloneURL, credURL
-					return os.MkdirAll(args[2], 0o755)
+					return os.MkdirAll(args[3], 0o755)
 				},
 			})
 			if err != nil || clonedURL != gitURL {
@@ -683,6 +683,53 @@ func TestPullVibeapp(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("default destination uses the resolved git URL", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		gitURL := ""
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"git_url": gitURL})
+		}))
+		defer server.Close()
+		gitURL = server.URL + "/git/resolved-name.git"
+		app := decodePullTestApp(t, fmt.Sprintf(`{"id":"app","repositoryUrl":%q,"source":{"id":"source","origin":"git"}}`, server.URL+"/ng/account/account/all/code/orgs/org/projects/project/repos/ui-name"))
+		ctx := pullTestContext("", server.URL)
+		ctx.Args = nil
+		var gotArgs []string
+		err := pullVibeapp(ctx, pullVibeappOptions{
+			fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
+			clone: func(_ *cmdctx.Ctx, _, _ string, args []string) error {
+				gotArgs = append([]string(nil), args...)
+				return os.MkdirAll("resolved-name", 0o755)
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantArgs := []string{"clone", "--", gitURL, "resolved-name"}
+		if strings.Join(gotArgs, "\n") != strings.Join(wantArgs, "\n") {
+			t.Fatalf("clone args = %v, want %v", gotArgs, wantArgs)
+		}
+		link, err := loadVibeappLink("resolved-name")
+		if err != nil || link == nil || link.AppID != "app" {
+			t.Fatalf("link = %+v, err = %v", link, err)
+		}
+	})
+
+	t.Run("option-like git URL is rejected", func(t *testing.T) {
+		app := decodePullTestApp(t, `{"id":"app","repositoryUrl":null,"source":{"id":"source","repositoryUrl":"--upload-pack=unexpected","origin":"git"}}`)
+		cloned := false
+		err := pullVibeapp(pullTestContext(filepath.Join(t.TempDir(), "clone"), "https://api.example.test"), pullVibeappOptions{
+			fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
+			clone: func(*cmdctx.Ctx, string, string, []string) error {
+				cloned = true
+				return nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "URLs starting with '-' are not allowed") || cloned {
+			t.Fatalf("cloned = %v, err = %v", cloned, err)
+		}
+	})
 
 	for _, tt := range []struct {
 		name, origin string
@@ -699,7 +746,7 @@ func TestPullVibeapp(t *testing.T) {
 			err := pullVibeapp(ctx, pullVibeappOptions{
 				fetchApp: func(*cmdctx.Ctx, string) (*vibeappDetail, error) { return app, nil },
 				clone: func(_ *cmdctx.Ctx, cloneURL, credURL string, args []string) error {
-					if cloneURL != repositoryURL || credURL != "" || len(args) != 3 || args[0] != "clone" || args[2] != dest {
+					if cloneURL != repositoryURL || credURL != "" || len(args) != 4 || args[0] != "clone" || args[1] != "--" || args[2] != repositoryURL || args[3] != dest {
 						t.Fatalf("clone URL=%q credential URL=%q args=%v", cloneURL, credURL, args)
 					}
 					return os.MkdirAll(dest, 0o755)
