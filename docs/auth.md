@@ -163,6 +163,8 @@ protocol. `store` and `erase` are intentional no-ops. `list` prints only the reg
 host and the fixed username `_harness_sso_token`, never a secret. `get` prints the
 SSO token in the required JSON `Secret` field, so do not log or share its output.
 An unauthorized host returns `credentials not found in native keychain` with exit 1.
+A missing or unusable SSO profile returns the same error, so a global credential-store
+lookup does not prevent Docker from trying anonymous access to an unrelated registry.
 
 - **Docker cannot find the helper:** confirm `docker-credential-harness` is beside
   `harness`, the directory is on `PATH`, and Docker inherits that `PATH`.

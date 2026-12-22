@@ -198,7 +198,7 @@ func TestDockerHelperRefreshFailureIsSecretFreeAndHasLoginHint(t *testing.T) {
 	}
 }
 
-func TestDockerHelperRecoveryHintsUseSelectedProfile(t *testing.T) {
+func TestDockerHelperGetProfileErrorsAndRefreshRecoveryHints(t *testing.T) {
 	selections := []struct {
 		name        string
 		environment string
@@ -251,7 +251,7 @@ func TestDockerHelperRecoveryHintsUseSelectedProfile(t *testing.T) {
 							return
 						}
 						w.WriteHeader(http.StatusUnauthorized)
-						_, _ = w.Write([]byte(`{"access_token":"[redacted]","error":"invalid_grant"}`))
+						_, _ = w.Write([]byte(`{"access_token":"must-not-leak","error":"invalid_grant"}`))
 					}))
 					defer srv.Close()
 					t.Setenv(hbase.EnvSSOAuthServerURL, srv.URL)
@@ -263,9 +263,15 @@ func TestDockerHelperRecoveryHintsUseSelectedProfile(t *testing.T) {
 				ctx := testCtx(map[string]any{"profile": selection.profileFlag})
 				ctx.Id = "get"
 				err := runDockerHelper(ctx, strings.NewReader(selection.host), &output)
-				wantHint := "harness --profile " + selection.wantProfile + " auth login --sso --overwrite"
-				if err == nil || !strings.Contains(err.Error(), wantHint) {
-					t.Fatalf("error = %v, want hint %q", err, wantHint)
+				if failure == "missing registry URL" {
+					if err == nil || err.Error() != dockerCredentialsNotFound {
+						t.Fatalf("error = %v, want %q", err, dockerCredentialsNotFound)
+					}
+				} else {
+					wantHint := "harness --profile " + selection.wantProfile + " auth login --sso --overwrite"
+					if err == nil || !strings.Contains(err.Error(), wantHint) {
+						t.Fatalf("error = %v, want hint %q", err, wantHint)
+					}
 				}
 				for _, secret := range []string{oldAccess, oldRefresh, "must-not-leak"} {
 					if strings.Contains(err.Error(), secret) || strings.Contains(output.String(), secret) {
@@ -330,13 +336,16 @@ func TestDockerHelperProfileSelectionPrecedence(t *testing.T) {
 	}
 }
 
-func TestDockerHelperRejectsBadProfiles(t *testing.T) {
+func TestDockerHelperGetBadProfilesReturnNotFound(t *testing.T) {
 	t.Run("missing profile", func(t *testing.T) {
 		isolatedDir(t)
 		var out bytes.Buffer
 		err := runDockerHelper(&cmdctx.Ctx{Id: "get", FlagValues: map[string]any{"profile": "missing"}}, strings.NewReader("registry.example.test"), &out)
-		if err == nil || !strings.Contains(err.Error(), `profile "missing" not found`) {
-			t.Fatalf("error = %v", err)
+		if err == nil || err.Error() != dockerCredentialsNotFound {
+			t.Fatalf("error = %v, want %q", err, dockerCredentialsNotFound)
+		}
+		if out.Len() != 0 {
+			t.Errorf("get wrote stdout %q", out.String())
 		}
 	})
 
@@ -349,16 +358,16 @@ func TestDockerHelperRejectsBadProfiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := runDockerHelperForTest("get", "registry.example.test")
-		if err == nil || !strings.Contains(err.Error(), "require a saved SSO profile") {
-			t.Fatalf("error = %v", err)
+		if err == nil || err.Error() != dockerCredentialsNotFound {
+			t.Fatalf("error = %v, want %q", err, dockerCredentialsNotFound)
 		}
 	})
 
 	t.Run("invalid registry URL", func(t *testing.T) {
 		setupDockerHelperProfile(t, dockerHelperJWT(time.Now().Add(time.Hour)), dockerHelperJWT(time.Now().Add(time.Hour)), "https:///missing-host")
 		_, err := runDockerHelperForTest("get", "registry.example.test")
-		if err == nil || !strings.Contains(err.Error(), "invalid registry_url") {
-			t.Fatalf("error = %v", err)
+		if err == nil || err.Error() != dockerCredentialsNotFound {
+			t.Fatalf("error = %v, want %q", err, dockerCredentialsNotFound)
 		}
 	})
 
@@ -367,8 +376,8 @@ func TestDockerHelperRejectsBadProfiles(t *testing.T) {
 		setupDockerHelperProfile(t, accessToken, dockerHelperJWT(time.Now().Add(time.Hour)), "")
 		for _, host := range []string{"pkg.harness.io", "qa.example.test"} {
 			output, err := runDockerHelperForTest("get", host)
-			if err == nil || !strings.Contains(err.Error(), "missing registry_url") {
-				t.Fatalf("get %q error = %v, want missing registry_url", host, err)
+			if err == nil || err.Error() != dockerCredentialsNotFound {
+				t.Fatalf("get %q error = %v, want %q", host, err, dockerCredentialsNotFound)
 			}
 			if output != "" || strings.Contains(err.Error(), accessToken) {
 				t.Errorf("get %q exposed credentials: output=%q error=%v", host, output, err)
