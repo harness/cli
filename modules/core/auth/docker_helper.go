@@ -84,6 +84,9 @@ func dockerHelperProfile(ctx *cmdctx.Ctx) (*auth.ResolvedAuth, string, error) {
 	if resolved.AuthType != auth.AuthTypeSSO || !strings.HasPrefix(resolved.Source, "profile:") {
 		return nil, "", fmt.Errorf("docker credentials require a saved SSO profile — run '%s' to log in", resolved.LoginHint("login --sso"))
 	}
+	if resolved.RegistryURLImplicit {
+		return nil, "", fmt.Errorf("the active SSO profile is missing registry_url — run '%s' to log in again", resolved.LoginHint("login --sso"))
+	}
 	registryHost, err := auth.RegistryHost(resolved.RegistryURL)
 	if err != nil {
 		return nil, "", fmt.Errorf("the active SSO profile has an invalid registry_url — run '%s' to log in again", resolved.LoginHint("login --sso"))

@@ -55,20 +55,21 @@ func EffectiveProfileSelector(profileFlag string) string {
 // ResolvedAuth is the result of auth resolution — the active credentials for a command invocation.
 // Credential fields are never printed; callers that display auth context must omit them.
 type ResolvedAuth struct {
-	Source          string   // "profile:<name>" or SourceEnv
-	AuthType        AuthType // AuthTypePAT or AuthTypeSSO
-	ExplicitProfile string   // non-empty only when --profile flag was explicitly passed
-	APIUrl          string
-	UIUrl           string // Harness UI base URL; only set for SSO profiles (from JWT subdomain)
-	AccountID       string
-	OrgID           string
-	ProjectID       string
-	RegistryURL     string
-	Email           string    // user email from profile; empty for env-var auth or legacy profiles
-	UserType        string    // config.UserTypeUser or config.UserTypeServiceAccount; empty for env-var auth, legacy profiles, or SSO
-	UserID          string    // Harness user uuid from profile; empty for env-var auth, legacy profiles, or service accounts
-	TokenKind       TokenKind // pat, sat, st, jwt, or "" (unknown)
-	TokenEnvVar     string    // name of the env var the token came from; empty when it came from the credentials file
+	Source              string   // "profile:<name>" or SourceEnv
+	AuthType            AuthType // AuthTypePAT or AuthTypeSSO
+	ExplicitProfile     string   // non-empty only when --profile flag was explicitly passed
+	APIUrl              string
+	UIUrl               string // Harness UI base URL; only set for SSO profiles (from JWT subdomain)
+	AccountID           string
+	OrgID               string
+	ProjectID           string
+	RegistryURL         string
+	RegistryURLImplicit bool      // true when profile loading supplied the default because registry_url was not saved
+	Email               string    // user email from profile; empty for env-var auth or legacy profiles
+	UserType            string    // config.UserTypeUser or config.UserTypeServiceAccount; empty for env-var auth, legacy profiles, or SSO
+	UserID              string    // Harness user uuid from profile; empty for env-var auth, legacy profiles, or service accounts
+	TokenKind           TokenKind // pat, sat, st, jwt, or "" (unknown)
+	TokenEnvVar         string    // name of the env var the token came from; empty when it came from the credentials file
 
 	// Exactly one of these is set depending on AuthType.
 	PATToken     string // set when AuthType == AuthTypePAT
@@ -395,23 +396,26 @@ func resolveProfile(name string) (*ResolvedAuth, error) {
 		apiURL = hbase.DefaultAPIURL
 	}
 	registryURL := p.RegistryURL
+	registryURLImplicit := false
 	if registryURL == "" {
 		registryURL = hbase.DefaultRegistryURL
+		registryURLImplicit = true
 	}
 	r := &ResolvedAuth{
-		Source:      "profile:" + name,
-		AuthType:    authType,
-		APIUrl:      apiURL,
-		UIUrl:       p.UIUrl,
-		AccountID:   p.AccountID,
-		OrgID:       p.OrgID,
-		ProjectID:   p.ProjectID,
-		RegistryURL: registryURL,
-		Email:       p.Email,
-		UserType:    p.UserType,
-		UserID:      p.UserID,
-		TokenKind:   TokenType(activeToken),
-		TokenEnvVar: tokenEnvVar,
+		Source:              "profile:" + name,
+		AuthType:            authType,
+		APIUrl:              apiURL,
+		UIUrl:               p.UIUrl,
+		AccountID:           p.AccountID,
+		OrgID:               p.OrgID,
+		ProjectID:           p.ProjectID,
+		RegistryURL:         registryURL,
+		RegistryURLImplicit: registryURLImplicit,
+		Email:               p.Email,
+		UserType:            p.UserType,
+		UserID:              p.UserID,
+		TokenKind:           TokenType(activeToken),
+		TokenEnvVar:         tokenEnvVar,
 	}
 	if tokenEnvVar != "" {
 		// The stored identity belongs to whoever logged in, not the env key's owner.

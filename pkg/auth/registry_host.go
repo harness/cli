@@ -33,6 +33,9 @@ func RegistryHost(raw string) (string, error) {
 	}
 	port := u.Port()
 	if strings.Contains(hostname, ":") {
+		if port == "" {
+			return "[" + hostname + "]", nil
+		}
 		return net.JoinHostPort(hostname, port), nil
 	}
 	if port != "" {

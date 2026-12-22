@@ -1565,21 +1565,6 @@ commands:
         description: "After migrating, check every migrated artifact at the destination and write ./validation-output/validation_report_<timestamp>.json"
         is_bool: true
 
-  - command: configure registry:docker
-    verb: configure
-    noun: registry
-    noun_variant: docker
-    short: "Configure Docker to use Harness SSO credentials: harness configure registry:docker"
-    long: |
-      Add the active saved SSO profile's registry host to credHelpers in Docker's
-      config.json. Back up an existing config before changing it, preserve all other
-      settings, and leave malformed JSON untouched. Installation of the CLI does not
-      change Docker config; this command is the explicit opt-in.
-    no_id: true
-    no_auth: true
-    handler_type: workflow
-    workflow_id: configure_registry_docker
-
   - command: configure registry:npm
     verb: configure
     noun: registry

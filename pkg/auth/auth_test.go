@@ -543,3 +543,36 @@ func TestResolveProfileTokenFromEnv(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveProfileTracksImplicitRegistryURL(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		saved        string
+		want         string
+		wantImplicit bool
+	}{
+		{name: "missing", want: hbase.DefaultRegistryURL, wantImplicit: true},
+		{name: "explicit production", saved: hbase.DefaultRegistryURL, want: hbase.DefaultRegistryURL},
+		{name: "explicit non-production", saved: "https://registry.example.test", want: "https://registry.example.test"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearAuthEnv(t)
+			t.Setenv(hbase.EnvCLIHome, t.TempDir())
+			if err := config.SaveConfig(&config.Config{Profiles: map[string]*config.Profile{
+				"my-prod": {AccountID: "test-account", RegistryURL: tt.saved},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := SetCredential("my-prod", "pat.test-account.[redacted]"); err != nil {
+				t.Fatal(err)
+			}
+			r, err := resolveProfile("my-prod")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.RegistryURL != tt.want || r.RegistryURLImplicit != tt.wantImplicit {
+				t.Errorf("RegistryURL = %q, implicit = %v; want %q, %v", r.RegistryURL, r.RegistryURLImplicit, tt.want, tt.wantImplicit)
+			}
+		})
+	}
+}

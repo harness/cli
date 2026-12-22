@@ -260,7 +260,8 @@ commands:
       Implements Docker's credential-helper protocol. The docker-credential-harness
       executable invokes this command as get, store, erase, or list. Only get returns
       a secret, and only for the registry_url host on the active saved SSO profile.
-      Store and erase intentionally do nothing; list never returns a token.
+      Store and erase intentionally do nothing; list never returns a token. A profile
+      without an explicitly saved registry_url is rejected for every requested host.
     no_auth: true
     handler_type: workflow
     workflow_id: docker_helper
@@ -319,7 +320,7 @@ commands:
     long: |
       Install or upgrade the Harness CLI binary and any installed modules. The
       docker-credential-harness executable is installed or refreshed beside harness.
-      Installation never edits Docker config; use 'configure registry:docker' to opt in.
+      Installation never edits Docker config.
 
       By default, updates the core binary and all installed Harness modules. Module
       failures print a warning but do not fail the command. Use --core-only to skip

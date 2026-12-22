@@ -33,13 +33,16 @@ func setupDockerHelperProfile(t *testing.T, accessToken, refreshToken, registryU
 	dir := isolatedDir(t)
 	t.Setenv(hbase.EnvAPIKey, "")
 	t.Setenv(hbase.EnvProfile, "")
+	registryConfig := ""
+	if registryURL != "" {
+		registryConfig = "    registry_url: " + registryURL + "\n"
+	}
 	writeTestConfig(t, dir, fmt.Sprintf(`profiles:
   default:
     api_url: https://api.example.test
     account_id: test-account
     auth_type: sso
-    registry_url: %s
-`, registryURL))
+%s`, registryConfig))
 	if err := coreauth.SetSSOCredentials("default", accessToken, refreshToken); err != nil {
 		t.Fatalf("saving test SSO credentials: %v", err)
 	}
@@ -273,6 +276,20 @@ func TestDockerHelperRejectsBadProfiles(t *testing.T) {
 		_, err := runDockerHelperForTest("get", "registry.example.test")
 		if err == nil || !strings.Contains(err.Error(), "invalid registry_url") {
 			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("missing saved registry URL", func(t *testing.T) {
+		accessToken := dockerHelperJWT(time.Now().Add(time.Hour))
+		setupDockerHelperProfile(t, accessToken, dockerHelperJWT(time.Now().Add(time.Hour)), "")
+		for _, host := range []string{"pkg.harness.io", "qa.example.test"} {
+			output, err := runDockerHelperForTest("get", host)
+			if err == nil || !strings.Contains(err.Error(), "missing registry_url") {
+				t.Fatalf("get %q error = %v, want missing registry_url", host, err)
+			}
+			if output != "" || strings.Contains(err.Error(), accessToken) {
+				t.Errorf("get %q exposed credentials: output=%q error=%v", host, output, err)
+			}
 		}
 	})
 }

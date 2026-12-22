@@ -31,7 +31,6 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow(executeArtifactFirewallScanHandlerID, executeArtifactFirewallScanHandler)
 	reg.RegisterWorkflow(executeRegistryFirewallScanHandlerID, executeRegistryFirewallScanHandler)
 	reg.RegisterWorkflow(executeRegistryMigrateHandlerID, executeRegistryMigrateHandler)
-	reg.RegisterWorkflow(configureRegistryDockerHandlerID, configureDocker)
 	reg.RegisterWorkflow(configureRegistryNpmHandlerID, withPackageHost(configureNpm))
 	reg.RegisterWorkflow(configureRegistryMavenHandlerID, withPackageHost(configureMaven))
 	reg.RegisterWorkflow(configureRegistryPipHandlerID, withPackageHost(configurePip))
