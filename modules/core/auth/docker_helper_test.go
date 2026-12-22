@@ -184,8 +184,9 @@ func TestDockerHelperRefreshFailureIsSecretFreeAndHasLoginHint(t *testing.T) {
 	setupDockerHelperProfile(t, oldAccess, oldRefresh, "https://registry.example.test")
 
 	output, err := runDockerHelperForTest("get", "registry.example.test")
-	if err == nil || !strings.Contains(err.Error(), "harness auth login --sso") {
-		t.Fatalf("refresh error = %v, want re-login hint", err)
+	wantHint := "harness --profile default auth login --sso --overwrite"
+	if err == nil || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("refresh error = %v, want re-login hint %q", err, wantHint)
 	}
 	for _, secret := range []string{oldAccess, oldRefresh, "must-not-leak"} {
 		if strings.Contains(err.Error(), secret) || strings.Contains(output, secret) {
@@ -194,6 +195,88 @@ func TestDockerHelperRefreshFailureIsSecretFreeAndHasLoginHint(t *testing.T) {
 	}
 	if output != "" {
 		t.Errorf("refresh failure wrote stdout %q", output)
+	}
+}
+
+func TestDockerHelperRecoveryHintsUseSelectedProfile(t *testing.T) {
+	selections := []struct {
+		name        string
+		environment string
+		profileFlag string
+		host        string
+		wantProfile string
+	}{
+		{name: "default", host: "default.example.test", wantProfile: "default"},
+		{name: "environment", environment: "selected", host: "selected.example.test", wantProfile: "selected"},
+		{name: "flag overrides environment", environment: "default", profileFlag: "selected", host: "selected.example.test", wantProfile: "selected"},
+	}
+	for _, failure := range []string{"missing registry URL", "refresh failure"} {
+		for _, selection := range selections {
+			t.Run(failure+"/"+selection.name, func(t *testing.T) {
+				dir := isolatedDir(t)
+				t.Setenv(hbase.EnvAPIKey, "")
+				t.Setenv(hbase.EnvProfile, selection.environment)
+				registryConfig := func(host string) string {
+					if failure == "missing registry URL" {
+						return ""
+					}
+					return "    registry_url: https://" + host + "\n"
+				}
+				writeTestConfig(t, dir, fmt.Sprintf(`profiles:
+  default:
+    api_url: https://api.example.test
+    account_id: test-account
+    auth_type: sso
+%s  selected:
+    api_url: https://api.example.test
+    account_id: test-account
+    auth_type: sso
+%s`, registryConfig("default.example.test"), registryConfig("selected.example.test")))
+				oldAccess := dockerHelperJWT(time.Now().Add(-time.Minute))
+				oldRefresh := dockerHelperJWT(time.Now().Add(time.Hour))
+				for _, profileName := range []string{"default", "selected"} {
+					if err := coreauth.SetSSOCredentials(profileName, oldAccess, oldRefresh); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				if failure == "refresh failure" {
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.Path == "/.well-known/oauth-authorization-server" {
+							_ = json.NewEncoder(w).Encode(coreauth.AuthServerMeta{
+								Issuer:                "http://" + r.Host,
+								AuthorizationEndpoint: "http://" + r.Host + "/authorize",
+								TokenEndpoint:         "http://" + r.Host + "/token",
+							})
+							return
+						}
+						w.WriteHeader(http.StatusUnauthorized)
+						_, _ = w.Write([]byte(`{"access_token":"[redacted]","error":"invalid_grant"}`))
+					}))
+					defer srv.Close()
+					t.Setenv(hbase.EnvSSOAuthServerURL, srv.URL)
+				} else {
+					t.Setenv(hbase.EnvSSOAuthServerURL, "http://127.0.0.1:1")
+				}
+
+				var output bytes.Buffer
+				ctx := testCtx(map[string]any{"profile": selection.profileFlag})
+				ctx.Id = "get"
+				err := runDockerHelper(ctx, strings.NewReader(selection.host), &output)
+				wantHint := "harness --profile " + selection.wantProfile + " auth login --sso --overwrite"
+				if err == nil || !strings.Contains(err.Error(), wantHint) {
+					t.Fatalf("error = %v, want hint %q", err, wantHint)
+				}
+				for _, secret := range []string{oldAccess, oldRefresh, "must-not-leak"} {
+					if strings.Contains(err.Error(), secret) || strings.Contains(output.String(), secret) {
+						t.Errorf("recovery failure exposed a secret")
+					}
+				}
+				if output.Len() != 0 {
+					t.Errorf("recovery failure wrote stdout %q", output.String())
+				}
+			})
+		}
 	}
 }
 

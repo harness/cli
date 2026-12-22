@@ -33,6 +33,8 @@ const (
 	ssoCallbackTimeout = 5 * time.Minute
 )
 
+var openBrowser = console.OpenBrowser
+
 // runSSOLogin implements the SSO half of `harness auth login --sso`, reached either
 // from the flag or from the "Login with SSO" row of the login wizard's URL picker.
 // The caller has already validated profileName and resolved the overwrite decision.
@@ -198,7 +200,7 @@ func runPKCEFlow(meta *auth.AuthServerMeta) (token, refreshToken, accountID, sub
 
 	authURL := buildAuthURL(meta.AuthorizationEndpoint, auth.SSOClientIDValue(), redirectURI, challenge, state)
 	fmt.Fprintf(os.Stderr, "\nOpening browser for SSO login…\n%s\n\n", authURL)
-	_ = console.OpenBrowser(authURL)
+	_ = openBrowser(authURL)
 
 	code, err := waitForCallback(ln, state)
 	if err != nil {
