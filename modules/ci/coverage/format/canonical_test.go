@@ -51,26 +51,68 @@ func TestCoverageRepositoryPathResolver_BasenameOnlyUniqueMatchRefused(t *testin
 	}
 }
 
-func TestCoverageRepositoryPathResolver_ExcludeReducesAmbiguousSourceRootToOne(t *testing.T) {
-	// Two Maven modules shadow the same package-relative path under the
-	// standard src/main/java source root; matchSourceRoot must apply
-	// excludes to the ambiguous suffix match before giving up.
-	tree := env.NewTree([]string{
-		"moduleA/src/main/java/com/example/Foo.java",
-		"moduleB/src/main/java/com/example/Foo.java",
-	})
-	patterns, err := compileExcludePatterns([]string{"moduleA/**"})
-	if err != nil {
-		t.Fatalf("compileExcludePatterns() error = %v", err)
+func TestCoverageRepositoryPathResolver_SelectCandidates(t *testing.T) {
+	tests := []struct {
+		name     string
+		format   string
+		tracked  []string
+		raw      string
+		extra    []string
+		patch    bool
+		wantPath string // "" when the file is skipped
+		wantErr  bool
+	}{
+		{
+			name:     "cobertura first tracked source wins",
+			format:   FormatCobertura,
+			tracked:  []string{"first/pkg/Foo.cs", "second/pkg/Foo.cs"},
+			raw:      "Foo.cs",
+			extra:    []string{"first/pkg/Foo.cs", "second/pkg/Foo.cs"},
+			wantPath: "first/pkg/Foo.cs",
+		},
+		{
+			name:     "jacoco qualified exact match wins",
+			format:   FormatJacoco,
+			tracked:  []string{"moduleA/src/main/java/com/example/Foo.java", "moduleB/src/main/java/com/example/Foo.java"},
+			raw:      "com/example/Foo.java",
+			extra:    []string{"moduleA/src/main/java/com/example/Foo.java"},
+			wantPath: "moduleA/src/main/java/com/example/Foo.java",
+		},
+		{
+			name:    "jacoco ambiguous source root is skipped in full mode",
+			format:  FormatJacoco,
+			tracked: []string{"moduleA/src/main/java/com/example/Foo.java", "moduleB/src/main/java/com/example/Foo.java"},
+			raw:     "com/example/Foo.java",
+			extra:   []string{"unused-jacoco-candidate"},
+		},
+		{
+			name:    "jacoco ambiguous source root fails patch",
+			format:  FormatJacoco,
+			tracked: []string{"moduleA/src/main/java/com/example/Foo.java", "moduleB/src/main/java/com/example/Foo.java"},
+			raw:     "com/example/Foo.java",
+			extra:   []string{"unused-jacoco-candidate"},
+			patch:   true,
+			wantErr: true,
+		},
 	}
-
-	resolver := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, Format: FormatJacoco})
-	choice, err := resolver.Select("com/example/Foo.java", patterns, map[string]struct{}{}, "unused-jacoco-candidate")
-	if err != nil {
-		t.Fatalf("Select() error = %v", err)
-	}
-	if choice.Skip || choice.Path != "moduleB/src/main/java/com/example/Foo.java" {
-		t.Fatalf("choice = %+v, want moduleB/src/main/java/com/example/Foo.java (excluding moduleA/** resolves the ambiguity)", choice)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resolver := NewRepositoryPathResolver(RepositoryPathOptions{
+				Tree:   env.NewTree(tt.tracked),
+				Format: tt.format,
+				Patch:  tt.patch,
+			})
+			choice, err := resolver.Select(tt.raw, tt.extra...)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Select() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if choice.Path != tt.wantPath || choice.Skip != (tt.wantPath == "") {
+				t.Fatalf("Select() = %+v, want path %q", choice, tt.wantPath)
+			}
+		})
 	}
 }
 
@@ -78,7 +120,7 @@ func TestCoverageRepositoryPathResolver_CoberturaSourceCandidatesTryInOrder(t *t
 	tree := env.NewTree([]string{"src/main/pkg/Foo.cs"})
 	resolver := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, Format: FormatCobertura})
 
-	choice, err := resolver.Select("Foo.cs", nil, nil, "other/pkg/Foo.cs", "src/main/pkg/Foo.cs")
+	choice, err := resolver.Select("Foo.cs", "other/pkg/Foo.cs", "src/main/pkg/Foo.cs")
 	if err != nil {
 		t.Fatalf("Select() error = %v", err)
 	}
@@ -97,46 +139,12 @@ func TestCoverageRepositoryPathResolver_ProductionSourceRootWinsOverTestRoot(t *
 	})
 	resolver := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, Format: FormatJacoco})
 
-	choice, err := resolver.Select("com/example/Foo.java", nil, map[string]struct{}{}, "unused-jacoco-candidate")
+	choice, err := resolver.Select("com/example/Foo.java", "unused-jacoco-candidate")
 	if err != nil {
 		t.Fatalf("Select() error = %v", err)
 	}
 	if choice.Skip || choice.Path != "moduleA/src/main/java/com/example/Foo.java" {
 		t.Fatalf("choice = %+v, want the production source root, not the test root", choice)
-	}
-}
-
-func TestCoverageRepositoryPathResolver_CoberturaExcludedSourceTriesNextCandidate(t *testing.T) {
-	tree := env.NewTree([]string{"excluded/pkg/Foo.cs", "kept/pkg/Foo.cs"})
-	patterns, err := compileExcludePatterns([]string{"excluded/**"})
-	if err != nil {
-		t.Fatalf("compileExcludePatterns() error = %v", err)
-	}
-	resolver := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, Format: FormatCobertura})
-
-	choice, err := resolver.Select("Foo.cs", patterns, map[string]struct{}{}, "excluded/pkg/Foo.cs", "kept/pkg/Foo.cs")
-	if err != nil {
-		t.Fatalf("Select() error = %v", err)
-	}
-	if choice.Skip || choice.Path != "kept/pkg/Foo.cs" {
-		t.Fatalf("choice = %+v, want kept/pkg/Foo.cs (excluded candidate skipped, next candidate tried)", choice)
-	}
-}
-
-func TestCoverageRepositoryPathResolver_CoberturaAllCandidatesExcludedDropsFile(t *testing.T) {
-	tree := env.NewTree([]string{"excluded/pkg/Foo.cs"})
-	patterns, err := compileExcludePatterns([]string{"excluded/**"})
-	if err != nil {
-		t.Fatalf("compileExcludePatterns() error = %v", err)
-	}
-	resolver := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, Format: FormatCobertura})
-
-	choice, err := resolver.Select("Foo.cs", patterns, map[string]struct{}{}, "excluded/pkg/Foo.cs")
-	if err != nil {
-		t.Fatalf("Select() error = %v", err)
-	}
-	if !choice.Skip {
-		t.Fatalf("choice = %+v, want Skip:true when every tracked candidate is excluded", choice)
 	}
 }
 

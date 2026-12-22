@@ -161,13 +161,13 @@ harness execute coverage:analyze --patch --base origin/main
 | Flag | Description |
 |---|---|
 | `--file` | Path to coverage report file(s), repeatable |
-| `--exclude` | Glob pattern to exclude (repeatable); prefix with `regex:` for a regex, e.g. `--exclude 'regex:.*_gen\.go$'` |
+| `--exclude` | Glob pattern to exclude (repeatable); prefix with `regex:` for a regex, e.g. `--exclude 'regex:.*_gen\.go$'`. Applied locally only; an uploaded report uses the coverage repository exclude settings instead, so the numbers can differ |
 | `--patch` | Show patch coverage for changed lines only (requires `--base`) |
 | `--base` / `--head` | Revisions to diff for patch coverage |
 
 ### `harness push coverage`
 
-Parses local coverage report file(s) and uploads them to the Harness coverage service: registers the repository if needed, resolves exclude settings (coverage repository settings override `--exclude`), encodes each file, and uploads via a presigned URL. Most identifying fields (account, SCM provider/owner/identifier/commit/branch, pipeline, execution, pull request) are auto-detected from the CI environment and can be overridden.
+Parses local coverage report file(s) and uploads them to the Harness coverage service: registers the repository if needed, encodes each file, and uploads it unfiltered via a presigned URL. The coverage service applies the coverage repository exclude settings. Most identifying fields (account, SCM provider/owner/identifier/commit/branch, pipeline, execution, pull request) are auto-detected from the CI environment and can be overridden.
 
 ```
 harness push coverage --file coverage.out

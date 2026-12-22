@@ -27,12 +27,10 @@ func writeParquetBitmap(
 		return EncodeResult{}, err
 	}
 
-	excludePatterns, err := options.excludeMatchers()
+	exclusions, err := options.exclusions()
 	if err != nil {
 		return EncodeResult{}, err
 	}
-	logExcludePatterns(excludePatterns)
-	excludedFiles := make(map[string]struct{})
 
 	gitRoot, rootErr := env.RepositoryRoot()
 	if rootErr != nil {
@@ -45,7 +43,7 @@ func writeParquetBitmap(
 		HintDirs: options.hintDirs,
 		GitRoot:  gitRoot,
 		Patch:    options.patch,
-	}, excludePatterns, excludedFiles)
+	}, exclusions)
 	if err != nil {
 		return EncodeResult{Paths: pathResolution}, err
 	}
@@ -59,7 +57,7 @@ func writeParquetBitmap(
 
 	// Covers every changed file whether or not a test ran for it, which is
 	// what makes patch coverage correct for TI-skipped files.
-	diffByFile := buildDiffByFile(diff, excludePatterns, excludedFiles)
+	diffByFile := buildDiffByFile(diff, exclusions)
 
 	if err := writeUnitCoverageRecords(w, records); err != nil {
 		return EncodeResult{Paths: pathResolution}, err
@@ -75,19 +73,14 @@ func writeParquetBitmap(
 	return encoded, nil
 }
 
-func buildDiffByFile(
-	diff *changedLineIndex,
-	excludePatterns []ExcludePattern,
-	excludedFiles map[string]struct{},
-) map[string][]uint32 {
+func buildDiffByFile(diff *changedLineIndex, exclusions *Exclusions) map[string][]uint32 {
 	if diff == nil || len(diff.lines) == 0 {
 		return nil
 	}
 
 	paths := make([]string, 0, len(diff.lines))
 	for path := range diff.lines {
-		if matchesAnyExcludePattern(path, excludePatterns) {
-			logExcludedFileOnce(excludedFiles, path)
+		if exclusions.IsPathExcluded(path) {
 			continue
 		}
 		paths = append(paths, path)
@@ -166,8 +159,7 @@ func reconcileSkippedKeys(ranKeys []string, skippedKeys []string) []string {
 func resolveUnitRepositoryPaths(
 	records []UnitCoverageRecord,
 	opts RepositoryPathOptions,
-	patterns []ExcludePattern,
-	excludedFiles map[string]struct{},
+	exclusions *Exclusions,
 ) (kept []UnitCoverageRecord, resolution PathResolution, err error) {
 	if len(records) == 0 {
 		return records, PathResolution{}, nil
@@ -178,12 +170,15 @@ func resolveUnitRepositoryPaths(
 	var pathErrs []error
 	seenPathErrs := make(map[string]struct{})
 	for _, record := range records {
-		choice, err := paths.Select(record.FilePath, patterns, excludedFiles)
+		choice, err := paths.Select(record.FilePath)
 		if err != nil {
+			if exclusions.IsAmbiguityExcluded(err) {
+				continue
+			}
 			pathErrs = AppendPathError(pathErrs, seenPathErrs, record.FilePath, err)
 			continue
 		}
-		if choice.Skip {
+		if choice.Skip || exclusions.IsPathExcluded(choice.Path) {
 			continue
 		}
 		record.FilePath = choice.Path

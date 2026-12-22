@@ -121,6 +121,44 @@ func TestCoverageParseCoverageFileInto_MergesSameLineAcrossReports(t *testing.T)
 	}
 }
 
+func TestCoverageParseCoverageFileInto_PatchAmbiguousPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		excludes []string
+		wantErr  bool
+	}{
+		{name: "no excludes fails", wantErr: true},
+		{name: "one candidate excluded still fails", excludes: []string{"genA/**"}, wantErr: true},
+		{name: "every candidate excluded is dropped", excludes: []string{"gen*/**"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			compiled, err := format.CompileCLIExcludePatterns(tt.excludes)
+			if err != nil {
+				t.Fatalf("CompileCLIExcludePatterns() error = %v", err)
+			}
+			accumulator := newCoverageAnalysisAccumulator()
+			tree := env.NewTree([]string{"genA/src/service.ts", "genB/src/service.ts"})
+			_, err = parseCoverageFileInto(
+				format.FormatLCOV,
+				strings.NewReader("TN:\nSF:src/service.ts\nDA:10,1\nend_of_record\n"),
+				".",
+				tree,
+				nil,
+				true,
+				format.NewExclusions(compiled),
+				accumulator,
+			)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("parseCoverageFileInto() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if len(accumulator.files) != 0 {
+				t.Fatalf("files = %v, want none", accumulator.files)
+			}
+		})
+	}
+}
+
 func TestCoveragePadRight(t *testing.T) {
 	tests := []struct {
 		name  string

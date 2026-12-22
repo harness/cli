@@ -41,24 +41,6 @@ func EnsureRepo(ctx *cmdctx.Ctx, accountID string, scope Scope, provider, owner,
 	return response.Repository.ID, nil
 }
 
-// ExcludeText loads exclude_text for an already ensured coverage repository.
-func ExcludeText(ctx *cmdctx.Ctx, accountID string, scope Scope, repoID int64) (*string, error) {
-	raw, _, err := client.New(ctx).DoRequest(WithRequestID(client.Request{
-		Method:      "GET",
-		Path:        RepoSettingsPath(accountID, repoID),
-		QueryParams: scopedQuery(scope, accountID),
-		NoAccountID: true,
-	}))
-	if err != nil {
-		return nil, fmt.Errorf("get coverage repository settings: %w", err)
-	}
-	var response RepoSettings
-	if err := decodeInto(raw, &response); err != nil {
-		return nil, fmt.Errorf("get coverage repository settings: %w", err)
-	}
-	return response.ExcludeText, nil
-}
-
 // SignUploadURL asks the coverage server for a presigned storage location
 // for one encoded report.
 func SignUploadURL(ctx *cmdctx.Ctx, accountID string, req SignURLRequest) (SignURLResponse, error) {

@@ -4,6 +4,7 @@
 package format
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -19,6 +20,55 @@ type ExcludePattern struct {
 	regex *regexp.Regexp // non-nil when pattern uses "regex:" prefix
 }
 
+// Exclusions drops resolved repository paths that match exclude patterns.
+// It runs after path resolution, so a pattern never changes which file wins.
+// A nil or zero Exclusions excludes nothing. Not safe for concurrent use.
+type Exclusions struct {
+	patterns  []ExcludePattern
+	decisions map[string]bool // memoized per path; callers check every line record
+}
+
+// NewExclusions logs the patterns once and returns their filter.
+func NewExclusions(patterns []ExcludePattern) *Exclusions {
+	logExcludePatterns(patterns)
+	return &Exclusions{patterns: patterns}
+}
+
+// IsPathExcluded reports whether path matches a pattern, logging each
+// excluded path once.
+func (e *Exclusions) IsPathExcluded(path string) bool {
+	if e == nil || len(e.patterns) == 0 {
+		return false
+	}
+	if excluded, ok := e.decisions[path]; ok {
+		return excluded
+	}
+	if e.decisions == nil {
+		e.decisions = make(map[string]bool)
+	}
+	excluded := matchesAnyExcludePattern(path, e.patterns)
+	e.decisions[path] = excluded
+	if excluded {
+		hlog.Debug("excluding file", "path", path)
+	}
+	return excluded
+}
+
+// IsAmbiguityExcluded reports whether err is an ambiguous path whose
+// candidates are all excluded, so the file is dropped instead of failing.
+func (e *Exclusions) IsAmbiguityExcluded(err error) bool {
+	var ambiguous *ambiguousPathsError
+	if !errors.As(err, &ambiguous) || len(ambiguous.candidates) == 0 {
+		return false
+	}
+	for _, candidate := range ambiguous.candidates {
+		if !e.IsPathExcluded(candidate) {
+			return false
+		}
+	}
+	return true
+}
+
 // compileExcludePatterns compiles a list of exclude patterns.
 // Patterns prefixed with "regex:" are treated as regular expressions;
 // all others are treated as doublestar glob patterns.
@@ -26,6 +76,10 @@ func compileExcludePatterns(patterns []string) ([]ExcludePattern, error) {
 	compiled := make([]ExcludePattern, 0, len(patterns))
 	for _, p := range patterns {
 		if rest, ok := strings.CutPrefix(p, "regex:"); ok {
+			// Matches the coverage server, which rejects an empty regex.
+			if strings.TrimSpace(rest) == "" {
+				return nil, fmt.Errorf("empty regex exclude pattern %q", p)
+			}
 			re, err := regexp.Compile(rest)
 			if err != nil {
 				return nil, fmt.Errorf("invalid regex exclude pattern %q: %w", p, err)
@@ -63,34 +117,7 @@ func logExcludePatterns(patterns []ExcludePattern) {
 	}
 }
 
-// logExcludedFileOnce prints a debug line for each unique source file
-// that was actually dropped by exclude matching.
-func logExcludedFileOnce(seen map[string]struct{}, path string) {
-	if seen != nil {
-		if _, ok := seen[path]; ok {
-			return
-		}
-		seen[path] = struct{}{}
-	}
-	hlog.Debug("excluding file", "path", path)
-}
-
-// parseExcludeText splits coverage_repo_settings exclude_text into
-// patterns, dropping blank lines and "#"-comment lines.
-func parseExcludeText(text string) []string {
-	rawLines := strings.Split(text, "\n")
-	patterns := make([]string, 0, len(rawLines))
-	for _, rawLine := range rawLines {
-		pattern := strings.TrimSpace(rawLine)
-		if pattern == "" || strings.HasPrefix(pattern, "#") {
-			continue
-		}
-		patterns = append(patterns, pattern)
-	}
-	return patterns
-}
-
-// CompileCLIExcludePatterns compiles --exclude / settings patterns.
+// CompileCLIExcludePatterns compiles --exclude patterns.
 // An empty list is a no-op.
 func CompileCLIExcludePatterns(patterns []string) ([]ExcludePattern, error) {
 	if len(patterns) == 0 {
@@ -101,46 +128,4 @@ func CompileCLIExcludePatterns(patterns []string) ([]ExcludePattern, error) {
 		return nil, fmt.Errorf("invalid --exclude: %w", err)
 	}
 	return compiled, nil
-}
-
-// PatternsFromSettings returns compiled repository exclude patterns
-// when configured. nil excludeText means settings were never saved, so
-// cliPatterns still applies. A present value — including "" or comment-only
-// text — replaces cliPatterns: coverage-server clears excludes by storing an
-// empty string. Invalid repository patterns fail the upload rather than
-// silently changing which source files are included.
-func PatternsFromSettings(excludeText *string, cliPatterns []string) ([]ExcludePattern, error) {
-	if excludeText == nil {
-		logUsingCLIExclude(cliPatterns, "coverage repository settings are not configured")
-		return CompileCLIExcludePatterns(cliPatterns)
-	}
-	patterns := parseExcludeText(*excludeText)
-	if len(patterns) == 0 {
-		logUsingServerExclude(cliPatterns, 0)
-		return nil, nil
-	}
-	compiled, err := compileExcludePatterns(patterns)
-	if err != nil {
-		return nil, fmt.Errorf("invalid coverage repository exclude settings: %w", err)
-	}
-	logUsingServerExclude(cliPatterns, len(compiled))
-	return compiled, nil
-}
-
-func logUsingCLIExclude(cliPatterns []string, reason string) {
-	if len(cliPatterns) == 0 {
-		return
-	}
-	hlog.Info("using --exclude", "reason", reason)
-}
-
-func logUsingServerExclude(cliPatterns []string, count int) {
-	hlog.Info("using exclude pattern(s) from coverage repository settings", "count", count)
-	if len(cliPatterns) > 0 {
-		if count == 0 {
-			hlog.Warn("ignoring --exclude; coverage repository settings explicitly clear all exclusions")
-			return
-		}
-		hlog.Info("ignoring --exclude; coverage repository settings are configured")
-	}
 }

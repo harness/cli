@@ -236,7 +236,7 @@ commands:
         is_multi: true
         comma_separated: true
       - name: exclude
-        description: "Exclude source files matching this glob pattern (can be specified multiple times). Prefix with 'regex:' to use a regular expression instead, e.g. --exclude 'regex:.*_gen\\.go$'."
+        description: "Exclude source files matching this glob pattern (can be specified multiple times). Prefix with 'regex:' to use a regular expression instead, e.g. --exclude 'regex:.*_gen\\.go$'. Applied locally only; an uploaded report uses the coverage repository exclude settings instead, so the numbers can differ."
         is_multi: true
       - name: patch
         description: "Show patch coverage for changed lines only (requires --base)"
@@ -252,9 +252,10 @@ commands:
     short: "Upload a coverage report to Harness"
     long: |
       Parse local coverage report file(s) and upload them to the Harness
-      coverage service: ensures the repository is registered, resolves
-      exclude settings (coverage repository settings override --exclude),
-      encodes each file, and uploads it via a presigned URL.
+      coverage service: ensures the repository is registered, encodes each
+      file, and uploads it via a presigned URL. The coverage service applies
+      the coverage repository exclude settings; the report is uploaded
+      unfiltered.
 
       Most fields are auto-detected from the CI environment (account, SCM
       provider/owner/identifier/commit/branch, pipeline, execution, pull
@@ -312,9 +313,6 @@ commands:
       - name: patch
         description: "Use patch coverage (requires --base)"
         is_bool: true
-      - name: exclude
-        description: "Exclude source files matching this glob pattern (can be specified multiple times). Prefix with 'regex:' to use a regular expression instead, e.g. --exclude 'regex:.*_gen\\.go$'. Coverage repository settings replace this flag when exclude_text is set, including an empty value that clears exclusions."
-        is_multi: true
 
   - command: execute coverage:wait_until
     verb: execute

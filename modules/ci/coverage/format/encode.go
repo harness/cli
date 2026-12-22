@@ -42,22 +42,21 @@ type WriteOption func(*writeOptions)
 
 // writeOptions contains configuration for Write.
 type writeOptions struct {
-	baseRev            string
-	headRev            string
-	changedLines       *changedLineIndex
-	patch              bool
-	hintDirs           []string // report directories walked upward to a project manifest
-	excludePatterns    []string
-	compiledExcludes   []ExcludePattern
-	hasCompiledExclude bool
-	pathResolver       *env.Tree
+	baseRev         string
+	headRev         string
+	changedLines    *changedLineIndex
+	patch           bool
+	hintDirs        []string // report directories walked upward to a project manifest
+	excludePatterns []string
+	pathResolver    *env.Tree
 }
 
-func (o *writeOptions) excludeMatchers() ([]ExcludePattern, error) {
-	if o.hasCompiledExclude {
-		return o.compiledExcludes, nil
+func (o *writeOptions) exclusions() (*Exclusions, error) {
+	patterns, err := compileExcludePatterns(o.excludePatterns)
+	if err != nil {
+		return nil, err
 	}
-	return compileExcludePatterns(o.excludePatterns)
+	return NewExclusions(patterns), nil
 }
 
 // WithDiff enables diff tracking against the specified base revision.
@@ -110,17 +109,8 @@ func WithExclude(patterns []string) WriteOption {
 	}
 }
 
-// WithExcludePatterns applies already compiled exclude patterns so
-// Write does not compile them a second time.
-func WithExcludePatterns(patterns []ExcludePattern) WriteOption {
-	return func(o *writeOptions) {
-		o.compiledExcludes = patterns
-		o.hasCompiledExclude = true
-	}
-}
-
 // WithPathResolver supplies a shared git path inventory for
-// repository path resolution, excludes, and patch matching at write time.
+// repository path resolution and patch matching at write time.
 func WithPathResolver(resolver *env.Tree) WriteOption {
 	return func(o *writeOptions) {
 		o.pathResolver = resolver
@@ -176,12 +166,10 @@ func writeLineBitmap(
 	if err != nil {
 		return EncodeResult{}, err
 	}
-	excludePatterns, err := options.excludeMatchers()
+	exclusions, err := options.exclusions()
 	if err != nil {
 		return EncodeResult{}, err
 	}
-	logExcludePatterns(excludePatterns)
-	excludedFiles := make(map[string]struct{})
 
 	diff, err := loadWriteDiff(options)
 	if err != nil {
@@ -207,7 +195,7 @@ func writeLineBitmap(
 	})
 	defer func() { result.Paths = paths.PathResolution() }()
 
-	covLines, pathErr := mergeLineRecords(lines, paths, excludePatterns, excludedFiles)
+	covLines, pathErr := mergeLineRecords(lines, paths, exclusions)
 	// The iterator reports its own error only once it is consumed.
 	if err := parser.Err(); err != nil {
 		return EncodeResult{}, fmt.Errorf("failed to parse %s coverage report: %w", format, err)
@@ -217,7 +205,7 @@ func writeLineBitmap(
 	}
 
 	records := lineUnitRecords(repoRef, covLines)
-	diffByFile := buildDiffByFile(diff, excludePatterns, excludedFiles)
+	diffByFile := buildDiffByFile(diff, exclusions)
 	if err := writeUnitCoverageRecords(w, records); err != nil {
 		return EncodeResult{}, err
 	}
@@ -231,20 +219,22 @@ func writeLineBitmap(
 func mergeLineRecords(
 	lines iter.Seq[LineRecord],
 	paths *RepositoryPathResolver,
-	excludePatterns []ExcludePattern,
-	excludedFiles map[string]struct{},
+	exclusions *Exclusions,
 ) ([]LineRecord, error) {
 	merged := make([]LineRecord, 0, 1000)
 	lineIndex := make(map[lineRecordKey]int)
 	var pathErrs []error
 	seenPathErrs := make(map[string]struct{})
 	for line := range lines {
-		choice, err := paths.Select(line.FilePath, excludePatterns, excludedFiles, line.PathCandidates...)
+		choice, err := paths.Select(line.FilePath, line.PathCandidates...)
 		if err != nil {
+			if exclusions.IsAmbiguityExcluded(err) {
+				continue
+			}
 			pathErrs = AppendPathError(pathErrs, seenPathErrs, line.FilePath, err)
 			continue
 		}
-		if choice.Skip {
+		if choice.Skip || exclusions.IsPathExcluded(choice.Path) {
 			continue
 		}
 		line.FilePath = choice.Path

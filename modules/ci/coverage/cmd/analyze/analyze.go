@@ -67,6 +67,7 @@ func analyze(files, excludePatterns []string, patch bool, base, head string) (*a
 	if err != nil {
 		return nil, err
 	}
+	exclusions := format.NewExclusions(compiledExcludes)
 
 	if patch && base == "" {
 		vendor, vendorErr := env.Info()
@@ -137,7 +138,7 @@ func analyze(files, excludePatterns []string, patch bool, base, head string) (*a
 			gitTrie,
 			diffLines,
 			patch,
-			compiledExcludes,
+			exclusions,
 			accumulator,
 		)
 		_ = f.Close()
@@ -182,16 +183,14 @@ type seenLine struct {
 // analysisAccumulator merges per-line coverage observations from
 // potentially multiple report files into shared per-file statistics.
 type analysisAccumulator struct {
-	files    map[string]*fileStats
-	lines    map[string]seenLine
-	excluded map[string]struct{}
+	files map[string]*fileStats
+	lines map[string]seenLine
 }
 
 func newCoverageAnalysisAccumulator() *analysisAccumulator {
 	return &analysisAccumulator{
-		files:    make(map[string]*fileStats),
-		lines:    make(map[string]seenLine),
-		excluded: make(map[string]struct{}),
+		files: make(map[string]*fileStats),
+		lines: make(map[string]seenLine),
 	}
 }
 
@@ -206,7 +205,7 @@ func parseCoverageFileInto(
 	tree *env.Tree,
 	diffLines map[string]map[uint32]bool,
 	patch bool,
-	excludes []format.ExcludePattern,
+	exclusions *format.Exclusions,
 	accumulator *analysisAccumulator,
 ) (format.PathResolution, error) {
 	parser, err := format.NewParser(formatType)
@@ -234,12 +233,15 @@ func parseCoverageFileInto(
 	var pathErrs []error
 	seenPathErrs := make(map[string]struct{})
 	for line := range lines {
-		choice, selectErr := paths.Select(line.FilePath, excludes, accumulator.excluded, line.PathCandidates...)
+		choice, selectErr := paths.Select(line.FilePath, line.PathCandidates...)
 		if selectErr != nil {
+			if exclusions.IsAmbiguityExcluded(selectErr) {
+				continue
+			}
 			pathErrs = format.AppendPathError(pathErrs, seenPathErrs, line.FilePath, selectErr)
 			continue
 		}
-		if choice.Skip {
+		if choice.Skip || exclusions.IsPathExcluded(choice.Path) {
 			continue
 		}
 		filePath := choice.Path

@@ -18,22 +18,21 @@ var errCoverageExecutionIDMandatory = errors.New("execution ID is mandatory")
 
 // uploadFlags holds the raw --flag values for `push coverage`.
 type uploadFlags struct {
-	accountID       string
-	provider        string
-	owner           string
-	identifier      string
-	commitID        string
-	branch          string
-	buildID         int
-	pipelineID      string
-	executionID     string
-	pullReqID       int64
-	targetScope     string
-	tags            []string
-	files           []string
-	base            string
-	patch           bool
-	excludePatterns []string
+	accountID   string
+	provider    string
+	owner       string
+	identifier  string
+	commitID    string
+	branch      string
+	buildID     int
+	pipelineID  string
+	executionID string
+	pullReqID   int64
+	targetScope string
+	tags        []string
+	files       []string
+	base        string
+	patch       bool
 }
 
 // uploadParams is the fully resolved set of parameters that drive

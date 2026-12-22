@@ -40,8 +40,7 @@ func writeCoverageJSON(t *testing.T, w http.ResponseWriter, value any) {
 	}
 }
 
-func TestCoverageEnsureRepoAndExcludeText(t *testing.T) {
-	serverExcludeText := "# generated\nserver/**\nregex:.*_gen\\.go$"
+func TestCoverageEnsureRepo(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("orgId") != "org" ||
 			r.URL.Query().Get("projectId") != "project" ||
@@ -63,8 +62,6 @@ func TestCoverageEnsureRepoAndExcludeText(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusCreated)
 			writeCoverageJSON(t, w, EnsureRepoResponse{Repository: &Repository{ID: 42}})
-		case r.Method == http.MethodGet && r.URL.Path == RepoSettingsPath("account", 42):
-			writeCoverageJSON(t, w, RepoSettings{ExcludeText: &serverExcludeText})
 		default:
 			http.NotFound(w, r)
 		}
@@ -81,13 +78,6 @@ func TestCoverageEnsureRepoAndExcludeText(t *testing.T) {
 	if repoID != 42 {
 		t.Fatalf("EnsureRepo() = %d, want 42", repoID)
 	}
-	excludeText, err := ExcludeText(ctx, "account", scope, repoID)
-	if err != nil {
-		t.Fatalf("ExcludeText() error = %v", err)
-	}
-	if excludeText == nil || *excludeText != serverExcludeText {
-		t.Fatalf("ExcludeText() = %v, want %q", excludeText, serverExcludeText)
-	}
 }
 
 func TestCoverageEnsureRepoFails(t *testing.T) {
@@ -99,31 +89,6 @@ func TestCoverageEnsureRepoFails(t *testing.T) {
 	ctx := testCtx(t, server.URL, "account")
 	if _, err := EnsureRepo(ctx, "account", Scope{}, "github", "owner", "repo"); err == nil {
 		t.Fatal("EnsureRepo() expected an error")
-	}
-}
-
-func TestCoverageExcludeTextHTTPErrorAfterEnsure(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == EnsureRepoPath("account"):
-			writeCoverageJSON(t, w, EnsureRepoResponse{Repository: &Repository{ID: 1}})
-		case r.URL.Path == RepoSettingsPath("account", 1):
-			http.Error(w, "denied", http.StatusForbidden)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	ctx := testCtx(t, server.URL, "account")
-	repoID, err := EnsureRepo(ctx, "account", Scope{}, "github", "owner", "repo")
-	if err != nil {
-		t.Fatalf("EnsureRepo() error = %v", err)
-	}
-	if _, err := ExcludeText(ctx, "account", Scope{}, repoID); err == nil {
-		t.Fatal("ExcludeText() expected an error")
-	} else if !strings.Contains(err.Error(), "403") {
-		t.Fatalf("ExcludeText() error = %v, want it to mention HTTP 403", err)
 	}
 }
 

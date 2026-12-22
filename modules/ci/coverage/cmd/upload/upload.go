@@ -31,9 +31,9 @@ type uploadGitState struct {
 	hasDiff      bool
 }
 
-// upload is the `push coverage` orchestration: resolve
-// parameters, discover coverage files, load server-side excludes once, then
-// parse/encode/upload every file concurrently.
+// upload is the `push coverage` orchestration: resolve parameters, discover
+// coverage files, ensure the coverage repository once, then parse/encode/upload
+// every file concurrently. The coverage server applies exclusions.
 func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 	params, err := resolveUploadParams(f)
 	if err != nil {
@@ -61,8 +61,10 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 		return fmt.Errorf("failed to lookup coverage file: %w", err)
 	}
 
-	excludePatterns, err := loadUploadExcludePatterns(ctx, params, f.excludePatterns)
-	if err != nil {
+	// Ensure the repository before any git or encode work, so a bad scope or
+	// token fails fast and the repository exists before the parallel steps.
+	if _, err := covclient.EnsureRepo(ctx, params.accountID, params.resolvedScope,
+		params.provider, params.owner, params.identifier); err != nil {
 		return err
 	}
 
@@ -77,7 +79,7 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 	errGroup.SetLimit(maxConcurrentUploads)
 	for _, file := range lookupFiles {
 		errGroup.Go(func() error {
-			err := processUploadFile(ctx, params, gitState, repoRef, file, excludePatterns, pathResolver)
+			err := processUploadFile(ctx, params, gitState, repoRef, file, pathResolver)
 			if err != nil {
 				hlog.Error("failed to upload coverage file", "path", file.Path, "err", err)
 				return fmt.Errorf("failed to upload coverage file %s: %w", file.Path, err)
@@ -86,23 +88,6 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 		})
 	}
 	return errGroup.Wait()
-}
-
-// loadUploadExcludePatterns resolves the effective exclude patterns
-// for report upload: coverage repository settings (even an empty value)
-// replace cliPatterns entirely; see format.PatternsFromSettings.
-func loadUploadExcludePatterns(
-	ctx *cmdctx.Ctx, params *uploadParams, cliPatterns []string,
-) ([]format.ExcludePattern, error) {
-	repoID, err := covclient.EnsureRepo(ctx, params.accountID, params.resolvedScope, params.provider, params.owner, params.identifier)
-	if err != nil {
-		return nil, fmt.Errorf("resolve exclude settings repository: %w", err)
-	}
-	excludeText, err := covclient.ExcludeText(ctx, params.accountID, params.resolvedScope, repoID)
-	if err != nil {
-		return nil, fmt.Errorf("load coverage repository exclude settings: %w", err)
-	}
-	return format.PatternsFromSettings(excludeText, cliPatterns)
 }
 
 // resolveUploadGitState finds the merge base and computes the changed lines once,
@@ -150,10 +135,9 @@ func processUploadFile(
 	gitState uploadGitState,
 	repoRef string,
 	file covfile.File,
-	excludePatterns []format.ExcludePattern,
 	pathResolver *env.Tree,
 ) error {
-	reportData, enc, err := buildReport(repoRef, file, gitState, excludePatterns, pathResolver, params)
+	reportData, enc, err := buildReport(repoRef, file, gitState, pathResolver, params)
 	if err != nil {
 		return err
 	}
@@ -165,7 +149,6 @@ func buildReport(
 	repoRef string,
 	file covfile.File,
 	gitState uploadGitState,
-	excludePatterns []format.ExcludePattern,
 	pathResolver *env.Tree,
 	params *uploadParams,
 ) ([]byte, format.EncodeResult, error) {
@@ -187,9 +170,6 @@ func buildReport(
 
 	if params.patch {
 		writeOpts = append(writeOpts, format.WithPatch(true))
-	}
-	if len(excludePatterns) > 0 {
-		writeOpts = append(writeOpts, format.WithExcludePatterns(excludePatterns))
 	}
 
 	enc, err := format.Write(repoRef, file.Format, f, buf, writeOpts...)
