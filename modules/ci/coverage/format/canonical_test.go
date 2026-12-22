@@ -51,6 +51,17 @@ func TestCoverageRepositoryPathResolver_BasenameOnlyUniqueMatchRefused(t *testin
 	}
 }
 
+func TestCoverageRepositoryPathResolver_TIAcceptsBasenameOnlyMatch(t *testing.T) {
+	tree := env.NewTree([]string{"app/calc.go"})
+	for _, patch := range []bool{false, true} {
+		paths := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, Format: FormatTIRunner, Patch: patch})
+		got, err := paths.Resolve("calc.go")
+		if err != nil || got != "app/calc.go" {
+			t.Errorf("patch=%v: Resolve() = %q, %v, want %q", patch, got, err, "app/calc.go")
+		}
+	}
+}
+
 func TestCoverageRepositoryPathResolver_SelectCandidates(t *testing.T) {
 	tests := []struct {
 		name     string

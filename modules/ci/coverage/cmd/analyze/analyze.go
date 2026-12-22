@@ -4,11 +4,12 @@
 package analyze
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -70,20 +71,8 @@ func analyze(files, excludePatterns []string, patch bool, base, head string) (*a
 	exclusions := format.NewExclusions(compiledExcludes)
 
 	if patch && base == "" {
-		vendor, vendorErr := env.Info()
-		if vendorErr != nil {
-			hlog.Debug("no CI vendor detected", "err", vendorErr)
-		} else {
-			if autoBase, baseErr := vendor.Base(); baseErr == nil && autoBase != "" {
-				base = autoBase
-				hlog.Debug("auto-detected base branch from CI", "base", base)
-			} else if defaultBranch, branchErr := vendor.DefaultBranch(); branchErr == nil && defaultBranch != "" {
-				base = defaultBranch
-				hlog.Debug("using default branch as base", "base", base)
-			}
-		}
+		base = detectBase()
 	}
-
 	if patch && base == "" {
 		return nil, fmt.Errorf("--patch requires --base to be specified (or auto-detected from CI environment)")
 	}
@@ -97,31 +86,18 @@ func analyze(files, excludePatterns []string, patch bool, base, head string) (*a
 	}
 	hlog.Info("found coverage file(s) to analyze", "count", len(lookupFiles))
 
-	var diffLines map[string]map[uint32]bool
-	if base != "" {
-		baseRef := env.EnsureRefFetched(base)
-		diffLines, err = env.ChangedLines(baseRef, head)
-		if err != nil {
-			if patch {
-				return nil, fmt.Errorf("failed to compute patch diff: %w", err)
-			}
-			hlog.Warn("failed to get diff lines, patch coverage will not be shown", "err", err)
-			diffLines = nil
-		} else {
-			hlog.Debug("found files with changes", "count", len(diffLines))
-		}
+	diffLines, err := loadDiffLines(base, head, patch)
+	if err != nil {
+		return nil, err
 	}
 
-	gitTrie := env.NewLazyTreeFromGit()
-
-	mergedStats := &analysisStats{
-		Files:          make([]fileStats, 0),
-		ProcessedFiles: make([]covfile.File, 0, len(lookupFiles)),
-		HasPatchData:   diffLines != nil,
+	gitRoot, rootErr := env.RepositoryRoot()
+	if rootErr != nil {
+		hlog.Debug("git root not found; absolute coverage paths stay unresolved", "err", rootErr)
 	}
-
-	accumulator := newCoverageAnalysisAccumulator()
-
+	paths := format.RepositoryPathOptions{Tree: env.NewLazyTreeFromGit(), GitRoot: gitRoot, Patch: patch}
+	coverage := format.NewCoverage()
+	processed := make([]covfile.File, 0, len(lookupFiles))
 	for _, fileInfo := range lookupFiles {
 		hlog.Debug("processing coverage file", "path", fileInfo.Path, "format", fileInfo.Format)
 
@@ -130,168 +106,117 @@ func analyze(files, excludePatterns []string, patch bool, base, head string) (*a
 			hlog.Warn("failed to open coverage file", "path", fileInfo.Path, "err", openErr)
 			continue
 		}
-
-		resolution, parseErr := parseCoverageFileInto(
-			fileInfo.Format,
-			f,
-			filepath.Dir(fileInfo.Path),
-			gitTrie,
-			diffLines,
-			patch,
-			exclusions,
-			accumulator,
-		)
+		resolution, readErr := readCoverageFile(coverage, fileInfo, f, paths, exclusions)
 		_ = f.Close()
-		resolution.Log(fileInfo.Path, "", parseErr == nil)
-		if parseErr != nil {
-			return nil, fmt.Errorf("failed to parse coverage file %s: %w", fileInfo.Path, parseErr)
+		resolution.Log(fileInfo.Path, "", readErr == nil)
+		if readErr != nil {
+			return nil, fmt.Errorf("failed to parse coverage file %s: %w", fileInfo.Path, readErr)
 		}
-
-		mergedStats.ProcessedFiles = append(mergedStats.ProcessedFiles, fileInfo)
+		processed = append(processed, fileInfo)
 	}
 
-	for _, fileStat := range accumulator.files {
-		fileStat.Percentage = calcPercentage(fileStat.Hits, fileStat.Partials, fileStat.Misses)
-		fileStat.PatchPercentage = calcPercentage(fileStat.PatchHits, fileStat.PatchPartials, fileStat.PatchMisses)
-		mergedStats.Files = append(mergedStats.Files, *fileStat)
-		mergedStats.Hits += fileStat.Hits
-		mergedStats.Partials += fileStat.Partials
-		mergedStats.Misses += fileStat.Misses
-		mergedStats.PatchHits += fileStat.PatchHits
-		mergedStats.PatchPartials += fileStat.PatchPartials
-		mergedStats.PatchMisses += fileStat.PatchMisses
+	stats := summarize(coverage.Files(), diffLines)
+	stats.ProcessedFiles = processed
+	return stats, nil
+}
+
+func detectBase() string {
+	vendor, err := env.Info()
+	if err != nil {
+		hlog.Debug("no CI vendor detected", "err", err)
+		return ""
 	}
-
-	mergedStats.OverallPercentage = calcPercentage(mergedStats.Hits, mergedStats.Partials, mergedStats.Misses)
-	mergedStats.PatchPercentage = calcPercentage(mergedStats.PatchHits, mergedStats.PatchPartials, mergedStats.PatchMisses)
-
-	sort.Slice(mergedStats.Files, func(i, j int) bool {
-		return mergedStats.Files[i].Percentage < mergedStats.Files[j].Percentage
-	})
-
-	return mergedStats, nil
-}
-
-// seenLine is the merged state of every coverage observation seen so
-// far for one file+line, used to adjust Hits/Partials/Misses deltas as later
-// reports merge in rather than double-counting.
-type seenLine struct {
-	lineType format.LineType
-	inPatch  bool
-}
-
-// analysisAccumulator merges per-line coverage observations from
-// potentially multiple report files into shared per-file statistics.
-type analysisAccumulator struct {
-	files map[string]*fileStats
-	lines map[string]seenLine
-}
-
-func newCoverageAnalysisAccumulator() *analysisAccumulator {
-	return &analysisAccumulator{
-		files: make(map[string]*fileStats),
-		lines: make(map[string]seenLine),
+	if base, err := vendor.Base(); err == nil && base != "" {
+		hlog.Debug("auto-detected base branch from CI", "base", base)
+		return base
 	}
+	if base, err := vendor.DefaultBranch(); err == nil && base != "" {
+		hlog.Debug("using default branch as base", "base", base)
+		return base
+	}
+	return ""
 }
 
-// parseCoverageFileInto parses one coverage report into accumulator,
-// merging per-line observations across potentially multiple report files for
-// the same file+line (e.g. a covered line in one report and uncovered in
-// another collapses to partial).
-func parseCoverageFileInto(
-	formatType string,
+// A diff failure is an error only in patch mode.
+func loadDiffLines(base, head string, patch bool) (map[string]map[uint32]bool, error) {
+	if base == "" {
+		return nil, nil
+	}
+	diffLines, err := env.ChangedLines(env.EnsureRefFetched(base), head)
+	if err != nil {
+		if patch {
+			return nil, fmt.Errorf("failed to compute patch diff: %w", err)
+		}
+		hlog.Warn("failed to get diff lines, patch coverage will not be shown", "err", err)
+		return nil, nil
+	}
+	hlog.Debug("found files with changes", "count", len(diffLines))
+	return diffLines, nil
+}
+
+func readCoverageFile(
+	coverage *format.Coverage,
+	file covfile.File,
 	reader io.Reader,
-	hintDir string,
-	tree *env.Tree,
-	diffLines map[string]map[uint32]bool,
-	patch bool,
+	paths format.RepositoryPathOptions,
 	exclusions *format.Exclusions,
-	accumulator *analysisAccumulator,
 ) (format.PathResolution, error) {
-	parser, err := format.NewParser(formatType)
+	parser, err := format.NewParser(file.Format)
 	if err != nil {
 		return format.PathResolution{}, err
 	}
-
-	lines, err := parser.Parse(reader)
-	if err != nil {
-		return format.PathResolution{}, err
+	paths.HintDirs = []string{filepath.Dir(file.Path)}
+	paths.Format = file.Format
+	resolver := format.NewRepositoryPathResolver(paths)
+	parseErr, pathErr := coverage.ReadReport(parser, reader, resolver, exclusions)
+	if parseErr != nil {
+		return resolver.PathResolution(), fmt.Errorf("failed to parse %s coverage report: %w", file.Format, parseErr)
 	}
-
-	gitRoot, rootErr := env.RepositoryRoot()
-	if rootErr != nil {
-		gitRoot = ""
-	}
-	paths := format.NewRepositoryPathResolver(format.RepositoryPathOptions{
-		Tree:     tree,
-		HintDirs: []string{hintDir},
-		GitRoot:  gitRoot,
-		Patch:    patch,
-		Format:   formatType,
-	})
-
-	var pathErrs []error
-	seenPathErrs := make(map[string]struct{})
-	for line := range lines {
-		choice, selectErr := paths.Select(line.FilePath, line.PathCandidates...)
-		if selectErr != nil {
-			if exclusions.IsAmbiguityExcluded(selectErr) {
-				continue
-			}
-			pathErrs = format.AppendPathError(pathErrs, seenPathErrs, line.FilePath, selectErr)
-			continue
-		}
-		if choice.Skip || exclusions.IsPathExcluded(choice.Path) {
-			continue
-		}
-		filePath := choice.Path
-
-		if accumulator.files[filePath] == nil {
-			accumulator.files[filePath] = &fileStats{FilePath: filePath}
-		}
-		stats := accumulator.files[filePath]
-
-		inPatch := false
-		if diffLines != nil {
-			fileLines, exists := diffLines[filePath]
-			inPatch = exists && fileLines[line.LineNumber]
-		}
-
-		key := filePath + "\x00" + strconv.FormatUint(uint64(line.LineNumber), 10)
-		if prev, ok := accumulator.lines[key]; ok {
-			merged := format.MergeLineType(prev.lineType, line.LineType)
-			adjustLineCounts(stats, prev.lineType, -1, prev.inPatch)
-			nowPatch := prev.inPatch || inPatch
-			adjustLineCounts(stats, merged, 1, nowPatch)
-			accumulator.lines[key] = seenLine{lineType: merged, inPatch: nowPatch}
-			continue
-		}
-		adjustLineCounts(stats, line.LineType, 1, inPatch)
-		accumulator.lines[key] = seenLine{lineType: line.LineType, inPatch: inPatch}
-	}
-
-	if err := parser.Err(); err != nil {
-		return paths.PathResolution(), fmt.Errorf("failed to parse %s coverage report: %w", formatType, err)
-	}
-	return paths.PathResolution(), format.JoinPathErrors(pathErrs)
+	return resolver.PathResolution(), pathErr
 }
 
-func adjustLineCounts(stats *fileStats, lineType format.LineType, delta int, inPatch bool) {
+func summarize(files map[string]map[uint32]format.LineType, diffLines map[string]map[uint32]bool) *analysisStats {
+	stats := &analysisStats{Files: make([]fileStats, 0, len(files)), HasPatchData: diffLines != nil}
+	for path, lines := range files {
+		file := fileStats{FilePath: path}
+		for line, lineType := range lines {
+			countLine(&file, lineType, diffLines[path][line])
+		}
+		file.Percentage = calcPercentage(file.Hits, file.Partials, file.Misses)
+		file.PatchPercentage = calcPercentage(file.PatchHits, file.PatchPartials, file.PatchMisses)
+		stats.Files = append(stats.Files, file)
+		stats.Hits += file.Hits
+		stats.Partials += file.Partials
+		stats.Misses += file.Misses
+		stats.PatchHits += file.PatchHits
+		stats.PatchPartials += file.PatchPartials
+		stats.PatchMisses += file.PatchMisses
+	}
+	stats.OverallPercentage = calcPercentage(stats.Hits, stats.Partials, stats.Misses)
+	stats.PatchPercentage = calcPercentage(stats.PatchHits, stats.PatchPartials, stats.PatchMisses)
+
+	slices.SortFunc(stats.Files, func(a, b fileStats) int {
+		return cmp.Or(cmp.Compare(a.Percentage, b.Percentage), strings.Compare(a.FilePath, b.FilePath))
+	})
+	return stats
+}
+
+func countLine(stats *fileStats, lineType format.LineType, inPatch bool) {
 	switch lineType {
 	case format.LineCovered:
-		stats.Hits += delta
+		stats.Hits++
 		if inPatch {
-			stats.PatchHits += delta
+			stats.PatchHits++
 		}
 	case format.LinePartial:
-		stats.Partials += delta
+		stats.Partials++
 		if inPatch {
-			stats.PatchPartials += delta
+			stats.PatchPartials++
 		}
 	default:
-		stats.Misses += delta
+		stats.Misses++
 		if inPatch {
-			stats.PatchMisses += delta
+			stats.PatchMisses++
 		}
 	}
 }

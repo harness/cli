@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
+	covfile "github.com/harness/cli/v3/modules/ci/coverage/file"
 	"github.com/harness/cli/v3/modules/ci/coverage/format"
 	"github.com/harness/cli/v3/pkg/console"
 )
@@ -64,64 +65,70 @@ func TestCoverageGetPercentageColor(t *testing.T) {
 	}
 }
 
-func TestCoverageAdjustLineCounts(t *testing.T) {
-	stats := &fileStats{}
-
-	adjustLineCounts(stats, format.LineCovered, 1, true)
-	if stats.Hits != 1 || stats.PatchHits != 1 {
-		t.Fatalf("after covered+patch: %+v, want Hits=1 PatchHits=1", stats)
+func TestCoverageSummarize(t *testing.T) {
+	files := map[string]map[uint32]format.LineType{
+		"a.go": {1: format.LineCovered, 2: format.LinePartial, 3: format.LineUncovered},
+		"b.go": {1: format.LineCovered},
 	}
+	diffLines := map[string]map[uint32]bool{"a.go": {1: true, 3: true}}
 
-	adjustLineCounts(stats, format.LinePartial, 1, false)
-	if stats.Partials != 1 || stats.PatchPartials != 0 {
-		t.Fatalf("after partial, no patch: %+v, want Partials=1 PatchPartials=0", stats)
+	stats := summarize(files, diffLines)
+	if stats.Hits != 2 || stats.Partials != 1 || stats.Misses != 1 {
+		t.Errorf("totals = hits:%d partials:%d misses:%d, want 2/1/1", stats.Hits, stats.Partials, stats.Misses)
 	}
-
-	adjustLineCounts(stats, format.LineUncovered, 1, true)
-	if stats.Misses != 1 || stats.PatchMisses != 1 {
-		t.Fatalf("after uncovered+patch: %+v, want Misses=1 PatchMisses=1", stats)
+	if !stats.HasPatchData || stats.PatchHits != 1 || stats.PatchPartials != 0 || stats.PatchMisses != 1 {
+		t.Errorf("patch totals = %+v, want hits:1 partials:0 misses:1", stats)
 	}
-
-	// Decrementing (the merge-rebalance path) must undo exactly what was added.
-	adjustLineCounts(stats, format.LineCovered, -1, true)
-	if stats.Hits != 0 || stats.PatchHits != 0 {
-		t.Fatalf("after decrementing covered+patch: %+v, want Hits=0 PatchHits=0", stats)
+	if len(stats.Files) != 2 || stats.Files[0].FilePath != "a.go" || stats.Files[1].FilePath != "b.go" {
+		t.Fatalf("files = %+v, want a.go then b.go, lowest coverage first", stats.Files)
+	}
+	if got := stats.Files[0]; got.PatchPercentage != 50 {
+		t.Errorf("a.go patch percentage = %v, want 50", got.PatchPercentage)
 	}
 }
 
-func TestCoverageParseCoverageFileInto_MergesSameLineAcrossReports(t *testing.T) {
-	accumulator := newCoverageAnalysisAccumulator()
-	tree := env.NewTree([]string{"src/service.ts"})
+func TestCoverageCountLine(t *testing.T) {
+	tests := []struct {
+		name     string
+		lineType format.LineType
+		inPatch  bool
+		want     fileStats
+	}{
+		{"covered in patch", format.LineCovered, true, fileStats{Hits: 1, PatchHits: 1}},
+		{"partial outside patch", format.LinePartial, false, fileStats{Partials: 1}},
+		{"uncovered in patch", format.LineUncovered, true, fileStats{Misses: 1, PatchMisses: 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got fileStats
+			countLine(&got, tt.lineType, tt.inPatch)
+			if got != tt.want {
+				t.Errorf("countLine() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCoverageReadCoverageFile_MergesSameLineAcrossReports(t *testing.T) {
+	coverage := format.NewCoverage()
+	paths := format.RepositoryPathOptions{Tree: env.NewTree([]string{"src/service.ts"})}
 	reports := []string{
 		"TN:\nSF:src/service.ts\nDA:10,1\nend_of_record\n",
 		"TN:\nSF:src/service.ts\nDA:10,0\nend_of_record\n",
 	}
 	for _, report := range reports {
-		_, err := parseCoverageFileInto(
-			format.FormatLCOV,
-			strings.NewReader(report),
-			".",
-			tree,
-			nil,
-			false,
-			nil,
-			accumulator,
-		)
+		_, err := readCoverageFile(coverage, lcovFile, strings.NewReader(report), paths, nil)
 		if err != nil {
-			t.Fatalf("parseCoverageFileInto() error = %v", err)
+			t.Fatalf("readCoverageFile() error = %v", err)
 		}
 	}
 
-	stats := accumulator.files["src/service.ts"]
-	if stats == nil {
-		t.Fatal("missing merged file statistics")
-	}
-	if stats.Hits != 0 || stats.Partials != 1 || stats.Misses != 0 {
-		t.Fatalf("merged stats = hits:%d partials:%d misses:%d, want 0/1/0", stats.Hits, stats.Partials, stats.Misses)
+	if got := coverage.Files()["src/service.ts"][10]; got != format.LinePartial {
+		t.Fatalf("line 10 = %v, want partial", got)
 	}
 }
 
-func TestCoverageParseCoverageFileInto_PatchAmbiguousPath(t *testing.T) {
+func TestCoverageReadCoverageFile_PatchAmbiguousPath(t *testing.T) {
 	tests := []struct {
 		name     string
 		excludes []string
@@ -137,27 +144,44 @@ func TestCoverageParseCoverageFileInto_PatchAmbiguousPath(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CompileCLIExcludePatterns() error = %v", err)
 			}
-			accumulator := newCoverageAnalysisAccumulator()
-			tree := env.NewTree([]string{"genA/src/service.ts", "genB/src/service.ts"})
-			_, err = parseCoverageFileInto(
-				format.FormatLCOV,
-				strings.NewReader("TN:\nSF:src/service.ts\nDA:10,1\nend_of_record\n"),
-				".",
-				tree,
-				nil,
-				true,
-				format.NewExclusions(compiled),
-				accumulator,
-			)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("parseCoverageFileInto() error = %v, wantErr %v", err, tt.wantErr)
+			coverage := format.NewCoverage()
+			paths := format.RepositoryPathOptions{
+				Tree:  env.NewTree([]string{"genA/src/service.ts", "genB/src/service.ts"}),
+				Patch: true,
 			}
-			if len(accumulator.files) != 0 {
-				t.Fatalf("files = %v, want none", accumulator.files)
+			_, err = readCoverageFile(coverage, lcovFile,
+				strings.NewReader("TN:\nSF:src/service.ts\nDA:10,1\nend_of_record\n"),
+				paths, format.NewExclusions(compiled))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("readCoverageFile() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if files := coverage.Files(); len(files) != 0 {
+				t.Fatalf("files = %v, want none", files)
 			}
 		})
 	}
 }
+
+func TestCoverageReadCoverageFile_ParseErrors(t *testing.T) {
+	tests := []struct {
+		name, format, report, want string
+	}{
+		{"go bad mode line", format.FormatGo, "nope\n", "failed to parse go coverage report: bad mode line"},
+		{"ti invalid JSON", format.FormatTIRunner, "not json", "failed to parse ti-runner coverage report"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file := covfile.File{Path: "report", Format: tt.format}
+			_, err := readCoverageFile(format.NewCoverage(), file, strings.NewReader(tt.report),
+				format.RepositoryPathOptions{}, nil)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("readCoverageFile() error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+var lcovFile = covfile.File{Path: "lcov.info", Format: format.FormatLCOV}
 
 func TestCoveragePadRight(t *testing.T) {
 	tests := []struct {
@@ -330,5 +354,58 @@ func TestCoverageAnalyze_MergesAcrossMultipleFiles(t *testing.T) {
 	}
 	if len(stats.ProcessedFiles) != 2 {
 		t.Fatalf("stats.ProcessedFiles = %+v, want 2 processed files", stats.ProcessedFiles)
+	}
+}
+
+func TestCoverageAnalyze_CountsTIRunnerAtFileLevel(t *testing.T) {
+	dir := t.TempDir()
+	tiFile := filepath.Join(dir, "coverage_tiRunner.json")
+	// Two tests hit different lines of one file; analyze counts each line once.
+	report := `{"tests":[
+		{"test":"a","coverage_key":"k1","coverage":{"files":{"zzz_test_fixture_ti.py":
+			{"line_numbers":[1,2],"covered_line_numbers":[1]}}}},
+		{"test":"b","coverage_key":"k2","coverage":{"files":{"zzz_test_fixture_ti.py":
+			{"line_numbers":[1,2,3],"covered_line_numbers":[2]}}}}]}`
+	if err := os.WriteFile(tiFile, []byte(report), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	stats, err := analyze([]string{tiFile}, nil, false, "", "")
+	if err != nil {
+		t.Fatalf("analyze() error = %v", err)
+	}
+	if len(stats.Files) != 1 {
+		t.Fatalf("stats.Files = %+v, want one file", stats.Files)
+	}
+	if got := stats.Files[0]; got.Hits != 2 || got.Partials != 0 || got.Misses != 1 {
+		t.Fatalf("file stats = %+v, want hits:2 partials:0 misses:1", got)
+	}
+}
+
+// TI and LCOV rows are different units, so a line either one hit is hit.
+func TestCoverageAnalyze_MergesTIRunnerWithLCOV(t *testing.T) {
+	dir := t.TempDir()
+	lcovFile := filepath.Join(dir, "a_lcov.info")
+	lcov := "SF:zzz_test_fixture_mixed.py\nDA:1,0\nDA:2,1\nDA:3,0\nend_of_record\n"
+	if err := os.WriteFile(lcovFile, []byte(lcov), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	tiFile := filepath.Join(dir, "coverage_tiRunner.json")
+	report := `{"tests":[{"test":"a","coverage_key":"k1","coverage":{"files":{
+		"zzz_test_fixture_mixed.py":{"line_numbers":[1,2,3],"covered_line_numbers":[1]},
+		"zzz_test_fixture_empty.py":{"line_numbers":[],"covered_line_numbers":[]}}}}]}`
+	if err := os.WriteFile(tiFile, []byte(report), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	stats, err := analyze([]string{lcovFile, tiFile}, nil, false, "", "")
+	if err != nil {
+		t.Fatalf("analyze() error = %v", err)
+	}
+	if len(stats.Files) != 1 || stats.Files[0].FilePath != "zzz_test_fixture_mixed.py" {
+		t.Fatalf("stats.Files = %+v, want only zzz_test_fixture_mixed.py", stats.Files)
+	}
+	if got := stats.Files[0]; got.Hits != 2 || got.Partials != 0 || got.Misses != 1 {
+		t.Fatalf("file stats = %+v, want hits:2 partials:0 misses:1", got)
 	}
 }

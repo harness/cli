@@ -82,7 +82,7 @@ func TestCoverageWriteTIRunner_PatchDoesNotNarrowPayload(t *testing.T) {
 
 	enc, got, err := writeTI(t, tiBitmapReportJSON,
 		WithPatch(true),
-		WithDiff("HEAD", "HEAD"),
+		WithChangedLines(map[string]map[uint32]bool{}),
 		WithPathResolver(env.NewTree([]string{"src/calculator.py", "vendor/lib.py"})),
 	)
 	if err != nil {
@@ -105,9 +105,11 @@ func TestCoverageWriteTIRunner_PatchDoesNotNarrowPayload(t *testing.T) {
 
 func TestCoverageWriteTIRunner_PatchFailsWithoutDiff(t *testing.T) {
 	_, _, err := writeTI(t, tiBitmapReportJSON,
-		WithPatch(true), WithDiff("not-a-real-base", "not-a-real-head"))
-	if err == nil {
-		t.Fatal("want an error when --patch has no resolvable diff")
+		WithPatch(true),
+		WithPathResolver(env.NewTree([]string{"src/calculator.py", "vendor/lib.py"})),
+	)
+	if err == nil || !strings.Contains(err.Error(), "patch coverage requires a diff base") {
+		t.Fatalf("err = %v, want a missing diff base error", err)
 	}
 }
 
@@ -125,7 +127,7 @@ func TestCoverageWriteTIRunner_PatchAcceptsEmptyChangedLines(t *testing.T) {
 func TestCoverageWriteTIRunner_PatchFailsForUnresolvedPath(t *testing.T) {
 	_, _, err := writeTI(t, tiBitmapReportJSON,
 		WithPatch(true),
-		WithDiff("HEAD", "HEAD"),
+		WithChangedLines(map[string]map[uint32]bool{}),
 		WithPathResolver(env.NewTree([]string{"different/file.py"})),
 	)
 	if err == nil || !strings.Contains(err.Error(), "was not found in the repository") {
@@ -203,26 +205,24 @@ func TestCoverageBuildDiffByFile(t *testing.T) {
 	}
 }
 
-func TestCoverageResolveUnitRepositoryPaths(t *testing.T) {
-	records := []UnitCoverageRecord{
-		{FilePath: "vendor/generated.go"},
-		{FilePath: ""},
-		{FilePath: "src/calculator.go"},
+func TestCoverageRead_DropsExcludedPaths(t *testing.T) {
+	lines := []LineRecord{
+		{FilePath: "vendor/generated.go", LineNumber: 1, LineType: LineCovered},
+		{FilePath: "src/calculator.go", LineNumber: 1, LineType: LineCovered},
 	}
 	patterns, err := compileExcludePatterns([]string{"vendor/**"})
 	if err != nil {
 		t.Fatalf("compileExcludePatterns: %v", err)
 	}
 
-	got, _, err := resolveUnitRepositoryPaths(records, RepositoryPathOptions{}, NewExclusions(patterns))
-	if err != nil {
-		t.Fatalf("resolveUnitRepositoryPaths: %v", err)
+	coverage := NewCoverage()
+	paths := NewRepositoryPathResolver(RepositoryPathOptions{})
+	if err := coverage.Read(slices.Values(lines), paths, NewExclusions(patterns)); err != nil {
+		t.Fatalf("Read() error = %v", err)
 	}
-	if len(got) != 1 || got[0].FilePath != "src/calculator.go" {
-		t.Fatalf("got %v, want only src/calculator.go", got)
-	}
-	if records[0].FilePath != "vendor/generated.go" || records[2].FilePath != "src/calculator.go" {
-		t.Errorf("input was mutated: %v", records)
+	got := coverage.Files()
+	if len(got) != 1 || got["src/calculator.go"] == nil {
+		t.Fatalf("files = %v, want only src/calculator.go", got)
 	}
 }
 

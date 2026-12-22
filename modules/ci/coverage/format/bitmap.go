@@ -11,67 +11,8 @@ import (
 	"github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/compress/snappy"
 
-	"github.com/harness/cli/v3/modules/ci/coverage/env"
 	"github.com/harness/cli/v3/pkg/hlog"
 )
-
-// writeParquetBitmap encodes TI Runner coverage as parquet-bitmap.
-func writeParquetBitmap(
-	repoRef string,
-	r io.Reader,
-	w io.Writer,
-	options *writeOptions,
-) (EncodeResult, error) {
-	report, err := parseTIReport(repoRef, r, options.pathResolver)
-	if err != nil {
-		return EncodeResult{}, err
-	}
-
-	exclusions, err := options.exclusions()
-	if err != nil {
-		return EncodeResult{}, err
-	}
-
-	gitRoot, rootErr := env.RepositoryRoot()
-	if rootErr != nil {
-		gitRoot = ""
-	}
-	// Bitmap rows stay full-file, but their paths must still join diff_by_file.
-	// In patch mode an unresolved path is therefore fatal.
-	records, pathResolution, err := resolveUnitRepositoryPaths(report.Records, RepositoryPathOptions{
-		Tree:     options.pathResolver,
-		HintDirs: options.hintDirs,
-		GitRoot:  gitRoot,
-		Patch:    options.patch,
-	}, exclusions)
-	if err != nil {
-		return EncodeResult{Paths: pathResolution}, err
-	}
-
-	ranKeys := distinctUnitKeys(records)
-
-	diff, err := loadWriteDiff(options)
-	if err != nil {
-		return EncodeResult{Paths: pathResolution}, err
-	}
-
-	// Covers every changed file whether or not a test ran for it, which is
-	// what makes patch coverage correct for TI-skipped files.
-	diffByFile := buildDiffByFile(diff, exclusions)
-
-	if err := writeUnitCoverageRecords(w, records); err != nil {
-		return EncodeResult{Paths: pathResolution}, err
-	}
-
-	skippedKeys := reconcileSkippedKeys(ranKeys, report.SkippedCoverageKeys)
-
-	hlog.Debug("encoded parquet-bitmap coverage",
-		"records", len(records), "skipped_keys", len(skippedKeys), "diff_files", len(diffByFile))
-
-	encoded := parquetBitmapEncode(skippedKeys, diffByFile)
-	encoded.Paths = pathResolution
-	return encoded, nil
-}
 
 func buildDiffByFile(diff *changedLineIndex, exclusions *Exclusions) map[string][]uint32 {
 	if diff == nil || len(diff.lines) == 0 {
@@ -106,6 +47,13 @@ func buildDiffByFile(diff *changedLineIndex, exclusions *Exclusions) map[string]
 		return nil
 	}
 	return result
+}
+
+func skippedCoverageKeys(parser Parser) []string {
+	if reporter, ok := parser.(skippedKeyReporter); ok {
+		return reporter.SkippedCoverageKeys()
+	}
+	return nil
 }
 
 func distinctUnitKeys(records []UnitCoverageRecord) []string {
@@ -152,42 +100,6 @@ func reconcileSkippedKeys(ranKeys []string, skippedKeys []string) []string {
 	}
 	sort.Strings(reconciled)
 	return reconciled
-}
-
-// resolveUnitRepositoryPaths rewrites TI file paths to repository-relative
-// paths and drops records that are excluded or resolve to nothing.
-func resolveUnitRepositoryPaths(
-	records []UnitCoverageRecord,
-	opts RepositoryPathOptions,
-	exclusions *Exclusions,
-) (kept []UnitCoverageRecord, resolution PathResolution, err error) {
-	if len(records) == 0 {
-		return records, PathResolution{}, nil
-	}
-	paths := NewRepositoryPathResolver(opts)
-	defer func() { resolution = paths.PathResolution() }()
-	kept = make([]UnitCoverageRecord, 0, len(records))
-	var pathErrs []error
-	seenPathErrs := make(map[string]struct{})
-	for _, record := range records {
-		choice, err := paths.Select(record.FilePath)
-		if err != nil {
-			if exclusions.IsAmbiguityExcluded(err) {
-				continue
-			}
-			pathErrs = AppendPathError(pathErrs, seenPathErrs, record.FilePath, err)
-			continue
-		}
-		if choice.Skip || exclusions.IsPathExcluded(choice.Path) {
-			continue
-		}
-		record.FilePath = choice.Path
-		kept = append(kept, record)
-	}
-	if err = JoinPathErrors(pathErrs); err != nil {
-		return nil, PathResolution{}, err
-	}
-	return kept, PathResolution{}, nil
 }
 
 // writeUnitCoverageRecords writes zero records as a schema-only file, which

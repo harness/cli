@@ -52,9 +52,26 @@ example.com/pkg/file.go:7.14,9.2 1 0
 }
 
 func TestCoverageGotxtParser_Parse_InvalidInput(t *testing.T) {
-	p := newGotxtParser()
-	if _, err := p.Parse(strings.NewReader("not a coverage profile")); err == nil {
-		t.Fatal("Parse() error = nil, want error")
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{"not a profile", "not a coverage profile"},
+		{"line zero", "mode: set\nf.go:0.1,2.2 1 1"},
+		{"end before start", "mode: set\nf.go:5.1,3.2 1 1"},
+		{"end past uint32", "mode: set\nf.go:1.1,4294967296.2 1 1"},
+		{"span too long", "mode: set\nf.go:1.1,1048577.2 1 1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			records, err := collectGotxt(t, tc.input)
+			if err == nil {
+				t.Fatal("Err() = nil, want error")
+			}
+			if len(records) != 0 {
+				t.Fatalf("records = %+v, want none", records)
+			}
+		})
 	}
 }
 
@@ -98,15 +115,16 @@ example.com/pkg/file.go:3.14,5.2 1 3
 
 func collectGotxt(t *testing.T, input string) ([]LineRecord, error) {
 	t.Helper()
-	seq, err := newGotxtParser().Parse(strings.NewReader(input))
+	p := newGotxtParser()
+	seq, err := p.Parse(strings.NewReader(input))
 	if err != nil {
-		return nil, err
+		t.Fatalf("Parse() error = %v, want nil", err)
 	}
 	var records []LineRecord
 	for r := range seq {
 		records = append(records, r)
 	}
-	return records, nil
+	return records, p.Err()
 }
 
 func TestCoverageGotxtParser_SameStartDifferentEndIsAccepted(t *testing.T) {
@@ -135,7 +153,7 @@ func TestCoverageGotxtParser_StrictInput(t *testing.T) {
 	}
 	for name, input := range tests {
 		if _, err := collectGotxt(t, input); err == nil {
-			t.Errorf("%s: Parse() error = nil, want error", name)
+			t.Errorf("%s: Err() = nil, want error", name)
 		}
 	}
 }

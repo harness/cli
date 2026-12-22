@@ -119,8 +119,9 @@ func (c *RepositoryPathResolver) resolvePath(raw string, stopOnManifestMiss bool
 		c.noteExact()
 		return resolution.Path, nil
 	case env.PathResolutionUnique:
-		// A bare basename can unique-match the wrong file in a monorepo.
-		if !strings.Contains(normalized, "/") {
+		// A bare basename can unique-match the wrong file in a monorepo. TI
+		// agents can report a bare file name, so TI accepts the match.
+		if !strings.Contains(normalized, "/") && c.opts.Format != FormatTIRunner {
 			if c.opts.Patch {
 				return "", fmt.Errorf(
 					"patch coverage path %q matched %q by basename only; refusing unique-suffix match",

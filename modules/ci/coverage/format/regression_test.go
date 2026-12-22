@@ -125,6 +125,10 @@ func TestCoverageRegression(t *testing.T) {
 	}
 	repo, baseSHA := newRegressionRepo(t)
 	t.Chdir(repo)
+	changed, err := env.ChangedLines(baseSHA, "HEAD")
+	if err != nil {
+		t.Fatalf("changed lines: %v", err)
+	}
 
 	for _, sample := range regressionSamples {
 		t.Run(sample.file, func(t *testing.T) {
@@ -135,7 +139,7 @@ func TestCoverageRegression(t *testing.T) {
 			got := make(map[string]regressionSnapshot, len(regressionModes))
 			for _, mode := range regressionModes {
 				opts := []WriteOption{
-					WithDiff(baseSHA, "HEAD"),
+					WithChangedLines(changed),
 					WithHintDirs(repo),
 					WithPathResolver(env.NewLazyTreeFromGit()),
 					WithPatch(mode.patch),

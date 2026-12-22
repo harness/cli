@@ -8,18 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
-
-	"github.com/harness/cli/v3/modules/ci/coverage/env"
-	"github.com/harness/cli/v3/pkg/hlog"
+	"iter"
+	"maps"
+	"slices"
 )
 
 var errMissingCoverageKey = errors.New("test entry has no coverage_key")
-
-type tiResult struct {
-	Records             []UnitCoverageRecord
-	SkippedCoverageKeys []string
-}
 
 type tiReport struct {
 	Tests               []tiTest `json:"tests"`
@@ -60,144 +54,73 @@ func (t *tiTest) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// parseTIReport folds a TI Runner report into one record per (coverage key,
-// source file). resolver may be nil, in which case report paths are kept.
-func parseTIReport(repoRef string, r io.Reader, resolver *env.Tree) (tiResult, error) {
-	var rep tiReport
-	if err := json.NewDecoder(r).Decode(&rep); err != nil {
-		return tiResult{}, fmt.Errorf("failed to decode TI coverage report: %w", err)
+type tiParser struct {
+	skippedKeys []string
+	err         error
+}
+
+func newTIParser() *tiParser {
+	return &tiParser{}
+}
+
+func (p *tiParser) Err() error { return p.err }
+
+func (p *tiParser) SkippedCoverageKeys() []string { return p.skippedKeys }
+
+func (p *tiParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
+	p.err, p.skippedKeys = nil, nil
+	var report tiReport
+	if err := json.NewDecoder(reader).Decode(&report); err != nil {
+		p.err = fmt.Errorf("failed to decode TI coverage report: %w", err)
+		return func(func(LineRecord) bool) {}, nil
 	}
-	return tiResult{
-		Records:             aggregateTITests(repoRef, rep.Tests, resolver),
-		SkippedCoverageKeys: rep.SkippedCoverageKeys,
+	p.skippedKeys = report.SkippedCoverageKeys
+
+	return func(yield func(LineRecord) bool) {
+		for _, test := range report.Tests {
+			if !yieldTITest(test, yield) {
+				return
+			}
+		}
 	}, nil
 }
 
-type tiUnitFile struct {
-	key  string
-	file string
-}
-
-type tiUnitFileLines struct {
-	hit        map[uint32]struct{}
-	executable map[uint32]struct{}
-}
-
-func addTILines(dst map[uint32]struct{}, lines []uint32) {
-	for _, line := range lines {
-		dst[line] = struct{}{}
-	}
-}
-
-func sortedTILines(set map[uint32]struct{}) []uint32 {
-	if len(set) == 0 {
-		return nil
-	}
-	out := make([]uint32, 0, len(set))
-	for line := range set {
-		out = append(out, line)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
-}
-
-// tiPathCanonicalizer maps report paths onto repository-relative paths before
-// aggregation, so two spellings of one file merge into a single record.
-type tiPathCanonicalizer struct {
-	resolver   *env.Tree
-	cache      map[string]string
-	resolved   int
-	unresolved int
-}
-
-func newTIPathCanonicalizer(resolver *env.Tree) *tiPathCanonicalizer {
-	return &tiPathCanonicalizer{resolver: resolver, cache: make(map[string]string)}
-}
-
-// canonical returns filePath unchanged when it cannot be placed: an approximate
-// path still carries its coverage, whereas dropping it would understate it.
-func (c *tiPathCanonicalizer) canonical(filePath string) string {
-	if !c.resolver.Available() {
-		return filePath
-	}
-	if cached, ok := c.cache[filePath]; ok {
-		return cached
-	}
-
-	result := c.resolver.ResolveExact(filePath)
-	if result == "" {
-		result = c.resolver.Resolve(filePath)
-	}
-	if result == "" {
-		result = filePath
-		c.unresolved++
-		hlog.Debug("ti path unresolved, keeping report path", "path", filePath)
-	} else {
-		c.resolved++
-	}
-
-	c.cache[filePath] = result
-	return result
-}
-
-func (c *tiPathCanonicalizer) logSummary() {
-	if !c.resolver.Available() || c.resolved+c.unresolved == 0 {
-		return
-	}
-	if c.unresolved > 0 {
-		hlog.Warn("ti path resolution has unresolved paths; run with debug logging to list them",
-			"resolved", c.resolved, "unresolved", c.unresolved)
-		return
-	}
-	hlog.Debug("ti path resolution", "resolved", c.resolved, "unresolved", 0)
-}
-
-// aggregateTITests fills only HitLines and ExecutableLines; TI does not send
-// partial coverage. A covered line is always executable.
-func aggregateTITests(repoRef string, tests []tiTest, resolver *env.Tree) []UnitCoverageRecord {
-	merged := make(map[tiUnitFile]*tiUnitFileLines)
-	paths := newTIPathCanonicalizer(resolver)
-	for _, t := range tests {
-		for filePath, coverage := range t.Files {
-			id := tiUnitFile{key: t.Key, file: paths.canonical(filePath)}
-			lines, ok := merged[id]
-			if !ok {
-				lines = &tiUnitFileLines{
-					hit:        make(map[uint32]struct{}),
-					executable: make(map[uint32]struct{}),
-				}
-				merged[id] = lines
-			}
-			addTILines(lines.hit, coverage.CoveredLineNumbers)
-			addTILines(lines.executable, coverage.LineNumbers)
-			addTILines(lines.executable, coverage.CoveredLineNumbers)
+// Files go in path order so path errors are reported in a stable order.
+func yieldTITest(test tiTest, yield func(LineRecord) bool) bool {
+	for _, path := range slices.Sorted(maps.Keys(test.Files)) {
+		if !yieldTIFile(test.Key, path, test.Files[path], yield) {
+			return false
 		}
 	}
+	return true
+}
 
-	paths.logSummary()
-
-	ids := make([]tiUnitFile, 0, len(merged))
-	for id := range merged {
-		ids = append(ids, id)
+// A covered line is executable even when line_numbers omits it. A file with
+// no lines yields a FileOnly record, so the test still counts as ran.
+func yieldTIFile(key, path string, coverage tiFileCoverage, yield func(LineRecord) bool) bool {
+	if len(coverage.LineNumbers) == 0 && len(coverage.CoveredLineNumbers) == 0 {
+		return yield(LineRecord{UnitKey: key, FilePath: path, FileOnly: true})
 	}
-	// Sorted so a given report always produces byte-identical parquet.
-	sort.Slice(ids, func(i, j int) bool {
-		if ids[i].key != ids[j].key {
-			return ids[i].key < ids[j].key
+	covered := make(map[uint32]bool, len(coverage.CoveredLineNumbers))
+	for _, line := range coverage.CoveredLineNumbers {
+		covered[line] = true
+	}
+	record := LineRecord{UnitKey: key, FilePath: path, LineType: LineUncovered}
+	for _, line := range coverage.LineNumbers {
+		if covered[line] {
+			continue
 		}
-		return ids[i].file < ids[j].file
-	})
-
-	records := make([]UnitCoverageRecord, 0, len(ids))
-	for _, id := range ids {
-		lines := merged[id]
-		records = append(records, UnitCoverageRecord{
-			RepoRef:         repoRef,
-			UnitKey:         id.key,
-			FilePath:        id.file,
-			HitLines:        sortedTILines(lines.hit),
-			ExecutableLines: sortedTILines(lines.executable),
-		})
+		record.LineNumber = line
+		if !yield(record) {
+			return false
+		}
 	}
-	return records
+	record.LineType = LineCovered
+	for _, line := range coverage.CoveredLineNumbers {
+		record.LineNumber = line
+		if !yield(record) {
+			return false
+		}
+	}
+	return true
 }

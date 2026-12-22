@@ -5,9 +5,9 @@ package format
 
 import (
 	"bytes"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"encoding/json"
+	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -29,8 +29,8 @@ func TestCoverageMergeLineType(t *testing.T) {
 		{LineCovered, LinePartial, LinePartial},
 	}
 	for _, tt := range tests {
-		if got := MergeLineType(tt.left, tt.right); got != tt.want {
-			t.Errorf("MergeLineType(%v, %v) = %v, want %v", tt.left, tt.right, got, tt.want)
+		if got := mergeLineType(tt.left, tt.right); got != tt.want {
+			t.Errorf("mergeLineType(%v, %v) = %v, want %v", tt.left, tt.right, got, tt.want)
 		}
 	}
 }
@@ -87,7 +87,7 @@ func TestCoverageWriteLineBitmap_RoundTrip(t *testing.T) {
 	}})
 }
 
-func TestCoverageLineUnitRecords(t *testing.T) {
+func TestCoverageUnitRecords(t *testing.T) {
 	tests := []struct {
 		name  string
 		lines []LineRecord
@@ -120,7 +120,12 @@ func TestCoverageLineUnitRecords(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertUnitRecords(t, lineUnitRecords("r", tt.lines), tt.want)
+			coverage := NewCoverage()
+			paths := NewRepositoryPathResolver(RepositoryPathOptions{})
+			if err := coverage.Read(slices.Values(tt.lines), paths, NewExclusions(nil)); err != nil {
+				t.Fatalf("Read() error = %v", err)
+			}
+			assertUnitRecords(t, coverage.unitRecords("r"), tt.want)
 		})
 	}
 }
@@ -204,64 +209,6 @@ pkg/excluded.go:1.1,1.10 1 1
 	}
 }
 
-func TestCoverageWrite_WithDiffReportsChangedLines(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
-	}
-	dir := t.TempDir()
-	run := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
-		)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-
-	run("init", "-b", "main")
-	if err := os.WriteFile(filepath.Join(dir, "foo.go"), []byte("package foo\n\nfunc A() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "foo.go")
-	run("commit", "-m", "base")
-
-	cmd := exec.Command("git", "rev-parse", "HEAD")
-	cmd.Dir = dir
-	baseSHA, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "foo.go"), []byte("package foo\n\nfunc A() {}\n\nfunc B() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "foo.go")
-	run("commit", "-m", "add B")
-	t.Chdir(dir)
-
-	report := `mode: set
-foo.go:3.1,3.10 1 1
-foo.go:5.1,5.10 1 1
-`
-	result, records := writeLines(t, FormatGo, report, WithDiff(string(trimNewline(baseSHA)), "HEAD"))
-	assertUnitRecords(t, records, []UnitCoverageRecord{{
-		RepoRef:         "repo-ref",
-		FilePath:        "foo.go",
-		HitLines:        []uint32{3, 5},
-		ExecutableLines: []uint32{3, 5},
-	}})
-	changed := result.DiffByFile["foo.go"]
-	if slices.Contains(changed, 3) {
-		t.Errorf("DiffByFile[foo.go] = %v, want no line 3 (unchanged line)", changed)
-	}
-	if !slices.Contains(changed, 5) {
-		t.Errorf("DiffByFile[foo.go] = %v, want line 5 (introduced by the head commit)", changed)
-	}
-}
-
 func TestCoverageWrite_WithChangedLines(t *testing.T) {
 	changed := map[string]map[uint32]bool{"example.com/pkg/file.go": {4: true}}
 	tests := []struct {
@@ -272,11 +219,6 @@ func TestCoverageWrite_WithChangedLines(t *testing.T) {
 		{
 			name: "reports the given lines",
 			opts: []WriteOption{WithChangedLines(changed)},
-			want: map[string][]uint32{"example.com/pkg/file.go": {4}},
-		},
-		{
-			name: "takes precedence over WithDiff",
-			opts: []WriteOption{WithChangedLines(changed), WithDiff("not-a-real-base", "HEAD")},
 			want: map[string][]uint32{"example.com/pkg/file.go": {4}},
 		},
 		{
@@ -295,9 +237,52 @@ func TestCoverageWrite_WithChangedLines(t *testing.T) {
 	}
 }
 
-func trimNewline(b []byte) []byte {
-	for len(b) > 0 && (b[len(b)-1] == '\n' || b[len(b)-1] == '\r') {
-		b = b[:len(b)-1]
+func largeTIReport(tb testing.TB, tests, files, lines int) []byte {
+	tb.Helper()
+	type file struct {
+		LineNumbers        []uint32 `json:"line_numbers"`
+		CoveredLineNumbers []uint32 `json:"covered_line_numbers"`
 	}
-	return b
+	type test struct {
+		Test        string `json:"test"`
+		CoverageKey string `json:"coverage_key"`
+		Coverage    struct {
+			Files map[string]file `json:"files"`
+		} `json:"coverage"`
+	}
+	report := struct {
+		Tests []test `json:"tests"`
+	}{}
+	for t := range tests {
+		entry := test{Test: fmt.Sprintf("pkg/test_%d.py::test", t), CoverageKey: fmt.Sprintf("key-%d", t)}
+		entry.Coverage.Files = make(map[string]file, files)
+		for f := range files {
+			var cov file
+			for l := range lines {
+				line := uint32(l + 1)
+				cov.LineNumbers = append(cov.LineNumbers, line)
+				if (l+t+f)%5 < 2 {
+					cov.CoveredLineNumbers = append(cov.CoveredLineNumbers, line)
+				}
+			}
+			entry.Coverage.Files[fmt.Sprintf("src/mod_%d/file_%d.py", (t+f)%40, f)] = cov
+		}
+		report.Tests = append(report.Tests, entry)
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return data
+}
+
+func BenchmarkWriteTIReport(b *testing.B) {
+	report := largeTIReport(b, 2000, 30, 60)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := Write("owner/repo", FormatTIRunner, bytes.NewReader(report), io.Discard); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

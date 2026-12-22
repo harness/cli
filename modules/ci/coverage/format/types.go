@@ -19,18 +19,19 @@ const (
 	LineCovered
 )
 
-// LineRecord is one row of per-line coverage emitted by a Parser. Its parquet
-// tags are the old line upload schema, which Write no longer emits. Write does
-// not set Diff; the changed lines go to the server as EncodeResult.DiffByFile.
+// LineRecord is one line of coverage emitted by a Parser.
 type LineRecord struct {
-	RepoRef    string   `parquet:"repo_ref,dict"`
-	FilePath   string   `parquet:"file_path,dict"`
-	LineNumber uint32   `parquet:"line_number"`
-	LineType   LineType `parquet:"line_type,rle"`
-	Diff       bool     `parquet:"diff"`
+	// UnitKey is the TI test's coverage key, empty for other formats. An empty
+	// key selects the file-row merge, so a per-test parser must reject one.
+	UnitKey    string
+	FilePath   string
+	LineNumber uint32
+	LineType   LineType
+	// FileOnly marks a listed file with no lines; it still gets an empty row.
+	FileOnly bool
 	// PathCandidates are exact repository paths the parser can infer (e.g. a
 	// JaCoCo module plus source root). Not every parser populates this.
-	PathCandidates []string `parquet:"-"`
+	PathCandidates []string
 }
 
 // UnitCoverageRecord is one row of coverage for one source file: per test
@@ -46,10 +47,17 @@ type UnitCoverageRecord struct {
 	ExecutableLines []uint32 `parquet:"executable_lines,list"`
 }
 
-// Parser decodes one coverage report dialect into lineRecords.
+// Parser reads one report; use a new Parser for each. Parse returns only setup
+// errors; a malformed report is reported by Err once the sequence is consumed.
 type Parser interface {
 	Parse(reader io.Reader) (iter.Seq[LineRecord], error)
 	Err() error
+}
+
+// skippedKeyReporter is implemented by parsers whose report lists coverage keys
+// it skipped; SkippedCoverageKeys is valid once Parse returns.
+type skippedKeyReporter interface {
+	SkippedCoverageKeys() []string
 }
 
 const (
@@ -60,8 +68,6 @@ const (
 	FormatCobertura = "cobertura"
 	FormatCoveralls = "coveralls"
 
-	// FormatTIRunner identifies TI Runner per-test coverage reports. Write
-	// encodes them as parquet-bitmap; NewParser has no line parser for it.
 	FormatTIRunner = "ti-runner"
 )
 
@@ -81,6 +87,8 @@ func NewParser(format string) (Parser, error) {
 		return newCoberturaParser(), nil
 	case FormatCoveralls:
 		return newCoverallsParser(), nil
+	case FormatTIRunner:
+		return newTIParser(), nil
 	default:
 		return nil, fmt.Errorf("unsupported coverage format: %s", format)
 	}
