@@ -17,6 +17,8 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterFetchFn(listVibeappDeploymentsFetchFnID, vibeappDeploymentFetch)
 	reg.RegisterWorkflow(pullVibeappWorkflowID, pullVibeappWorkflow)
 	reg.RegisterWorkflow(vibeappDeployWorkflowID, vibeappDeployWorkflow)
+	reg.RegisterWorkflow(getVibeappConfigWorkflowID, getVibeappConfigWorkflow)
+	reg.RegisterWorkflow(updateVibeappConfigWorkflowID, updateVibeappConfigWorkflow)
 	reg.RegisterWorkflow(redeployVibeappWorkflowID, func(ctx *cmdctx.Ctx) error {
 		return vibeappOperationWorkflow(ctx, func() error { return redeployVibeapp(ctx) })
 	})
