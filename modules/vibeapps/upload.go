@@ -33,9 +33,12 @@ type vibeSourceVersion struct {
 }
 
 type vibeSource struct {
-	ID         string              `json:"id"`
-	SourceType string              `json:"sourceType"`
-	Versions   []vibeSourceVersion `json:"versions"`
+	ID            string              `json:"id"`
+	Type          string              `json:"type"`
+	SourceType    string              `json:"sourceType"`
+	Origin        string              `json:"origin"`
+	RepositoryURL string              `json:"repositoryUrl"`
+	Versions      []vibeSourceVersion `json:"versions"`
 }
 
 func newVibeSourceVersion(ctx *cmdctx.Ctx, spaceID, appID, sourceID string) (*vibeSourceVersion, error) {

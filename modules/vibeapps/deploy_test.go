@@ -5,7 +5,6 @@ package vibeapps
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -477,7 +476,7 @@ func TestStartOnboardingUploadRetry(t *testing.T) {
 				writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "onboarding"})
 			}))
 			t.Cleanup(server.Close)
-			id, err := startVibeappOnboarding(deployTestContext(server.URL), "space", "app", "version", "static", "supabase")
+			id, err := startVibeappOnboarding(deployTestContext(server.URL), "space", "app", "version", "static", "supabase", nil)
 			if succeed && (err != nil || id != "onboarding") {
 				t.Fatalf("id = %q, err = %v", id, err)
 			}
@@ -841,44 +840,21 @@ func TestStartDeploymentErrorHints(t *testing.T) {
 	}
 }
 
-func TestStartDeploymentRetriesTransientConflictOnly(t *testing.T) {
-	saved := vibeConflictRetry
-	t.Cleanup(func() { vibeConflictRetry = saved })
-	vibeConflictRetry.attempts = 3
-	vibeConflictRetry.sleep = func(context.Context, time.Duration) bool { return true }
-
-	tests := []struct {
-		name      string
-		codes     []string
-		wantCalls int
-		wantErr   string
-	}{
-		{name: "settles", codes: []string{"conflict", "conflict", ""}, wantCalls: 3},
-		{name: "gives up", codes: []string{"conflict", "conflict", "conflict", ""}, wantCalls: 3, wantErr: "conflict"},
-		{name: "specific conflict not retried", codes: []string{"app_workflow_in_progress", ""}, wantCalls: 1, wantErr: "app_workflow_in_progress"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var calls int
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				code := tt.codes[calls]
+func TestStartDeploymentDoesNotRetryConflicts(t *testing.T) {
+	for _, code := range []string{"conflict", "deploy_in_progress", "app_workflow_in_progress"} {
+		t.Run(code, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if code != "" {
-					writeDeployTestError(t, w, http.StatusConflict, code, "request rejected")
-					return
+				if r.Method != http.MethodPost {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 				}
-				writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"started": true, "deploymentId": "dep"})
+				writeDeployTestError(t, w, http.StatusConflict, code, "request rejected")
 			}))
 			t.Cleanup(server.Close)
-			id, _, err := startVibeappDeployment(deployTestContext(server.URL), &bytes.Buffer{}, "space", "app", "version")
-			if calls != tt.wantCalls {
-				t.Fatalf("calls = %d, want %d", calls, tt.wantCalls)
-			}
-			if tt.wantErr == "" && (err != nil || id != "dep") {
-				t.Fatalf("id, err = %q, %v; want dep, nil", id, err)
-			}
-			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
-				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			_, _, err := startVibeappDeployment(deployTestContext(server.URL), &bytes.Buffer{}, "space", "app", "version")
+			if calls != 1 || err == nil || !strings.Contains(err.Error(), code) {
+				t.Fatalf("calls=%d err=%v, want one request and %s", calls, err, code)
 			}
 		})
 	}

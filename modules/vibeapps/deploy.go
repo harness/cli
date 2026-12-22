@@ -505,6 +505,10 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 	if spaceID == "" || spaceID == "auto" {
 		return fmt.Errorf("vibe space was not resolved")
 	}
+	configs, configRequested, err := readVibeDeployConfigs(ctx)
+	if err != nil {
+		return err
+	}
 	link, err := loadVibeappLink(root)
 	if err != nil {
 		return err
@@ -525,6 +529,16 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 	}
 	fmt.Fprintf(opts.errOut, "Space: %s\n", spaceID)
 	fmt.Fprintln(opts.errOut, describeDeployPlan(plan, link, cmdctx.GetBool(ctx.FlagValues, "force")))
+	onboardingRequired := plan.Kind == deployPlanCreate || plan.Kind == deployPlanRecreateLink || plan.App.Status == "PENDING_ONBOARDING"
+	if !onboardingRequired && plan.App.Status == "FAILED" {
+		onboardingRequired, err = failedFirstVibeOnboarding(ctx, spaceID, plan.App.ID)
+		if err != nil {
+			return err
+		}
+	}
+	if configRequested && !onboardingRequired {
+		return fmt.Errorf("config flags are only supported for a first onboarding; use 'harness update vibeapp_config <app-id> --env <env>' for an existing app")
+	}
 	name := cmdctx.GetString(ctx.FlagValues, "name")
 	if name == "" {
 		name = filepath.Base(root)
@@ -595,20 +609,13 @@ func vibeappDeploy(ctx *cmdctx.Ctx, opts vibeappDeployOptions) error {
 	}
 
 	owner := vibeRunOnboarding
-	onboardingRequired := plan.Kind == deployPlanCreate || plan.Kind == deployPlanRecreateLink || app.Status == "PENDING_ONBOARDING"
-	if !onboardingRequired && app.Status == "FAILED" {
-		onboardingRequired, err = failedFirstVibeOnboarding(ctx, spaceID, app.ID)
-		if err != nil {
-			return err
-		}
-	}
 	var runID string
 	started := true
 	if onboardingRequired {
 		if framework == "" {
 			framework = detectVibeFramework(ctx, spaceID, app.ID, app.Source.ID, opts.summaryTimeout, opts.summaryPollInterval, opts.errOut)
 		}
-		runID, err = startVibeappOnboarding(ctx, spaceID, app.ID, version.ID, framework, database)
+		runID, err = startVibeappOnboarding(ctx, spaceID, app.ID, version.ID, framework, database, configs)
 	} else {
 		owner = vibeRunDeployment
 		version, err = completeVibeSourceVersion(ctx, spaceID, app.ID, app.Source.ID, version.ID)
@@ -771,13 +778,16 @@ func detectVibeFramework(ctx *cmdctx.Ctx, spaceID, appID, sourceID string, timeo
 	}
 }
 
-func startVibeappOnboarding(ctx *cmdctx.Ctx, spaceID, appID, sourceVersionID, framework, database string) (string, error) {
+func startVibeappOnboarding(ctx *cmdctx.Ctx, spaceID, appID, sourceVersionID, framework, database string, configs map[string]vibeConfigBlocks) (string, error) {
 	body := map[string]any{"sourceVersionId": sourceVersionID}
 	if framework != "" {
 		body["framework"] = framework
 	}
 	if database != "" {
 		body["database"] = database
+	}
+	if configs != nil {
+		body["configs"] = configs
 	}
 	path := spacePath(spaceID) + "/apps/" + appID + "/onboardings"
 	for attempt := 0; attempt < 2; attempt++ {
@@ -803,9 +813,7 @@ func startVibeappOnboarding(ctx *cmdctx.Ctx, spaceID, appID, sourceVersionID, fr
 }
 
 func startVibeappDeployment(ctx *cmdctx.Ctx, out io.Writer, spaceID, appID, sourceVersionID string) (string, bool, error) {
-	raw, err := retryVibeTransientConflict(ctx.Context, out, func() (any, error) {
-		return postVibeJSON(ctx, spacePath(spaceID)+"/apps/"+appID+"/versions", map[string]any{"sourceVersionId": sourceVersionID})
-	}, vibeLatestRunFinished(ctx, spaceID, appID))
+	raw, err := postVibeJSON(ctx, spacePath(spaceID)+"/apps/"+appID+"/versions", map[string]any{"sourceVersionId": sourceVersionID})
 	if err != nil {
 		return "", false, fmt.Errorf("starting deployment: %w", err)
 	}

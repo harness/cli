@@ -4,14 +4,10 @@
 package vibeapps
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/harness/cli/v3/pkg/client"
 	"github.com/harness/cli/v3/pkg/cmdctx"
@@ -60,11 +56,19 @@ var apiErrorHints = map[string]string{
 	"no_release_deployed":      "deploy the app before pausing, resuming, or scaling it",
 	"invalid_size":             "use SMALL, MEDIUM, LARGE, or XLARGE",
 	"size_exceeds_max":         "choose a smaller size or raise the space's max_resource_size setting",
+	"version_not_deployable":   "choose a version that finished building and has a release tag; run 'harness list vibeapp_version <app-id>'",
+	"no_rollback_target":       "deploy at least two successful versions before rolling back",
 	"invalid_framework":        "use vite, nextjs, cra, sveltekit, or static",
 	"database_not_supported":   "choose a database listed as supported by the app source summary",
 	"approval_already_decided": "the gate already has the opposite decision; follow the run to see its outcome",
 	"approval_not_pending":     "wait until the run is WAITING at the selected gate, then retry",
 	"deployment_not_gated":     "follow the deployment and retry only while its selected gate is waiting",
+	"stale_version":            "re-read the config and retry the update; the CLI retries one concurrent change automatically",
+	"secret_not_found":         "use the identifier of a Harness secret visible to you, prefixed with org. or account. when needed",
+	"invalid_runtime_secret":   "use an environment variable name mapped to <id>, org.<id>, or account.<id>, never a secret value",
+	"invalid_runtime_config":   "use valid environment variable names and non-empty values without control characters or Harness expressions",
+	"invalid_app_config":       "use hpa, resources, replicas, or workloads; change app size with 'harness execute vibeapp:scale <app-id> --size <size>'",
+	"invalid_environment":      "use default, preview, or production",
 }
 
 func getVibeJSON(ctx *cmdctx.Ctx, path string) (any, error) {
@@ -87,84 +91,19 @@ func postVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
 	return raw, nil
 }
 
+func patchVibeJSON(ctx *cmdctx.Ctx, path string, body any) (any, error) {
+	apiClient := client.New(ctx)
+	apiClient.NoAccountID = true
+	raw, _, err := apiClient.Patch(path, nil, body)
+	if err != nil {
+		return nil, decodeVibeError(err)
+	}
+	return raw, nil
+}
+
 func isVibeErrorCode(err error, code string) bool {
 	var apiErr *ApiError
 	return errors.As(err, &apiErr) && apiErr.Code == code
-}
-
-// vibeConflictRetry bounds retries while the service settles the previous run.
-var vibeConflictRetry = struct {
-	interval time.Duration
-	attempts int
-	sleep    func(context.Context, time.Duration) bool
-}{interval: 5 * time.Second, attempts: 9, sleep: sleepForVibeRunPoll}
-
-type vibeRunFinishedCheck func() (bool, error)
-
-func retryVibeTransientConflict(ctx context.Context, out io.Writer, fn func() (any, error), latestRunFinished vibeRunFinishedCheck) (any, error) {
-	for attempt := 1; ; attempt++ {
-		raw, err := fn()
-		if err == nil || attempt >= vibeConflictRetry.attempts {
-			return raw, err
-		}
-		var apiErr *ApiError
-		transient := errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict && apiErr.Code == "conflict"
-		if errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict && apiErr.Code == "deploy_in_progress" && latestRunFinished != nil {
-			finished, checkErr := latestRunFinished()
-			transient = checkErr == nil && finished
-		}
-		if !transient {
-			return raw, err
-		}
-		if attempt == 1 {
-			fmt.Fprintln(out, "the previous run is still settling; retrying...")
-		}
-		if !vibeConflictRetry.sleep(ctx, vibeConflictRetry.interval) {
-			return raw, err
-		}
-	}
-}
-
-func vibeLatestRunFinished(ctx *cmdctx.Ctx, spaceID, appID string) vibeRunFinishedCheck {
-	return func() (bool, error) {
-		apiClient := client.New(ctx)
-		apiClient.NoAccountID = true
-		raw, _, err := apiClient.Get(spacePath(spaceID)+"/apps/"+appID+"/versions", map[string]string{"size": "1"})
-		if err != nil {
-			return false, decodeVibeError(err)
-		}
-		var page struct {
-			Content []struct {
-				DeploymentID string `json:"deploymentId"`
-				OnboardingID string `json:"onboardingId"`
-			} `json:"content"`
-		}
-		if err := decodeInto(raw, &page); err != nil {
-			return false, fmt.Errorf("parsing latest version: %w", err)
-		}
-		if len(page.Content) == 0 {
-			return false, fmt.Errorf("latest version was not returned")
-		}
-		latest := page.Content[0]
-		owner, runID := vibeRunDeployment, latest.DeploymentID
-		if runID == "" {
-			owner, runID = vibeRunOnboarding, latest.OnboardingID
-		}
-		if runID == "" {
-			return false, fmt.Errorf("latest version has no deployment or onboarding id")
-		}
-		raw, err = getVibeJSON(ctx, vibeRunPath(spaceID, appID, owner, runID)+"/status")
-		if err != nil {
-			return false, err
-		}
-		var status struct {
-			Status string `json:"status"`
-		}
-		if err := decodeInto(raw, &status); err != nil {
-			return false, fmt.Errorf("parsing latest run status: %w", err)
-		}
-		return status.Status == "SUCCESS" || status.Status == "FAILED", nil
-	}
 }
 
 func decodeVibeError(err error) error {
@@ -177,6 +116,9 @@ func decodeVibeError(err error) error {
 		return err
 	}
 	apiErr.Hint = apiErrorHints[apiErr.Code]
+	if clientErr.Status == http.StatusBadRequest && apiErr.Code == "invalid_request" && strings.Contains(clientErr.URL, "/subdomain") {
+		apiErr.Hint = "use a lowercase DNS label starting with a letter, at most 26 characters, with only letters, digits, and hyphens"
+	}
 	if clientErr.Status == http.StatusForbidden && strings.Contains(clientErr.URL, "/security-approvals") {
 		apiErr.Hint = "security gate decisions require the core_account_edit permission"
 	}
