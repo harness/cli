@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -46,6 +47,27 @@ func TestSkillDocumentsExplicitApplicationEnvironmentOnly(t *testing.T) {
 	}
 	if strings.Contains(text, "A PAT or SAT is passed to the runner") {
 		t.Error("embedded skill still instructs the agent to forward Harness credentials")
+	}
+}
+
+func TestInstalledSkillRequiresCanonicalAgentConfigVersion(t *testing.T) {
+	var output bytes.Buffer
+	if _, err := PlaceSkill(t.TempDir(), "", &output); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Agent files require `apiVersion: harness.ai.evals.config/v1alpha1`",
+		"`harness-evals` 0.33.2 or later to preview an agent file",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("published skill is missing version guidance: %s", want)
+		}
+	}
+	apiVersions := regexp.MustCompile("\\bapiVersion:\\s*`?([^\\s`]+)")
+	for _, match := range apiVersions.FindAllStringSubmatch(output.String(), -1) {
+		if match[1] != "harness.ai.evals.config/v1alpha1" {
+			t.Errorf("published skill declares an unexpected agent API version: %s", match[1])
+		}
 	}
 }
 
