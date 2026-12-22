@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,7 +63,13 @@ const (
 // ModuleInit registers gitops workflows and body constructors. Commands are declared in gitops.spec.yaml.
 func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow(installWorkflowID, executeAgentInstall)
+	reg.RegisterWorkflow(createAgentWorkflowID, executeGitopsAgentCreate)
+	reg.RegisterWorkflow(agentUpdateWorkflowID, executeGitopsAgentUpdate)
+	reg.RegisterWorkflow(repoCredUpdateWorkflowID, executeGitopsRepoCredUpdate)
+	reg.RegisterWorkflow(argoProjectUpdateWorkflowID, executeGitopsArgoProjectUpdate)
+	reg.RegisterWorkflow(metricsReportWorkflowID, getGitopsMetricsReport)
 	reg.RegisterWorkflow(importAgentWorkflowID, executeGitopsAgentImport)
+	reg.RegisterFetchFn(importHistoryFetchFnID, importHistoryFetch)
 	reg.RegisterWorkflow(listAutocreateLogWorkflowID, listGitopsAutocreateLog)
 	reg.RegisterBodyFn(createAppProjectMappingBodyFnID, createAppProjectMappingBody)
 	reg.RegisterBodyFn(deleteAppProjectMappingBodyFnID, deleteAppProjectMappingBody)
@@ -71,6 +78,8 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterTextFormatter(importAgentSummaryFormatterID, formatGitopsAgentImportSummary)
 	reg.RegisterQueryParamsFn(metricsRangeFnID, metricsRangeParams)
 	reg.RegisterBodyFn(bulkSyncBodyFnID, bulkSyncBody)
+	reg.RegisterFieldType("openshift", openshiftFieldType)
+	reg.RegisterFieldType("dr_type", drTypeFieldType)
 	reg.RegisterBodyTransformFn(repoCredUpdateMaskFnID, repoCredUpdateMask)
 }
 
@@ -630,6 +639,41 @@ func wrapAppProjMap(appProjMap map[string]any) map[string]any {
 	return map[string]any{wireKeyAppProjMap: appProjMap}
 }
 
+// installRoutes maps --method to the render route, the same routes the UI uses.
+var installRoutes = map[string]string{
+	"helm":     "helm-overrides",
+	"yaml":     "deployment-spec/yaml",
+	"operator": "operator/yaml",
+}
+
+var installMethodNames = []string{"helm", "yaml", "operator"}
+
+var kubectlRun = func(stdout, stderr io.Writer, args ...string) error {
+	cmd := exec.Command("kubectl", args...)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	return cmd.Run()
+}
+
+// applyInstallFile runs "kubectl apply" for the fetched manifest. A context the
+// user did not mean is the main way this goes wrong, so it is shown first and
+// confirmed on a terminal.
+func applyInstallFile(file, namespace string) error {
+	var ctxName strings.Builder
+	if err := kubectlRun(&ctxName, io.Discard, "config", "current-context"); err != nil {
+		return fmt.Errorf("reading the kubectl context (is kubectl installed and configured?): %w", err)
+	}
+	kubeCtx := strings.TrimSpace(ctxName.String())
+	if console.IsBothTTY() && !console.PromptYesNo(fmt.Sprintf("Apply to kubectl context %q?", kubeCtx)) {
+		fmt.Printf("Not applied. Run: kubectl apply -f %s -n %s\n", file, namespace)
+		return nil
+	}
+	fmt.Printf("Applying to kubectl context %q\n", kubeCtx)
+	if err := kubectlRun(os.Stdout, os.Stderr, "apply", "-f", file, "-n", namespace); err != nil {
+		return fmt.Errorf("kubectl apply failed (the file is kept at %s): %w", file, err)
+	}
+	return nil
+}
+
 // installInput mirrors the subset of v1AgentYamlQuery exposed via -f install.yaml.
 type installInput struct {
 	Namespace                  string         `yaml:"namespace"`
@@ -655,24 +699,25 @@ func executeAgentInstall(ctx *cmdctx.Ctx) error {
 	method := cmdctx.GetString(ctx.FlagValues, "method")
 	if method == "" {
 		method = "helm"
-	}
-	if method != "helm" && method != "yaml" {
-		return fmt.Errorf("invalid --method %q: must be \"helm\" or \"yaml\"", method)
-	}
-
-	cs := ctx.Resolver.GetSpec("get", "gitops_agent")
-	if cs == nil || cs.Endpoint == nil {
-		return errors.New("get gitops_agent command spec not found")
-	}
-	agentResp, err := registry.CallEndpoint(ctx, cs.Endpoint)
-	if err != nil {
-		return fmt.Errorf("fetching agent %q: %w (has it been created with 'harness create gitops_agent'?)", agentID, err)
-	}
-	namespace := ""
-	if m, ok := agentResp.(map[string]any); ok {
-		if md, ok := m["metadata"].(map[string]any); ok {
-			namespace, _ = md["namespace"].(string)
+		if console.IsBothTTY() {
+			def := "helm"
+			if cmdctx.GetBool(ctx.FlagValues, "apply") {
+				def = "yaml"
+			}
+			answer, err := console.ReadPrompt("Install method ("+strings.Join(installMethodNames, "/")+")", def)
+			if err != nil {
+				return err
+			}
+			method = answer
 		}
+	}
+	route, ok := installRoutes[method]
+	if !ok {
+		return fmt.Errorf("invalid --method %q: must be one of %s", method, strings.Join(installMethodNames, ", "))
+	}
+	apply := cmdctx.GetBool(ctx.FlagValues, "apply")
+	if apply && method == "helm" {
+		return errors.New("--apply supports --method yaml or operator; for helm, run the printed helm commands")
 	}
 
 	var input installInput
@@ -684,9 +729,35 @@ func executeAgentInstall(ctx *cmdctx.Ctx) error {
 		if err := yaml.Unmarshal([]byte(body), &input); err != nil {
 			return fmt.Errorf("parsing -f install file: %w", err)
 		}
-		if input.Namespace != "" {
-			namespace = input.Namespace
+	}
+	drID := cmdctx.GetString(ctx.FlagValues, "dr-id")
+	if drID == "" {
+		drID = input.DisasterRecoveryIdentifier
+		if drID != "" {
+			ctx.FlagValues["dr-id"] = drID
 		}
+	}
+
+	cs := ctx.Resolver.GetSpec("get", "gitops_agent")
+	if cs == nil || cs.Endpoint == nil {
+		return errors.New("get gitops_agent command spec not found")
+	}
+	agentResp, err := registry.CallEndpoint(ctx, cs.Endpoint)
+	if err != nil {
+		return fmt.Errorf("fetching agent %q: %w (has it been created with 'harness create gitops_agent'?)", agentID, err)
+	}
+	namespace := ""
+	existingArgo, hasConnected := false, false
+	if m, ok := agentResp.(map[string]any); ok {
+		if md, ok := m["metadata"].(map[string]any); ok {
+			namespace, _ = md["namespace"].(string)
+			existingArgo, _ = md["existingInstallation"].(bool)
+		}
+		hasConnected = m["health"] != nil
+	}
+
+	if input.Namespace != "" {
+		namespace = input.Namespace
 	}
 	if namespace == "" {
 		return fmt.Errorf("namespace is required: set it via -f install.yaml, or it must already be set on the agent (see 'harness get gitops_agent %s')", agentID)
@@ -709,7 +780,13 @@ func executeAgentInstall(ctx *cmdctx.Ctx) error {
 	if input.SkipCrds {
 		reqBody["skipCrds"] = true
 	}
-	for k, v := range map[string]string{"disasterRecoveryIdentifier": input.DisasterRecoveryIdentifier, "caData": input.CaData, "privateKey": input.PrivateKey} {
+	if hasConnected && input.PrivateKey == "" {
+		msg := "This agent has connected before, so generating its install file replaces its credentials: " +
+			"the running agent stays disconnected until the new file is applied. " +
+			"To keep the current key, set privateKey in the -f file."
+		fmt.Fprintln(os.Stderr, console.WithColor(console.ColorYellow, "⚠ "+msg))
+	}
+	for k, v := range map[string]string{"disasterRecoveryIdentifier": drID, "caData": input.CaData, "privateKey": input.PrivateKey} {
 		if v != "" {
 			reqBody[k] = v
 		}
@@ -722,13 +799,13 @@ func executeAgentInstall(ctx *cmdctx.Ctx) error {
 	}
 	outPath := cmdctx.GetString(ctx.FlagValues, "output_file")
 	if outPath == "" {
-		return fmt.Errorf("output file is required: set it via --output_file")
+		outPath = agentID + "-" + method + ".yaml"
 	}
 	if !strings.HasSuffix(outPath, ".yaml") && !strings.HasSuffix(outPath, ".yaml.txt") {
 		return fmt.Errorf("output file must end with .yaml or .yaml.txt")
 	}
 
-	path := fmt.Sprintf("/gitops/api/v1/agents/%s/helm-overrides", agentID)
+	path := fmt.Sprintf("/gitops/api/v1/agents/%s/%s", agentID, route)
 
 	c := client.New(ctx)
 	resp, err := c.DoRaw(client.Request{Method: "POST", Path: path, Body: reqBody})
@@ -758,13 +835,27 @@ func executeAgentInstall(ctx *cmdctx.Ctx) error {
 
 	fmt.Printf("\nWrote %s install artifact to %s\n\nInstall the agent with:\n", method, outPath)
 	fmt.Println(" Connect to your Kubernetes cluster and install the agent with:")
-	if method == "helm" {
+	switch method {
+	case "helm":
 		fmt.Println("  helm repo add gitops-agent https://harness.github.io/gitops-helm/")
 		fmt.Println("  helm repo update gitops-agent")
 		fmt.Printf("  helm install argocd gitops-agent/gitops-helm --values %s --namespace %s\n", outPath, namespace)
-	} else {
+	case "operator":
+		fmt.Println("  (requires the Harness GitOps operator to be installed in the cluster first)")
+		fmt.Printf("  kubectl apply -f %s -n %s\n", outPath, namespace)
+	default:
 		fmt.Printf("  kubectl apply -f %s -n %s\n", outPath, namespace)
 	}
+	if apply {
+		if err := applyInstallFile(outPath, namespace); err != nil {
+			return err
+		}
+	}
 	fmt.Printf("\nAfter installing, check status with: harness get gitops_agent %s\n", agentID)
+	if existingArgo {
+		fmt.Printf("\nThis agent attaches to your existing Argo CD. Once it is connected, bring in your Argo entities:\n"+
+			"  1. harness create gitops_app_project_mapping %[1]s --set argoproject=<argo-appproject> org=<org> project=<project>\n"+
+			"  2. harness execute gitops_agent:import %[1]s --argo-project-names <argo-appproject>\n", agentID)
+	}
 	return nil
 }

@@ -36,6 +36,17 @@ nouns:
       - id: timestamp
         expr: epochMs(it.timestamp)
 
+  - noun: audit_yaml
+    short_desc: The before and after YAML of one audit event.
+    url_path: /ng/account/{{auth.account}}/settings/audit-trail
+    fields:
+      - id: old_yaml
+        expr: 'it.oldYaml != nil ? "# Old YAML\n" + it.oldYaml : ""'
+        field_type: multiline_text
+      - id: new_yaml
+        expr: 'it.newYaml != nil ? "# New YAML\n" + it.newYaml : ""'
+        field_type: multiline_text
+
 commands:
   - command: list audit_event
     verb: list
@@ -83,6 +94,7 @@ commands:
   - command: get audit_event
     verb: get
     noun: audit_event
+    fields_noun: audit_yaml
     short: Get audit event YAML diff
     handler_type: endpoint
     endpoint:

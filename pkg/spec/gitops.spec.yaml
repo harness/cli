@@ -90,25 +90,75 @@ nouns:
       - id: name
         expr: it.name
         mutable_path: name
+        mutable_on: create
       - id: type
         expr: it.type
       - id: scope
         expr: it.scope
       - id: health
         label: Health
-        expr: (it.health.harnessGitopsAgent ?? {})["status"]
+        expr: 'coalesce((it.health?.harnessGitopsAgent?.status), "Unavailable")'
       - id: connected
         label: Connected
-        expr: it.health.connectionStatus
+        expr: 'coalesce(it.health?.connectionStatus, "Unavailable")'
+      - id: repo_server
+        label: Repo Server
+        expr: 'coalesce(it.health?.argoRepoServer?.status, "Unavailable")'
+      - id: app_controller
+        label: App Controller
+        expr: 'coalesce(it.health?.argoAppController?.status, "Unavailable")'
+      - id: appset_controller
+        label: AppSet Controller
+        expr: 'coalesce(it.health?.argoAppSetController?.status, "Unavailable")'
+      - id: redis
+        label: Redis
+        expr: 'coalesce(it.health?.argoRedisServer?.status, "Unavailable")'
       - id: namespace
         expr: it.metadata.namespace
         mutable_path: metadata.namespace
+        mutable_on: create
+      - id: namespaced
+        expr: it.metadata.isNamespaced ?? false
+        field_type: bool
+        mutable_path: metadata.isNamespaced
+        mutable_on: create
+      - id: ha
+        label: HA
+        expr: it.metadata.highAvailability ?? false
+        field_type: bool
+        mutable_path: metadata.highAvailability
+        mutable_on: create
+      - id: openshift
+        expr: it.metadata.infraType == "OPENSHIFT"
+        field_type: gitops:openshift
+        mutable_path: metadata.infraType
+        mutable_on: create
+      - id: existing_argo
+        expr: it.metadata.existingInstallation ?? false
+        field_type: bool
+        mutable_path: metadata.existingInstallation
+        mutable_on: create
+      - id: tags
+        expr: formatTagDisplay(it.tags)
+        field_type: tags
+        mutable_path: tags
+      - id: dr_type
+        label: DR Type
+        expr: it.disasterRecoveryNode.type
+        field_type: gitops:dr_type
+        mutable_path: disasterRecoveryNode.type
+        mutable_on: create
+      - id: dr_id
+        label: DR ID
+        expr: it.disasterRecoveryNode.identifier
+        mutable_path: disasterRecoveryNode.identifier
+        mutable_on: create
       - id: apps
         label: Apps
         expr: it.metadata.deployedApplicationCount
         align: right
       - id: version
-        expr: 'it.version == nil ? "" : it.version.major + "." + it.version.minor + "." + it.version.patch'
+        expr: 'it.version == nil ? "Unavailable" : (it.version.major ?? "0") + "." + (it.version.minor ?? "0") + "." + (it.version.patch ?? "0")'
       - id: upgrade_available
         label: Upgrade
         expr: it.upgradeAvailable
@@ -120,7 +170,7 @@ nouns:
         label: Prefixed ID
         expr: it.prefixedIdentifier
       - id: last_heartbeat
-        expr: it.health.lastHeartbeat
+        expr: 'coalesce(it.health?.lastHeartbeat, "Unavailable")'
       - id: org_id
         expr: it.orgIdentifier
       - id: project_id
@@ -299,9 +349,27 @@ nouns:
     fields:
       - id: name
         expr: it.metadata.name
+        mutable_path: metadata.name
+        mutable_on: create
       - id: description
         expr: it.spec.description ?? ""
+        mutable_path: spec.description
         width_max: 60
+      - id: source_repos
+        label: Source Repos
+        expr: 'join(it.spec.sourceRepos ?? [], ", ")'
+        field_type: set
+        mutable_path: spec.sourceRepos
+        mutable_on: create
+        width_max: 60
+      - id: destinations
+        expr: len(it.spec.destinations ?? [])
+      - id: sync_windows
+        label: Sync Windows
+        expr: len(it.spec.syncWindows ?? [])
+      - id: resource_version
+        label: Resource Version
+        expr: it.metadata.resourceVersion ?? ""
       - id: created
         expr: it.metadata.creationTimestamp
 
@@ -416,6 +484,7 @@ nouns:
 
   - noun: gitops_metrics
     noun_aliases: [gitops_metric]
+    multi_level: true
     short_desc: "Metric samples of a GitOps agent."
     fields:
       - id: response
@@ -450,40 +519,44 @@ nouns:
         expr: it.agentIdentifier
       - id: url
         label: URL
-        expr: it.credentials.url ?? it.repoCreds.url ?? ""
+        expr: it.credentials?.url ?? it.repoCreds?.url ?? ""
         width_max: 60
+        mutable_path: url
+        mutable_on: create
       - id: name
-        expr: it.credentials.name ?? it.repoCreds.name ?? ""
+        expr: it.credentials?.name ?? it.repoCreds?.name ?? ""
+        mutable_path: name
       - id: username
-        expr: it.credentials.username ?? it.repoCreds.username ?? ""
+        expr: it.credentials?.username ?? it.repoCreds?.username ?? ""
         mutable_path: username
       - id: password
-        expr: it.credentials.password ?? it.repoCreds.password ?? ""
+        expr: it.credentials?.password ?? it.repoCreds?.password ?? ""
         mutable_path: password
       - id: type
-        expr: it.credentials.type ?? it.repoCreds.type ?? ""
+        expr: it.credentials?.type ?? it.repoCreds?.type ?? ""
         mutable_path: type
       - id: enable_oci
         label: Enable OCI
-        expr: it.credentials.enableOCI ?? it.repoCreds.enableOCI ?? false
+        expr: it.credentials?.enableOCI ?? it.repoCreds?.enableOCI ?? false
         mutable_path: enableOCI
         field_type: bool
       - id: response
         expr: it
 
   - noun: gitops_clusterlink
-    short_desc: "Link between a GitOps cluster and a Harness environment (identifiers are raw, not scope-prefixed)."
+    short_desc: "Link between a GitOps cluster and a Harness environment. The id is <agent>/<cluster>, with the agent written as in the UI (account.<agent>, org.<agent>, or bare for a project agent)."
     noun_aliases: [gitops_clusterlinks]
-    multi_level: true
     fields:
       - id: identifier
-        expr: it.identifier ?? it.name
+        expr: 'idjoin(it.agentIdentifier, last(split(it.clusterRef, ".")))'
       - id: name
         expr: it.name ?? it.identifier
       - id: agent
         expr: it.agentIdentifier ?? ""
       - id: scope
         expr: it.scope ?? ""
+      - id: environment
+        expr: it.envRef ?? ""
       - id: response
         expr: it
 
@@ -519,8 +592,8 @@ commands:
         searchTerm: flags.search
         type: flags.type
         scope: flags.scope
-        healthStatus: flags.health-status
-        connectedStatus: flags.connected-status
+        healthStatus: 'flags["health-status"]'
+        connectedStatus: 'flags["connected-status"]'
       paging:
         paging_strategy: page_index
         countable: true
@@ -536,20 +609,52 @@ commands:
     noun: gitops_agent
     short: "Get a single GitOps agent by identifier: harness get gitops_agent <identifier>"
     handler_type: endpoint
+    flags:
+      - name: dr-id
+        description: "Disaster recovery identifier, to pick one node of a DR agent"
     endpoint:
       path: /gitops/api/v1/agents/{{ctx.id}}
+      query_params:
+        drIdentifier: 'flags["dr-id"]'
       item_expr: it
       yaml_pick_expr: it
-      fields_subset: [identifier, name, type, scope, health, connected, namespace, apps, version, upgrade_available, description, prefixed_identifier, last_heartbeat, org_id, project_id, created, updated]
+      fields_subset: [identifier, name, type, scope, health, connected, repo_server, app_controller, appset_controller, redis, namespace, apps, version, upgrade_available, description, tags, prefixed_identifier, last_heartbeat, org_id, project_id, created, updated]
 
   - command: create gitops_agent
     verb: create
     noun: gitops_agent
     requires_id: true
     short: "Create a GitOps agent record: harness create gitops_agent <id> --set name=<name> namespace=<k8s-ns>, or -f agent.yaml"
+    long: |
+      Registers the agent in Harness, then (interactive terminals only) offers to
+      install it. --install <helm|yaml|operator> installs without asking, --no-install skips the offer.
+      With --install yaml or operator, --apply also runs kubectl apply.
+      Keys for --set: name, description, namespace, namespaced, ha, openshift,
+      existing_argo, tags.<key>, dr_type (primary|secondary), dr_id. -f takes the
+      raw agent body and cannot be combined with --set.
+      Existing Argo CD in the cluster? Add existing_argo=true: only the agent is
+      installed (no CRDs, no new Argo CD). It cannot be changed after create.
     flags_builtin:
       set: true
-    handler_type: endpoint
+    handler_type: workflow
+    workflow_id: gitops_agent_create
+    flags:
+      - name: file
+        short: f
+        description: "YAML file with the agent body (cannot be combined with --set)"
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+      - name: install
+        description: "Install the agent right after creating it, without asking: helm, yaml, or operator"
+        completion_values: [helm, yaml, operator]
+      - name: no-install
+        description: "Do not offer to install the agent after creating it"
+        is_bool: true
+      - name: apply
+        description: "With --install yaml or operator, also run kubectl apply on the fetched manifest"
+        is_bool: true
     endpoint:
       method: POST
       path: /gitops/api/v1/agents
@@ -562,10 +667,43 @@ commands:
         accountIdentifier: auth.account
         orgIdentifier: 'ctx.level == "account" ? nil : (auth.org != "" ? auth.org : nil)'
         projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
+        disasterRecoveryNode.name: 'ctx.setArgs.dr_id != "" ? ctx.setArgs.dr_id : nil'
       create_body_wrap: ""
       item_expr: it
-      text_header: "\nCreated gitops agent {{it.identifier}} (not yet installed in a cluster)\n"
-      text_footer: "Install it later with: harness execute gitops_agent:install {{it.identifier}}\n"
+      text_header: "\nCreated gitops agent {{it.identifier}}\n"
+      text_footer: "\nPrivate key (shown once, save it now):\n{{it.credentials.privateKey}}\n\nTo install separately: harness execute gitops_agent:install {{it.identifier}}\n"
+
+  - command: update gitops_agent
+    verb: update
+    noun: gitops_agent
+    requires_id: true
+    short: "Update a GitOps agent: harness update gitops_agent <id> --set description=<text> tags.<key>=<value> [--del tags.<key>], or -f agent.yaml (description and tags only)"
+    flags_builtin:
+      set: true
+      del: true
+    flags:
+      - name: file
+        short: f
+        description: "YAML file with description and/or tags; tags are merged into the existing ones (cannot be combined with --set/--del)"
+      - name: dr-id
+        description: "Disaster recovery identifier, to pick one node of a DR agent"
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+    handler_type: workflow
+    workflow_id: gitops_agent_update
+    endpoint:
+      method: PUT
+      path: /gitops/api/v1/agents/{{ctx.id}}
+      update_strategy: get-then-put
+      get_path: /gitops/api/v1/agents/{{ctx.id}}
+      get_query_params:
+        drIdentifier: 'flags["dr-id"]'
+      update_body_pick: "{accountIdentifier: it.accountIdentifier, orgIdentifier: it.orgIdentifier, projectIdentifier: it.projectIdentifier, identifier: it.identifier, name: it.name, description: it.description, tags: it.tags ?? {}, type: it.type, operator: it.operator, metadata: it.metadata, disasterRecoveryNode: it.disasterRecoveryNode, uuid: it.uuid}"
+      item_expr: it
+      fields_subset: [identifier, name, namespace, description, tags]
+      text_header: "\nUpdated gitops agent {{ctx.id}}\n"
 
   - command: delete gitops_agent
     verb: delete
@@ -573,9 +711,14 @@ commands:
     confirm_mode: prompt
     short: "Delete a GitOps agent: harness delete gitops_agent <id>"
     handler_type: endpoint
+    flags:
+      - name: dr-id
+        description: "Disaster recovery identifier, to pick one node of a DR agent"
     endpoint:
       method: DELETE
       path: /gitops/api/v1/agents/{{ctx.id}}
+      query_params:
+        drIdentifier: 'flags["dr-id"]'
       item_expr: it
       text_header: "\nDeleted gitops agent {{ctx.id}}\n"
 
@@ -584,28 +727,35 @@ commands:
     noun: gitops_agent
     noun_variant: install
     requires_id: true
-    short: "Fetch install artifacts for a GitOps agent: harness execute gitops_agent:install <id> [-f install.yaml] [--method helm|yaml]"
+    short: "Fetch install artifacts for a GitOps agent: harness execute gitops_agent:install <id> [-f install.yaml] [--method helm|yaml|operator] [--apply]"
     long: |
       Fetches the Helm chart override values (or, with --method yaml, the plain
       Kubernetes manifest) needed to install a previously created GitOps agent
       into a cluster, writes them to a local file, and prints the commands to
-      run. Does not touch your cluster or run helm/kubectl for you.
+      run. By default it does not touch your cluster or run helm/kubectl for you.
 
       Advanced settings (namespace override, skipCrds, proxy, mTLS certs,
       ArgoCD settings, disaster-recovery id) can be supplied via -f install.yaml.
       If omitted, the namespace already registered on the agent is used.
+
+      --apply (yaml and operator only) then runs kubectl apply on the file, after
+      showing the current kubectl context and, on a terminal, asking to confirm it.
     handler_type: workflow
     workflow_id: gitops_agent_install
     flags:
       - name: file
         short: f
-        description: "Optional YAML file with install settings (namespace, skipCrds, proxy, privateKey, argocdSettings, disasterRecoveryIdentifier)"
+        description: "Optional YAML file with install settings (namespace, skipCrds, caData, privateKey, proxy, argocdSettings, disasterRecoveryIdentifier)"
       - name: method
-        description: "Install method: helm (override.yaml, default) or yaml (kubectl manifest)"
-        completion_values: [helm, yaml]
+        description: "Install method: helm (values file, default), yaml (kubectl manifest), or operator (GitopsAgent resource for the Harness GitOps operator)"
+        completion_values: [helm, yaml, operator]
+      - name: dr-id
+        description: "Disaster recovery identifier, to install one node of a DR agent (or set disasterRecoveryIdentifier in -f)"
+      - name: apply
+        description: "Run kubectl apply on the fetched manifest (yaml and operator methods only), using the current kubectl context"
+        is_bool: true
       - name: output_file
-        description: "Output file name"
-        required: true
+        description: "Where to write the fetched install file (default: <id>-<method>.yaml in the current directory)"
 
   - command: execute gitops_agent:import
     verb: execute
@@ -650,6 +800,83 @@ commands:
       no_fields: true
       text_formatter: gitops_agent_import_summary
 
+  - command: list gitops_agent:import_history
+    verb: list
+    noun: gitops_agent
+    noun_variant: import_history
+    requires_parentid: true
+    parentid_label: "<agent>"
+    completion_noun: gitops_agent
+    short: "List import requests of an agent: harness list gitops_agent:import_history <agent> [--from 7d] [--to <time>] [--level account|org|project]"
+    long: |
+      One row per import. Pass import_request_id to
+      list gitops_autocreate_log --import-request-id for the auto-create logs, and
+      audit_id to get audit_event for the YAML diff. --from and --to take 24h, 2w,
+      2026-01-01 (local time) or unix millis; the default window is the last 7 days.
+    handler_type: endpoint
+    flags:
+      - name: from
+        description: "Start of the window: 24h, 2w, 2026-01-01 (local time) or unix millis"
+        default: 7d
+      - name: to
+        description: "End of the window, same formats as --from (default: now)"
+    endpoint:
+      method: POST
+      path: /audit/api/audits/list
+      query_params:
+        pageIndex: flags.page
+        pageSize: flags.limit
+      body_params:
+        filterType: '"Audit"'
+        scopes: '[{"accountIdentifier": auth.account, "orgIdentifier": ctx.level == "account" ? nil : auth.org, "projectIdentifier": ctx.level == "project" ? auth.project : nil}]'
+        resources: '[{"type": "GITOPS_AGENT", "identifier": ctx.level == "account" ? "account." + ctx.parentId : (ctx.level == "org" ? "org." + ctx.parentId : ctx.parentId)}]'
+        actions: '["IMPORT"]'
+        startTime: 'int(parseDateMs(flags.from))'
+        endTime: 'flags.to != "" ? int(parseDateMs(flags.to)) : nil'
+      items_expr: it.data.content
+      get_id_expr: it.auditId
+      fetch_fn: import_history_fetch
+      paging:
+        paging_strategy: page_index
+        countable: true
+        page_index_param: pageIndex
+        page_size_param: pageSize
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.data.totalItems
+      fields_extra:
+        - id: import_request_id
+          label: Import Request ID
+          expr: it.resource.labels.importRequestId ?? ""
+        - id: performed_by
+          label: Performed By
+          expr: it.authenticationInfo.principal.identifier ?? ""
+        - id: time
+          label: Time
+          expr: epochMs(it.timestamp)
+        - id: audit_id
+          label: Audit ID
+          expr: it.auditId
+        - id: applications
+          label: Apps
+          expr: it.summary?.applications ?? "-"
+        - id: clusters
+          label: Clusters
+          expr: it.summary?.clusters ?? "-"
+        - id: repositories
+          label: Repos
+          expr: it.summary?.repositories ?? "-"
+        - id: services
+          label: Services
+          expr: it.summary?.services ?? "-"
+        - id: environments
+          label: Environments
+          expr: it.summary?.environments ?? "-"
+        - id: cluster_links
+          label: Cluster Links
+          expr: it.summary?.clusterLinks ?? "-"
+      columns: [import_request_id, performed_by, time, applications, clusters, repositories, services, environments, cluster_links, audit_id]
+
   - command: list gitops_application
     verb: list
     noun: gitops_application
@@ -658,6 +885,26 @@ commands:
     flags:
       - name: search
         description: Filter applications by name or keyword
+      - name: agent
+        description: Filter by scope-prefixed GitOps agent identifier
+      - name: health-status
+        is_multi: true
+        comma_separated: true
+        description: "Health status, case-sensitive (repeatable or comma-separated): Healthy, Progressing, Degraded, Suspended, Missing, Unknown"
+        completion_values: [Healthy, Progressing, Degraded, Suspended, Missing, Unknown]
+      - name: sync-status
+        is_multi: true
+        comma_separated: true
+        description: "Sync status, case-sensitive (repeatable or comma-separated): Synced, OutOfSync, Unknown"
+        completion_values: [Synced, OutOfSync, Unknown]
+      - name: namespace
+        is_multi: true
+        comma_separated: true
+        description: Destination namespace (repeatable or comma-separated)
+      - name: repo
+        is_multi: true
+        comma_separated: true
+        description: Source repository URL (repeatable or comma-separated)
     endpoint:
       method: POST
       path: /gitops/api/v1/applications
@@ -672,6 +919,14 @@ commands:
         projectIdentifier: 'auth.project != "" ? auth.project : nil'
         pageSize: "1000"
         searchTerm: 'flags.search != "" ? flags.search : nil'
+        filter: >-
+          omitNil({
+            "agentIdentifier": flags.agent != "" ? {"$in": [flags.agent]} : nil,
+            "app.status.health.status": len(flags["health-status"]) > 0 ? {"$in": flags["health-status"]} : nil,
+            "app.status.sync.status": len(flags["sync-status"]) > 0 ? {"$in": flags["sync-status"]} : nil,
+            "app.spec.destination.namespace": len(flags.namespace) > 0 ? {"$in": flags.namespace} : nil,
+            "app.spec.source.repourl": len(flags.repo) > 0 ? {"$in": flags.repo} : nil
+          })
       paging:
         paging_strategy: flat_list
       columns: [name, agent, sync_status, health, namespace, project]
@@ -874,6 +1129,7 @@ commands:
         pageSize: "1000"
         searchTerm: 'flags.search != "" ? flags.search : nil'
         agentIdentifier: 'flags.agent != "" ? flags.agent : nil'
+        includeChildScopes: 'flags.agent != "" ? true : nil'
       paging:
         paging_strategy: flat_list
       columns: [identifier, name, agent, server, connection]
@@ -999,6 +1255,7 @@ commands:
         pageSize: "1000"
         searchTerm: 'flags.search != "" ? flags.search : nil'
         agentIdentifier: 'flags.agent != "" ? flags.agent : nil'
+        includeChildScopes: 'flags.agent != "" ? true : nil'
       paging:
         paging_strategy: flat_list
       columns: [identifier, name, agent, repo_url, type, connection]
@@ -1011,7 +1268,7 @@ commands:
     id_parts: 2
     id_label: "<agent/repo_id>"
     endpoint:
-      path: /gitops/api/v1/agents/{{ctx.idParts[0]}}/repositories/{{ctx.idParts[1]}}
+      path: '/gitops/api/v1/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/repositories/{{ctx.idParts[1]}}'
       item_expr: it
       yaml_pick_expr: it.repository
       yaml_exclude: [connectionState, info, refreshRequestedAt]
@@ -1034,12 +1291,12 @@ commands:
         description: Link to an existing repository credential set instead of inline credentials in -f
     endpoint:
       method: POST
-      path: /gitops/api/v1/agents/{{ctx.idParts[0]}}/repositories
+      path: '/gitops/api/v1/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/repositories'
       file_body: optional
       create_strategy: set-fields
       create_body_init:
         name: coalesce(ctx.setArgs.name, ctx.idParts[1])
-        type: coalesce(ctx.setArgs.type, '"git"')
+        type: coalesce(ctx.setArgs.type, 'git')
       create_body_wrap: repo
       query_params:
         identifier: ctx.idParts[1]
@@ -1064,10 +1321,10 @@ commands:
       del: true
     endpoint:
       method: PUT
-      path: /gitops/api/v1/agents/{{ctx.idParts[0]}}/repositories/{{ctx.idParts[1]}}
+      path: '/gitops/api/v1/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/repositories/{{ctx.idParts[1]}}'
       file_body: optional
       update_strategy: get-then-put
-      get_path: /gitops/api/v1/agents/{{ctx.idParts[0]}}/repositories/{{ctx.idParts[1]}}
+      get_path: '/gitops/api/v1/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/repositories/{{ctx.idParts[1]}}'
       update_body_pick: "{name: it.repository.name, repo: it.repository.repo, type: it.repository.type, connectionType: it.repository.connectionType, project: it.repository.project}"
       update_body_wrap: repo
       query_params:
@@ -1093,7 +1350,7 @@ commands:
         description: Repo URL (when identifier alone is insufficient)
     endpoint:
       method: DELETE
-      path: /gitops/api/v1/agents/{{ctx.idParts[0]}}/repositories/{{ctx.idParts[1]}}
+      path: '/gitops/api/v1/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/repositories/{{ctx.idParts[1]}}'
       query_params:
         orgIdentifier: 'auth.org != "" ? auth.org : nil'
         projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
@@ -1141,7 +1398,7 @@ commands:
     endpoint:
       path: /gitops/api/v1/applicationset/{{ctx.idParts[1]}}
       query_params:
-        agentIdentifier: ctx.idParts[0]
+        agentIdentifier: 'ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])'
         orgIdentifier: 'auth.org != "" ? auth.org : nil'
         projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
       item_expr: it
@@ -1168,7 +1425,7 @@ commands:
       file_body: required
       create_body_wrap: applicationset
       query_params:
-        agentIdentifier: ctx.id
+        agentIdentifier: 'ctx.level == "account" ? "account." + ctx.id : (ctx.level == "org" ? "org." + ctx.id : ctx.id)'
         orgIdentifier: 'auth.org != "" ? auth.org : nil'
         projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
       body_params:
@@ -1203,7 +1460,7 @@ commands:
       file_body: required
       update_body_wrap: applicationset
       query_params:
-        agentIdentifier: ctx.idParts[0]
+        agentIdentifier: 'ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])'
         orgIdentifier: 'auth.org != "" ? auth.org : nil'
         projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
       body_params:
@@ -1225,7 +1482,7 @@ commands:
       method: DELETE
       path: /gitops/api/v1/applicationset/{{ctx.idParts[1]}}
       query_params:
-        agentIdentifier: ctx.idParts[0]
+        agentIdentifier: 'ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])'
         orgIdentifier: 'auth.org != "" ? auth.org : nil'
         projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
       item_expr: it
@@ -1250,6 +1507,104 @@ commands:
       paging:
         paging_strategy: flat_list
       columns: [name, description, created]
+
+  - command: get gitops_argo_project
+    verb: get
+    noun: gitops_argo_project
+    id_parts: 2
+    id_label: "<agent>/<project>"
+    short: "Get an Argo CD AppProject: harness get gitops_argo_project <agent>/<project> [--yaml -o project.yaml]"
+    handler_type: endpoint
+    endpoint:
+      path: '/gitops/api/v2/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/argoprojects/{{ctx.idParts[1]}}'
+      query_params:
+        orgIdentifier: 'ctx.level == "account" ? nil : (auth.org != "" ? auth.org : nil)'
+        projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
+      item_expr: it.appProject
+      yaml_pick_expr: '{metadata: {name: it.appProject.metadata.name, resourceVersion: it.appProject.metadata.resourceVersion}, spec: it.appProject.spec}'
+      fields_subset: [name, description, source_repos, destinations, sync_windows, resource_version, created]
+
+  - command: delete gitops_argo_project
+    verb: delete
+    noun: gitops_argo_project
+    id_parts: 2
+    id_label: "<agent>/<project>"
+    confirm_mode: prompt
+    short: "Delete an Argo CD AppProject (keeps its Harness mapping): harness delete gitops_argo_project <agent>/<project>"
+    handler_type: endpoint
+    endpoint:
+      method: DELETE
+      path: '/gitops/api/v2/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/argoprojects/{{ctx.idParts[1]}}'
+      query_params:
+        orgIdentifier: 'ctx.level == "account" ? nil : (auth.org != "" ? auth.org : nil)'
+        projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
+      item_expr: it
+      no_fields: true
+      text_header: "\nDeleted Argo project {{ctx.id}}. Its Harness mapping is kept; remove it with: harness delete gitops_app_project_mapping\n"
+
+  - command: create gitops_argo_project
+    verb: create
+    noun: gitops_argo_project
+    requires_id: true
+    id_label: "<agent>"
+    completion_noun: gitops_agent
+    short: "Create an Argo CD AppProject: harness create gitops_argo_project <agent> --set name=<name> description=<text> --map-to <org>/<project>, or -f project.yaml"
+    long: |
+      --set keys: name, description, source_repos.<repo-url> (repeat for more repos, "*" allows all).
+      Destinations are not available inline; use -f project.yaml for them.
+      With -f the file is sent as is and --set is ignored.
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: POST
+      file_body: optional
+      create_strategy: set-fields
+      create_body_wrap: project
+      path: '/gitops/api/v2/agents/{{ctx.level == "account" ? "account." + ctx.id : (ctx.level == "org" ? "org." + ctx.id : ctx.id)}}/argoprojects'
+      query_params:
+        orgIdentifier: 'ctx.level == "account" ? nil : (auth.org != "" ? auth.org : nil)'
+        projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
+        mapToHarnessProject.orgIdentifier: 'split(flags["map-to"], "/")[0]'
+        mapToHarnessProject.projectIdentifier: 'split(flags["map-to"], "/")[1]'
+      item_expr: it.appProject
+      fields_subset: [name, description, source_repos, destinations, resource_version, created]
+      text_header: "\nCreated Argo project {{it.metadata.name}}\n"
+    flags:
+      - name: map-to
+        required: true
+        description: "Harness project to map the new Argo project to, as <org>/<project>"
+
+  - command: update gitops_argo_project
+    verb: update
+    noun: gitops_argo_project
+    id_parts: 2
+    id_label: "<agent>/<project>"
+    short: "Update an Argo CD AppProject: harness update gitops_argo_project <agent>/<project> --set description=<text>, or -f project.yaml (replaces the whole project; from: get --yaml)"
+    handler_type: workflow
+    workflow_id: gitops_argo_project_update
+    flags_builtin:
+      set: true
+    flags:
+      - name: file
+        short: f
+        description: "YAML file with the full project; replaces it (cannot be combined with --set)"
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
+    endpoint:
+      method: PUT
+      path: '/gitops/api/v2/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/argoprojects/{{ctx.idParts[1]}}'
+      update_strategy: get-then-put
+      update_body_pick: '{metadata: {name: it.appProject.metadata.name, resourceVersion: it.appProject.metadata.resourceVersion}, spec: it.appProject.spec}'
+      update_body_wrap: project
+      query_params:
+        orgIdentifier: 'ctx.level == "account" ? nil : (auth.org != "" ? auth.org : nil)'
+        projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
+      item_expr: it.appProject
+      fields_subset: [name, description, source_repos, destinations, resource_version, created]
+      text_header: "\nUpdated Argo project {{ctx.id}}\n"
 
   - command: list gitops_app_project_mapping
     verb: list
@@ -1519,6 +1874,8 @@ commands:
         required: true
       - name: source
         description: "Restrict to one metrics source"
+      - name: dr-id
+        description: Disaster recovery node identifier
     endpoint:
       path: /gitops/api/v1/agents/{{ctx.id}}/metrics
       item_expr: it
@@ -1526,6 +1883,40 @@ commands:
       query_params_fn: gitops_agent_metrics_range
       query_params:
         source: 'flags.source != "" ? flags.source : nil'
+        drIdentifier: 'flags["dr-id"] != "" ? flags["dr-id"] : nil'
+
+  - command: get gitops_agent:metrics
+    verb: get
+    noun: gitops_agent
+    noun_variant: metrics
+    short: "Show live agent metrics, statistics and trends: harness get gitops_agent:metrics <agent> [--last 24h]"
+    long: |
+      Shows live values and historical statistics grouped by component. Histograms
+      use p99 unless --quantile selects p50, p95 or all. The default range is the
+      last 24 hours; use --last or an explicit --start-time and --end-time pair.
+    handler_type: workflow
+    workflow_id: gitops_agent_metrics_report
+    id_label: "<agent>"
+    flags:
+      - name: last
+        description: "Lookback duration, e.g. 30m, 6h or 24h (default 24h; maximum 14 days)"
+      - name: start-time
+        description: "Range start, RFC3339; requires --end-time and excludes --last"
+      - name: end-time
+        description: "Range end, RFC3339; requires --start-time and excludes --last"
+      - name: source
+        description: Restrict to one metrics source
+        completion_values: [gitops-agent, argocd-repo-server, argocd-application-controller, argocd-applicationset-controller]
+      - name: metric
+        description: Exact metric name, repeatable or comma-separated; default all metrics
+        is_multi: true
+        comma_separated: true
+      - name: quantile
+        description: "Quantile for duration (histogram) metrics: p50, p95, p99 or all. Gauges such as CPU and memory have none"
+        default: p99
+        completion_values: [p50, p95, p99, all]
+      - name: dr-id
+        description: Disaster recovery node identifier
 
   - command: get gitops_dashboard
     verb: get
@@ -1643,6 +2034,9 @@ commands:
       path: /gitops/api/v1/repocreds
       items_expr: it.content ?? []
       get_id_expr: it.agentIdentifier + "/" + it.identifier
+      completion:
+        id_expr: it.agentIdentifier + "/" + it.identifier
+        name_expr: 'it.credentials?.name ?? it.repoCreds?.name ?? it.identifier'
       body_params:
         accountIdentifier: auth.account
         orgIdentifier: 'auth.org != "" ? auth.org : nil'
@@ -1652,7 +2046,7 @@ commands:
         agentIdentifier: 'flags.agent != "" ? flags.agent : nil'
       paging:
         paging_strategy: flat_list
-      columns: [identifier, agent, url]
+      columns: [identifier, name, agent, url]
 
   - command: get gitops_repocred
     verb: get
@@ -1668,17 +2062,53 @@ commands:
         projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
       item_expr: it
       yaml_pick_expr: it
+      fields_subset: [identifier, agent, url, name, type, username, enable_oci]
+
+  - command: create gitops_repocred
+    verb: create
+    noun: gitops_repocred
+    id_parts: 2
+    id_label: "<agent/credential_id>"
+    short: "Create a GitOps repository credential: harness create gitops_repocred <agent/credential_id> --set url=<url> username=<user> password=<token>, or -f creds.yaml"
+    handler_type: endpoint
+    flags_builtin:
+      set: true
+    endpoint:
+      method: POST
+      path: '/gitops/api/v1/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/repocreds'
+      file_body: optional
+      create_strategy: set-fields
+      create_body_init:
+        name: coalesce(ctx.setArgs.name, ctx.idParts[1])
+        type: coalesce(ctx.setArgs.type, 'git')
+      create_body_wrap: creds
+      query_params:
+        identifier: ctx.idParts[1]
+        orgIdentifier: 'auth.org != "" ? auth.org : nil'
+        projectIdentifier: 'ctx.level == "project" ? (auth.project != "" ? auth.project : nil) : nil'
+      item_expr: it
+      fields_subset: [identifier, agent, url, name, type]
+      text_header: "\nCreated repository credential {{ctx.id}}\n"
 
   - command: update gitops_repocred
     verb: update
     noun: gitops_repocred
     id_parts: 2
     id_label: "<agent/credential_id>"
-    short: "Update a GitOps repository credential: harness update gitops_repocred <agent/credential_id> --set username=<user>"
-    handler_type: endpoint
+    short: "Update a GitOps repository credential: harness update gitops_repocred <agent/credential_id> --set username=<user>, or -f creds.yaml (replaces the whole credential)"
+    handler_type: workflow
+    workflow_id: gitops_repocred_update
     flags_builtin:
       set: true
       del: true
+    flags:
+      - name: file
+        short: f
+        description: "YAML file with the full credential; replaces it (cannot be combined with --set/--del)"
+      - name: preview-request
+        description: "Print the write request without sending it"
+        is_bool: true
+        hidden: true
     endpoint:
       method: PUT
       path: '/gitops/api/v1/agents/{{ctx.level == "account" ? "account." + ctx.idParts[0] : (ctx.level == "org" ? "org." + ctx.idParts[0] : ctx.idParts[0])}}/repocreds/{{ctx.idParts[1]}}'
@@ -1742,26 +2172,21 @@ commands:
         page_size_default: 50
         page_size_max: 100
         total_expr: it.data.totalItems ?? it.data.totalElements ?? 0
-      columns: [name, agent, scope]
+      columns: [identifier, scope, environment]
 
   - command: create gitops_clusterlink
     verb: create
     noun: gitops_clusterlink
-    no_id: true
-    short: "Link a GitOps cluster to an environment: harness create gitops_clusterlink --cluster <id> --environment <env> --agent <agent> --scope ACCOUNT|ORGANIZATION|PROJECT"
+    id_parts: 2
+    id_label: "<agent>/<cluster>"
+    short: "Link a GitOps cluster to an environment: harness create gitops_clusterlink <agent>/<cluster> --environment <env> --scope ACCOUNT|ORGANIZATION|PROJECT"
     long: |
-      All identifiers are raw (use "incluster" and "myagent", not "account.incluster").
-      The cluster scope must be equal to or wider than the environment scope.
+      The agent takes its scope prefix (account.myagent/incluster, org.myagent/incluster, or myagent/incluster for a project agent), as in the UI.
+      --scope is the scope the cluster itself is registered at, which can be narrower than its agent's. The environment is looked up in the current org and project.
     handler_type: endpoint
     flags:
-      - name: cluster
-        description: Cluster identifier (raw)
-        required: true
       - name: environment
-        description: Environment identifier (raw)
-        required: true
-      - name: agent
-        description: GitOps agent identifier (raw)
+        description: Environment identifier
         required: true
       - name: scope
         description: Scope the cluster is registered at
@@ -1771,27 +2196,27 @@ commands:
       method: POST
       path: /ng/api/gitops/clusters
       body_params:
-        identifier: flags.cluster
+        identifier: ctx.idParts[1]
         envRef: flags.environment
-        agentIdentifier: flags.agent
+        agentIdentifier: ctx.idParts[0]
         scope: flags.scope
+        orgIdentifier: 'auth.org != "" ? auth.org : nil'
+        projectIdentifier: 'auth.project != "" ? auth.project : nil'
       item_expr: it.data
       yaml_pick_expr: it
-      text_header: "\nLinked cluster {{flags.cluster}} to environment {{flags.environment}}\n"
+      text_header: "\nLinked cluster {{ctx.idParts[1]}} to environment {{flags.environment}}\n"
 
   - command: delete gitops_clusterlink
     verb: delete
     noun: gitops_clusterlink
-    requires_id: true
+    id_parts: 2
+    id_label: "<agent>/<cluster>"
     confirm_mode: prompt
-    short: "Unlink a cluster from an environment: harness delete gitops_clusterlink <cluster> --environment <env> --agent <agent> --scope ACCOUNT|ORGANIZATION|PROJECT"
+    short: "Unlink a cluster from an environment: harness delete gitops_clusterlink <agent>/<cluster> --environment <env> --scope ACCOUNT|ORGANIZATION|PROJECT"
     handler_type: endpoint
     flags:
       - name: environment
-        description: Environment identifier (raw)
-        required: true
-      - name: agent
-        description: GitOps agent identifier (raw)
+        description: Environment identifier
         required: true
       - name: scope
         description: Scope the cluster is registered at
@@ -1799,11 +2224,11 @@ commands:
         completion_values: [ACCOUNT, ORGANIZATION, PROJECT]
     endpoint:
       method: DELETE
-      path: /ng/api/gitops/clusters/{{ctx.id}}
+      path: /ng/api/gitops/clusters/{{ctx.idParts[1]}}
       query_params:
         environmentIdentifier: flags.environment
-        agentIdentifier: flags.agent
+        agentIdentifier: ctx.idParts[0]
         scope: flags.scope
       item_expr: it
       no_fields: true
-      text_header: "\nUnlinked cluster {{ctx.id}}\n"
+      text_header: "\nRequested unlink of cluster {{ctx.idParts[1]}}. The server ignores an id, --scope or --environment that matches no link, so confirm with: harness list gitops_clusterlink --environment {{flags.environment}}\n"
