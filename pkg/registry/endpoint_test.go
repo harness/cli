@@ -570,6 +570,42 @@ func TestCallEndpointFull_CreateBodyInitRejectsNullFile(t *testing.T) {
 	}
 }
 
+func TestCallEndpointFull_CreateBodyWrapRejectsNullFile(t *testing.T) {
+	srv, cap := captureServer(t, `{}`)
+	ctx := testCtx(srv.URL, map[string]any{"file": tempFile(t, "null", ".json")})
+	ep := &spec.EndpointSpec{
+		Path: "/x", Method: "POST", FileBody: spec.FileBodyOptional,
+		CreateBodyWrap: "service",
+	}
+	_, _, err := callEndpointFull(ctx, ep, nil)
+	if err == nil || !strings.Contains(err.Error(), "expected a JSON object") {
+		t.Fatalf("err = %v, want JSON object error", err)
+	}
+	if cap.method != "" {
+		t.Fatalf("method = %q, want no request", cap.method)
+	}
+}
+
+func TestCallEndpointFull_CreateBodyWrapAllowsEmptyObject(t *testing.T) {
+	srv, cap := captureServer(t, `{}`)
+	ctx := testCtx(srv.URL, map[string]any{"file": tempFile(t, "{}", ".json")})
+	ep := &spec.EndpointSpec{
+		Path: "/x", Method: "POST", FileBody: spec.FileBodyOptional,
+		CreateBodyWrap: "service",
+	}
+	_, _, err := callEndpointFull(ctx, ep, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cap.method != http.MethodPost {
+		t.Fatalf("method = %q, want POST", cap.method)
+	}
+	want := map[string]any{"service": map[string]any{}}
+	if got := bodyMap(t, cap.body); !reflect.DeepEqual(got, want) {
+		t.Fatalf("body = %v, want %v", got, want)
+	}
+}
+
 // TestCallEndpointFull_Priority1_YamlEnvelope — yaml_envelope lifts identity fields.
 func TestCallEndpointFull_Priority1_YamlEnvelope(t *testing.T) {
 	srv, cap := captureServer(t, `{}`)
