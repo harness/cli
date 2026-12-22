@@ -90,6 +90,11 @@ func TestLoginHandlerSSODiscoversAndSavesRegistryURL(t *testing.T) {
 		{name: "production", registryURL: "https://pkg.harness.io"},
 		{name: "QA", registryURL: "https://pkg.qa.harness.io"},
 		{name: "EU", registryURL: "https://pkg.eu.harness.io"},
+		{name: "HTTP with path and nondefault port", registryURL: "http://registry.example.com:8080/v2/"},
+		{name: "HTTPS with explicit default port", registryURL: "https://registry.example.com:443"},
+		{name: "HTTPS with nondefault port", registryURL: "https://registry.example.com:5443/v2/"},
+		{name: "IPv6 with default port and path", registryURL: "https://[2001:db8::1]/v2/"},
+		{name: "IPv6 with nondefault port", registryURL: "https://[2001:db8::1]:5443/v2/"},
 		{name: "overwrite replaces saved registry URL", registryURL: "https://pkg.eu.harness.io", existing: true},
 	}
 
@@ -142,6 +147,19 @@ func TestLoginHandlerSSODiscoversAndSavesRegistryURL(t *testing.T) {
 			if got := credentials["default"]; got == nil || got.SSOToken != f.accessToken || got.RefreshToken != f.refreshToken {
 				t.Fatal("SSO credentials were not saved with the discovered profile")
 			}
+
+			f.server.Close()
+			output, helperErr := invokeSSOTestDockerHelper(t, tc.registryURL)
+			if helperErr != nil {
+				t.Fatalf("DockerHelperHandler() rejected discovered registry URL: %v", helperErr)
+			}
+			var credential dockerCredential
+			if err := json.Unmarshal(output, &credential); err != nil || credential.Secret != f.accessToken {
+				t.Fatalf("discovered registry helper output = %q, error = %v", output, err)
+			}
+			if f.registryRequests != 1 {
+				t.Fatalf("system/info requests = %d after helper request, want only the login request", f.registryRequests)
+			}
 		})
 	}
 }
@@ -175,8 +193,14 @@ func TestLoginHandlerSSORegistryDiscoveryFailureSavesApplicationURLFallback(t *t
 	}{
 		{name: "transient API failure", status: http.StatusServiceUnavailable, body: `{"message":"discovery-response-secret"}`},
 		{name: "invalid response", status: http.StatusOK, body: `not-json-discovery-response-secret`},
-		{name: "malformed registry URL", status: http.StatusOK, body: `{"data":{"registryUrl":123}}`},
+		{name: "malformed registry URL type", status: http.StatusOK, body: `{"data":{"registryUrl":123}}`},
 		{name: "missing registry URL", status: http.StatusOK, body: `{"data":{}}`},
+		{name: "unparseable registry URL", status: http.StatusOK, body: `{"data":{"registryUrl":"://not-a-url"}}`},
+		{name: "whitespace-only registry URL", status: http.StatusOK, body: `{"data":{"registryUrl":"   "}}`},
+		{name: "unsupported registry URL scheme", status: http.StatusOK, body: `{"data":{"registryUrl":"ftp://registry.example.com"}}`},
+		{name: "registry URL with userinfo", status: http.StatusOK, body: `{"data":{"registryUrl":"https://user:discovery-response-secret@registry.example.com"}}`},
+		{name: "registry URL with missing host", status: http.StatusOK, body: `{"data":{"registryUrl":"https:///v2/"}}`},
+		{name: "registry URL with query", status: http.StatusOK, body: `{"data":{"registryUrl":"https://registry.example.com/?secret=discovery-response-secret"}}`},
 	}
 
 	for _, tc := range tests {
@@ -454,29 +478,40 @@ func requireSSOOverwritePairPreserved(t *testing.T, oldAccessToken string) {
 }
 
 func TestLoginHandlerSSOCredentialSaveFailureIsAtomic(t *testing.T) {
-	for _, existing := range []bool{false, true} {
-		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
-			_, ctx := newSSORegistryLoginFixture(t, http.StatusServiceUnavailable, `{"message":"discovery unavailable"}`)
-			oldAccessToken := ""
-			configState := captureSSOTestFileState(t, hbase.GetConfigFilePath())
-			credentialsState := captureSSOTestFileState(t, hbase.GetCredentialsFilePath())
-			if existing {
-				oldAccessToken, configState, credentialsState = prepareSSOAtomicityOverwrite(t, ctx)
-			}
+	for _, discovery := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "failed discovery", status: http.StatusServiceUnavailable, body: `{"message":"discovery unavailable"}`},
+		{name: "malformed discovery", status: http.StatusOK, body: `{"data":{"registryUrl":"://not-a-url"}}`},
+	} {
+		t.Run(discovery.name, func(t *testing.T) {
+			for _, existing := range []bool{false, true} {
+				t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
+					_, ctx := newSSORegistryLoginFixture(t, discovery.status, discovery.body)
+					oldAccessToken := ""
+					configState := captureSSOTestFileState(t, hbase.GetConfigFilePath())
+					credentialsState := captureSSOTestFileState(t, hbase.GetCredentialsFilePath())
+					if existing {
+						oldAccessToken, configState, credentialsState = prepareSSOAtomicityOverwrite(t, ctx)
+					}
 
-			previousSaveCredentials := saveSSOCredentials
-			t.Cleanup(func() { saveSSOCredentials = previousSaveCredentials })
-			injectedErr := errors.New("injected credential write failure")
-			saveSSOCredentials = func(string, string, string) error { return injectedErr }
+					previousSaveCredentials := saveSSOCredentials
+					t.Cleanup(func() { saveSSOCredentials = previousSaveCredentials })
+					injectedErr := errors.New("injected credential write failure")
+					saveSSOCredentials = func(string, string, string) error { return injectedErr }
 
-			err := LoginHandler(ctx)
-			if !errors.Is(err, injectedErr) || !strings.Contains(err.Error(), "saving credentials") {
-				t.Fatalf("LoginHandler() error = %v, want injected credential failure", err)
-			}
-			requireSSOTestFileState(t, hbase.GetConfigFilePath(), configState)
-			requireSSOTestFileState(t, hbase.GetCredentialsFilePath(), credentialsState)
-			if existing {
-				requireSSOOverwritePairPreserved(t, oldAccessToken)
+					err := LoginHandler(ctx)
+					if !errors.Is(err, injectedErr) || !strings.Contains(err.Error(), "saving credentials") {
+						t.Fatalf("LoginHandler() error = %v, want injected credential failure", err)
+					}
+					requireSSOTestFileState(t, hbase.GetConfigFilePath(), configState)
+					requireSSOTestFileState(t, hbase.GetCredentialsFilePath(), credentialsState)
+					if existing {
+						requireSSOOverwritePairPreserved(t, oldAccessToken)
+					}
+				})
 			}
 		})
 	}
@@ -484,12 +519,14 @@ func TestLoginHandlerSSOCredentialSaveFailureIsAtomic(t *testing.T) {
 
 func TestLoginHandlerSSOConfigSaveFailureRollsBackCredentials(t *testing.T) {
 	for _, discovery := range []struct {
-		name   string
-		status int
-		body   string
+		name         string
+		status       int
+		body         string
+		wantRegistry string
 	}{
-		{name: "successful discovery", status: http.StatusOK, body: `{"data":{"registryUrl":"https://new-registry.example.com"}}`},
-		{name: "failed discovery", status: http.StatusServiceUnavailable, body: `{"message":"unavailable"}`},
+		{name: "successful discovery", status: http.StatusOK, body: `{"data":{"registryUrl":"https://new-registry.example.com"}}`, wantRegistry: "https://new-registry.example.com"},
+		{name: "failed discovery", status: http.StatusServiceUnavailable, body: `{"message":"unavailable"}`, wantRegistry: "https://qa.example.com"},
+		{name: "malformed discovery", status: http.StatusOK, body: `{"data":{"registryUrl":"://not-a-url"}}`, wantRegistry: "https://qa.example.com"},
 	} {
 		t.Run(discovery.name, func(t *testing.T) {
 			for _, existing := range []bool{false, true} {
@@ -516,10 +553,7 @@ func TestLoginHandlerSSOConfigSaveFailureRollsBackCredentials(t *testing.T) {
 							return errors.New("new SSO credentials were not written before config")
 						}
 						credentialWriteObserved = true
-						wantRegistry := "https://new-registry.example.com"
-						if discovery.status != http.StatusOK {
-							wantRegistry = "https://qa.example.com"
-						}
+						wantRegistry := discovery.wantRegistry
 						if got := cfg.Profiles["default"].RegistryURL; got != wantRegistry {
 							return fmt.Errorf("registry_url = %q, want %q", got, wantRegistry)
 						}

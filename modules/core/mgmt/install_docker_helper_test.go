@@ -113,6 +113,67 @@ func TestInstallCLIHandlerDefaultPathCoreOnly(t *testing.T) {
 	}
 }
 
+func TestInstallCLIHandlerPreservesDockerConfig(t *testing.T) {
+	for _, defaultDir := range []bool{true, false} {
+		t.Run(fmt.Sprintf("default=%t", defaultDir), func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "home with spaces")
+			t.Setenv("HOME", home)
+			t.Setenv("LOCALAPPDATA", home)
+			dockerDir := filepath.Join(home, ".docker")
+			if err := os.MkdirAll(dockerDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(dockerDir, "config.json")
+			original := []byte("{\n  \"auths\": {\"registry.example.test\": {\"auth\": \"already-present\"}},\n  \"experimental\": \"enabled\"\n}\n")
+			if err := os.WriteFile(configPath, original, 0640); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(configPath, 0640); err != nil {
+				t.Fatal(err)
+			}
+
+			installDir := filepath.Join(t.TempDir(), "custom install path with spaces")
+			flags := map[string]any{
+				"version":   "v2.0.0",
+				"force":     true,
+				"core-only": true,
+			}
+			if defaultDir {
+				installDir = filepath.Join(home, ".local", "bin")
+				if runtime.GOOS == "windows" {
+					installDir = filepath.Join(home, "Programs", "harness")
+				}
+			} else {
+				flags["install-dir"] = installDir
+			}
+			installFakeCLIRelease(t, "v2.0.0")
+			setInstallTestVersion(t, "1.0.0")
+
+			if err := InstallCLIHandler(&cmdctx.Ctx{FlagValues: flags}); err != nil {
+				t.Fatal(err)
+			}
+			assertInstalledDockerHelper(t, installDir)
+			if info, err := os.Stat(filepath.Join(installDir, installedBinaryName(installBinaryName))); err != nil || info.IsDir() {
+				t.Fatalf("installed harness binary: info=%v err=%v", info, err)
+			}
+			contents, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(contents, original) {
+				t.Fatalf("Docker config bytes changed:\n got: %q\nwant: %q", contents, original)
+			}
+			info, err := os.Stat(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != 0640 {
+				t.Fatalf("Docker config mode = %04o, want 0640", info.Mode().Perm())
+			}
+		})
+	}
+}
+
 func TestInstallCLIHandlerAlreadyCurrentCustomPath(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {

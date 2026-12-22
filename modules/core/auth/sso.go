@@ -134,6 +134,10 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 	})
 	if err == nil && registryURL == "" {
 		err = errors.New("system/info response missing data.registryUrl")
+	} else if err == nil {
+		if _, parseErr := auth.ParseRegistryAuthority(registryURL); parseErr != nil {
+			err = fmt.Errorf("system/info returned an invalid registry URL: %w", parseErr)
+		}
 	}
 	if err != nil {
 		registryURL = uiURL
