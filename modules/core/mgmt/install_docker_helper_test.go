@@ -75,6 +75,9 @@ func TestInstallDockerCredentialHelperCreatesAndRefreshes(t *testing.T) {
 		if err := os.WriteFile(path, []byte("stale independent helper"), 0600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(path+".new", []byte("stale staging artifact"), 0600); err != nil {
+			t.Fatal(err)
+		}
 		if err := installDockerCredentialHelperForOS(installDir, "windows"); err != nil {
 			t.Fatal(err)
 		}
@@ -111,38 +114,134 @@ func TestInstallDockerCredentialHelperCreatesAndRefreshes(t *testing.T) {
 }
 
 func TestInstallDockerCredentialHelperHardLinkFailureDoesNotCopy(t *testing.T) {
-	installDir := filepath.Join(t.TempDir(), "unsupported hard links")
-	source := filepath.Join(installDir, "harness.exe")
-	path := filepath.Join(installDir, dockerCredentialHelperName("windows"))
-	if err := os.MkdirAll(installDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(source, []byte("one physical harness binary"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("stale helper"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	linkErr := errors.New("synthetic hard-link unsupported failure")
-	oldLinkFile := linkFileFn
-	linkFileFn = func(oldname, newname string) error {
-		if oldname != source || newname != path {
-			t.Fatalf("hard-link paths = %q, %q; want %q, %q", oldname, newname, source, path)
-		}
-		return linkErr
-	}
-	t.Cleanup(func() { linkFileFn = oldLinkFile })
+	for _, targetExists := range []bool{false, true} {
+		t.Run(fmt.Sprintf("target exists=%t", targetExists), func(t *testing.T) {
+			installDir := filepath.Join(t.TempDir(), "unsupported hard links with spaces")
+			source := filepath.Join(installDir, "harness.exe")
+			path := filepath.Join(installDir, dockerCredentialHelperName("windows"))
+			staging := path + ".new"
+			if err := os.MkdirAll(installDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(source, []byte("one physical harness binary"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if targetExists {
+				if err := os.WriteFile(path, []byte("previous working helper"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			linkErr := errors.New("synthetic hard-link unsupported failure")
+			oldLinkFile := linkFileFn
+			linkFileFn = func(oldname, newname string) error {
+				if oldname != source || newname != staging {
+					t.Fatalf("hard-link paths = %q, %q; want %q, %q", oldname, newname, source, staging)
+				}
+				if err := os.WriteFile(newname, []byte("partial staging artifact"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				return linkErr
+			}
+			t.Cleanup(func() { linkFileFn = oldLinkFile })
 
-	err := installDockerCredentialHelperForOS(installDir, "windows")
-	if !errors.Is(err, linkErr) || !strings.Contains(err.Error(), "hard link") || !strings.Contains(err.Error(), "filesystem with hard-link support") {
-		t.Fatalf("install error = %v, want clear hard-link failure", err)
+			err := installDockerCredentialHelperForOS(installDir, "windows")
+			if !errors.Is(err, linkErr) || !strings.Contains(err.Error(), "hard link") || !strings.Contains(err.Error(), "filesystem with hard-link support") {
+				t.Fatalf("install error = %v, want clear hard-link failure", err)
+			}
+			if targetExists {
+				assertFileContents(t, path, "previous working helper")
+			} else if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+				t.Fatalf("failed hard link created a helper: %v", statErr)
+			}
+			if _, statErr := os.Stat(staging); !os.IsNotExist(statErr) {
+				t.Fatalf("failed hard link left a staging artifact: %v", statErr)
+			}
+			assertFileContents(t, source, "one physical harness binary")
+			if _, statErr := os.Stat(filepath.Join(installDir, "docker-credential-harness.cmd")); !os.IsNotExist(statErr) {
+				t.Fatalf("failed hard link created a batch fallback: %v", statErr)
+			}
+		})
 	}
-	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
-		t.Fatalf("failed hard link left or copied a helper: %v", statErr)
+}
+
+func TestInstallDockerCredentialHelperRenameFailurePreservesHelper(t *testing.T) {
+	for _, targetExists := range []bool{false, true} {
+		t.Run(fmt.Sprintf("target exists=%t", targetExists), func(t *testing.T) {
+			installDir := filepath.Join(t.TempDir(), "rename failure with spaces")
+			source := filepath.Join(installDir, "harness.exe")
+			path := filepath.Join(installDir, dockerCredentialHelperName("windows"))
+			staging := path + ".new"
+			if err := os.MkdirAll(installDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(source, []byte("one physical harness binary"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if targetExists {
+				if err := os.WriteFile(path, []byte("previous working helper"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			renameErr := errors.New("synthetic helper rename failure")
+			oldRenameFile := renameFileFn
+			renameFileFn = func(oldname, newname string) error {
+				if oldname != staging || newname != path {
+					t.Fatalf("rename paths = %q, %q; want %q, %q", oldname, newname, staging, path)
+				}
+				return renameErr
+			}
+			t.Cleanup(func() { renameFileFn = oldRenameFile })
+
+			err := installDockerCredentialHelperForOS(installDir, "windows")
+			if !errors.Is(err, renameErr) || !strings.Contains(err.Error(), "replacing Docker credential helper hard link") {
+				t.Fatalf("install error = %v, want replacement failure", err)
+			}
+			if targetExists {
+				assertFileContents(t, path, "previous working helper")
+			} else if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+				t.Fatalf("failed replacement created a helper: %v", statErr)
+			}
+			if _, statErr := os.Stat(staging); !os.IsNotExist(statErr) {
+				t.Fatalf("failed replacement left a staging artifact: %v", statErr)
+			}
+			assertFileContents(t, source, "one physical harness binary")
+			if _, statErr := os.Stat(filepath.Join(installDir, "docker-credential-harness.cmd")); !os.IsNotExist(statErr) {
+				t.Fatalf("failed replacement created a batch fallback: %v", statErr)
+			}
+		})
 	}
-	assertFileContents(t, source, "one physical harness binary")
-	if _, statErr := os.Stat(filepath.Join(installDir, "docker-credential-harness.cmd")); !os.IsNotExist(statErr) {
-		t.Fatalf("failed hard link created a batch fallback: %v", statErr)
+}
+
+func TestInstallDockerCredentialHelperStagingFailurePreservesHelper(t *testing.T) {
+	for _, targetExists := range []bool{false, true} {
+		t.Run(fmt.Sprintf("target exists=%t", targetExists), func(t *testing.T) {
+			installDir := filepath.Join(t.TempDir(), "staging failure with spaces")
+			source := filepath.Join(installDir, "harness.exe")
+			path := filepath.Join(installDir, dockerCredentialHelperName("windows"))
+			staging := path + ".new"
+			if err := os.MkdirAll(filepath.Join(staging, "occupied"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(source, []byte("one physical harness binary"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if targetExists {
+				if err := os.WriteFile(path, []byte("previous working helper"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			err := installDockerCredentialHelperForOS(installDir, "windows")
+			if err == nil || !strings.Contains(err.Error(), "removing stale staged Docker credential helper hard link") {
+				t.Fatalf("install error = %v, want staging cleanup failure", err)
+			}
+			if targetExists {
+				assertFileContents(t, path, "previous working helper")
+			} else if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+				t.Fatalf("failed staging cleanup created a helper: %v", statErr)
+			}
+			assertFileContents(t, source, "one physical harness binary")
+		})
 	}
 }
 
