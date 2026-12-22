@@ -202,7 +202,12 @@ func LoginHandler(ctx *cmdctx.Ctx) error {
 			}
 		}
 
-		registryURL, err = fetchRegistryURL(apiURL, token, accountID)
+		registryURL, err = fetchRegistryURL(&auth.ResolvedAuth{
+			AuthType:  auth.AuthTypePAT,
+			APIUrl:    apiURL,
+			AccountID: accountID,
+			PATToken:  token,
+		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: could not fetch registry URL: %v\n", err)
 		}
@@ -357,15 +362,14 @@ func profileAPIURLs(cfg *config.Config) []string {
 
 // fetchRegistryURL calls GET /gateway/har/api/v3/system/info to get the package registry base URL.
 // Returns empty string (not an error) when the field is absent — the caller falls back gracefully.
-func fetchRegistryURL(apiURL, token, accountID string) (string, error) {
+func fetchRegistryURL(resolved *auth.ResolvedAuth) (string, error) {
 	c := &http.Client{Timeout: 10 * time.Second}
-	url := fmt.Sprintf("%s/gateway/har/api/v3/system/info?account_identifier=%s", apiURL, accountID)
+	url := fmt.Sprintf("%s/gateway/har/api/v3/system/info?account_identifier=%s", resolved.APIUrl, resolved.AccountID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return "", fmt.Errorf("building request: %w", err)
 	}
-	req.Header.Set("x-api-key", token)
-	auth.SetAccountHeader(req, accountID)
+	resolved.SetAuthHeader(req)
 
 	resp, err := hclient.DoWithProxyCheck(c, req)
 	if err != nil {

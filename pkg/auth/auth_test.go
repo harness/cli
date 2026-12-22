@@ -444,6 +444,41 @@ func TestProfileAPIKeyEnvVar(t *testing.T) {
 	}
 }
 
+func TestLoadProfileRegistryURL(t *testing.T) {
+	clearAuthEnv(t)
+	t.Setenv(hbase.EnvCLIHome, t.TempDir())
+	cfg := &config.Config{Profiles: map[string]*config.Profile{
+		"legacy": {AccountID: "test-account", AuthType: AuthTypeSSO},
+		"qa":     {AccountID: "test-account", AuthType: AuthTypeSSO, RegistryURL: "https://pkg.qa.harness.io"},
+	}}
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"legacy", "qa"} {
+		if err := SetSSOCredentials(name, "access-token", "refresh-token"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{name: "legacy", want: hbase.DefaultRegistryURL},
+		{name: "qa", want: "https://pkg.qa.harness.io"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved, err := Load(tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resolved.RegistryURL != tc.want {
+				t.Fatalf("RegistryURL = %q, want %q", resolved.RegistryURL, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolveProfileTokenFromEnv(t *testing.T) {
 	const fileTok = "pat.test-account.file-token.not-a-secret"
 	const envTok = "pat.test-account.env-token.not-a-secret"

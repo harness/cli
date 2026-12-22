@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/config"
 	"github.com/harness/cli/v3/pkg/hbase"
@@ -476,6 +477,15 @@ func TestFetchRegistryURL(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("x-api-key"); got != "tok" {
+					t.Errorf("x-api-key = %q, want PAT token", got)
+				}
+				if got := r.Header.Get("Authorization"); got != "" {
+					t.Errorf("Authorization = %q, want empty for PAT", got)
+				}
+				if got := r.Header.Get(auth.HeaderHarnessAccount); got != "acct" {
+					t.Errorf("Harness-Account = %q, want acct", got)
+				}
 				w.WriteHeader(tc.statusCode)
 				if tc.body != "" {
 					w.Write([]byte(tc.body))
@@ -483,7 +493,12 @@ func TestFetchRegistryURL(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			got, err := fetchRegistryURL(srv.URL, "tok", "acct")
+			got, err := fetchRegistryURL(&auth.ResolvedAuth{
+				AuthType:  auth.AuthTypePAT,
+				APIUrl:    srv.URL,
+				AccountID: "acct",
+				PATToken:  "tok",
+			})
 			if tc.wantErrSub != "" {
 				if err == nil {
 					t.Fatalf("expected error containing %q, got nil", tc.wantErrSub)
@@ -507,7 +522,12 @@ func TestFetchRegistryURL_unreachableServer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	srv.Close()
 
-	_, err := fetchRegistryURL(srv.URL, "tok", "acct")
+	_, err := fetchRegistryURL(&auth.ResolvedAuth{
+		AuthType:  auth.AuthTypePAT,
+		APIUrl:    srv.URL,
+		AccountID: "acct",
+		PATToken:  "tok",
+	})
 	if err == nil {
 		t.Fatal("expected error for unreachable server")
 	}

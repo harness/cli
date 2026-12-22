@@ -1,0 +1,267 @@
+// Copyright © 2026 Harness Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package auth
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	coreauth "github.com/harness/cli/v3/pkg/auth"
+	"github.com/harness/cli/v3/pkg/cmdctx"
+	"github.com/harness/cli/v3/pkg/config"
+	"github.com/harness/cli/v3/pkg/hbase"
+)
+
+type ssoRegistryLoginFixture struct {
+	server            *httptest.Server
+	accessToken       string
+	refreshToken      string
+	registryRequests  int
+	authorization     string
+	apiKey            string
+	accountHeader     string
+	accountIdentifier string
+}
+
+func newSSORegistryLoginFixture(t *testing.T, status int, responseBody string) (*ssoRegistryLoginFixture, *cmdctx.Ctx) {
+	t.Helper()
+	f := &ssoRegistryLoginFixture{
+		accessToken:  ssoRegistryTestJWT(time.Now().Add(time.Hour)),
+		refreshToken: ssoRegistryTestJWT(time.Now().Add(24 * time.Hour)),
+	}
+	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/oauth-authorization-server":
+			json.NewEncoder(w).Encode(map[string]string{
+				"issuer":                 f.server.URL,
+				"authorization_endpoint": f.server.URL + "/authorize",
+				"token_endpoint":         f.server.URL + "/token",
+			})
+		case "/gateway/har/api/v3/system/info":
+			f.registryRequests++
+			f.authorization = r.Header.Get("Authorization")
+			f.apiKey = r.Header.Get("x-api-key")
+			f.accountHeader = r.Header.Get(coreauth.HeaderHarnessAccount)
+			f.accountIdentifier = r.URL.Query().Get("account_identifier")
+			w.WriteHeader(status)
+			io.WriteString(w, responseBody) //nolint:errcheck
+		default:
+			io.WriteString(w, `{"data":{"name":"test","uuid":"user-id"}}`) //nolint:errcheck
+		}
+	}))
+	t.Cleanup(f.server.Close)
+
+	t.Setenv(hbase.EnvSSOAuthServerURL, f.server.URL)
+	t.Setenv(hbase.EnvSSOBaseURL, f.server.URL)
+	previousPKCEFlow := ssoPKCEFlow
+	ssoPKCEFlow = func(meta *coreauth.AuthServerMeta) (string, string, string, string, string, error) {
+		return f.accessToken, f.refreshToken, "acctid", "qa.example.com", "user@example.com", nil
+	}
+	t.Cleanup(func() { ssoPKCEFlow = previousPKCEFlow })
+
+	return f, isolatedCtx(t, map[string]any{
+		"sso":         true,
+		"profile":     "default",
+		"org":         "orgid",
+		"project":     "projectid",
+		"no-validate": false,
+	})
+}
+
+func TestLoginHandlerSSODiscoversAndSavesRegistryURL(t *testing.T) {
+	tests := []struct {
+		name        string
+		registryURL string
+		existing    bool
+	}{
+		{name: "production", registryURL: "https://pkg.harness.io"},
+		{name: "QA", registryURL: "https://pkg.qa.harness.io"},
+		{name: "EU", registryURL: "https://pkg.eu.harness.io"},
+		{name: "overwrite replaces saved registry URL", registryURL: "https://pkg.eu.harness.io", existing: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"data":{"registryUrl":%q}}`, tc.registryURL)
+			f, ctx := newSSORegistryLoginFixture(t, http.StatusOK, body)
+			if tc.existing {
+				ctx.FlagValues["overwrite"] = true
+				cfg := &config.Config{Profiles: map[string]*config.Profile{
+					"default": {
+						APIUrl:      "https://old.example.com",
+						AccountID:   "old-account",
+						RegistryURL: "https://old-registry.example.com",
+						AuthType:    config.AuthTypeSSO,
+					},
+				}}
+				if err := config.SaveConfig(cfg); err != nil {
+					t.Fatalf("saving existing profile: %v", err)
+				}
+			}
+
+			if err := LoginHandler(ctx); err != nil {
+				t.Fatalf("LoginHandler() error = %v", err)
+			}
+			cfg, err := config.LoadConfig()
+			if err != nil {
+				t.Fatalf("loading saved config: %v", err)
+			}
+			profile := cfg.Profiles["default"]
+			if profile == nil {
+				t.Fatal("SSO profile was not saved")
+			}
+			if profile.RegistryURL != tc.registryURL {
+				t.Fatalf("registry_url = %q, want %q", profile.RegistryURL, tc.registryURL)
+			}
+			if f.registryRequests != 1 {
+				t.Fatalf("system/info requests = %d, want 1", f.registryRequests)
+			}
+			if f.authorization != "Bearer "+f.accessToken || f.apiKey != "" {
+				t.Fatalf("system/info authentication = Authorization %q, x-api-key %q", f.authorization, f.apiKey)
+			}
+			if f.accountHeader != "acctid" || f.accountIdentifier != "acctid" {
+				t.Fatalf("system/info account = header %q, query %q", f.accountHeader, f.accountIdentifier)
+			}
+			credentials, err := coreauth.LoadCredentials()
+			if err != nil {
+				t.Fatalf("loading credentials: %v", err)
+			}
+			if got := credentials["default"]; got == nil || got.SSOToken != f.accessToken || got.RefreshToken != f.refreshToken {
+				t.Fatal("SSO credentials were not saved with the discovered profile")
+			}
+		})
+	}
+}
+
+func TestLoginHandlerSSORegistryDiscoveryFailureDoesNotSaveProfile(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		body       string
+		wantErrSub string
+	}{
+		{name: "API failure", status: http.StatusServiceUnavailable, body: `{"message":"unavailable"}`, wantErrSub: "status 503"},
+		{name: "invalid response", status: http.StatusOK, body: `not-json`, wantErrSub: "decoding response"},
+		{name: "missing registry URL", status: http.StatusOK, body: `{"data":{}}`, wantErrSub: "missing data.registryUrl"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f, ctx := newSSORegistryLoginFixture(t, tc.status, tc.body)
+			err := LoginHandler(ctx)
+			if err == nil || !strings.Contains(err.Error(), "discovering registry URL") || !strings.Contains(err.Error(), tc.wantErrSub) {
+				t.Fatalf("LoginHandler() error = %v, want discovery error containing %q", err, tc.wantErrSub)
+			}
+			cfg, loadErr := config.LoadConfig()
+			if loadErr != nil {
+				t.Fatalf("loading config: %v", loadErr)
+			}
+			if _, exists := cfg.Profiles["default"]; exists {
+				t.Fatal("failed registry discovery saved an SSO profile")
+			}
+			if f.registryRequests != 1 || f.authorization != "Bearer "+f.accessToken {
+				t.Fatalf("system/info request count = %d, Authorization = %q", f.registryRequests, f.authorization)
+			}
+		})
+	}
+}
+
+func TestLoginHandlerSSORegistryDiscoveryFailurePreservesExistingProfile(t *testing.T) {
+	f, ctx := newSSORegistryLoginFixture(t, http.StatusInternalServerError, `{"message":"failed"}`)
+	ctx.FlagValues["overwrite"] = true
+	existing := &config.Profile{
+		APIUrl:      "https://old.example.com",
+		AccountID:   "old-account",
+		OrgID:       "old-org",
+		ProjectID:   "old-project",
+		RegistryURL: "https://old-registry.example.com",
+		AuthType:    config.AuthTypeSSO,
+	}
+	if err := config.SaveConfig(&config.Config{Profiles: map[string]*config.Profile{"default": existing}}); err != nil {
+		t.Fatalf("saving existing profile: %v", err)
+	}
+
+	if err := LoginHandler(ctx); err == nil || !strings.Contains(err.Error(), "discovering registry URL") {
+		t.Fatalf("LoginHandler() error = %v, want registry discovery failure", err)
+	}
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("loading config: %v", err)
+	}
+	if !reflect.DeepEqual(cfg.Profiles["default"], existing) {
+		t.Fatalf("existing profile changed after failed discovery: got %#v, want %#v", cfg.Profiles["default"], existing)
+	}
+	if f.registryRequests != 1 {
+		t.Fatalf("system/info requests = %d, want 1", f.registryRequests)
+	}
+}
+
+func TestDockerHelperUsesRegistryURLSavedBySSOLogin(t *testing.T) {
+	const registryURL = "https://pkg.qa.harness.io"
+	f, ctx := newSSORegistryLoginFixture(t, http.StatusOK, fmt.Sprintf(`{"data":{"registryUrl":%q}}`, registryURL))
+	if err := LoginHandler(ctx); err != nil {
+		t.Fatalf("LoginHandler() error = %v", err)
+	}
+	f.server.Close()
+
+	oldStdin, oldStdout := os.Stdin, os.Stdout
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin, os.Stdout = stdinR, stdoutW
+	defer func() {
+		os.Stdin, os.Stdout = oldStdin, oldStdout
+		stdinR.Close()
+		stdoutR.Close()
+	}()
+	if _, err := io.WriteString(stdinW, registryURL+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	stdinW.Close()
+	helperCtx := testCtx(map[string]any{"profile": "default"})
+	helperCtx.Id = "get"
+	if err := DockerHelperHandler(helperCtx); err != nil {
+		t.Fatalf("DockerHelperHandler() error = %v", err)
+	}
+	stdoutW.Close()
+	output, err := io.ReadAll(stdoutR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var credential dockerCredential
+	if err := json.Unmarshal(output, &credential); err != nil {
+		t.Fatalf("decoding helper output %q: %v", output, err)
+	}
+	if credential.Username != dockerHelperUsername || credential.Secret != f.accessToken {
+		t.Fatal("helper did not return the SSO credentials saved by login")
+	}
+	if f.registryRequests != 1 {
+		t.Fatalf("system/info requests = %d after helper request, want only the login request", f.registryRequests)
+	}
+}
+
+func ssoRegistryTestJWT(expiry time.Time) string {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`))
+	payload, _ := json.Marshal(map[string]any{
+		"account_id": "acctid",
+		"email":      "user@example.com",
+		"exp":        expiry.Unix(),
+	})
+	return header + "." + base64.RawURLEncoding.EncodeToString(payload) + ".signature"
+}

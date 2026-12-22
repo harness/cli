@@ -977,7 +977,12 @@ func validateAndFetch(apiURL, token string) (accountID, regURL string, err error
 			return "", "", err
 		}
 	}
-	regURL, _ = fetchRegistryURL(apiURL, token, accountID)
+	regURL, _ = fetchRegistryURL(&pkgauth.ResolvedAuth{
+		AuthType:  pkgauth.AuthTypePAT,
+		APIUrl:    apiURL,
+		AccountID: accountID,
+		PATToken:  token,
+	})
 	return accountID, regURL, nil
 }
 

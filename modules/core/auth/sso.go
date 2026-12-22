@@ -33,6 +33,8 @@ const (
 	ssoCallbackTimeout = 5 * time.Minute
 )
 
+var ssoPKCEFlow = runPKCEFlow
+
 // runSSOLogin implements the SSO half of `harness auth login --sso`, reached either
 // from the flag or from the "Login with SSO" row of the login wizard's URL picker.
 // The caller has already validated profileName and resolved the overwrite decision.
@@ -62,7 +64,7 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 		return fmt.Errorf("SSO discovery failed: %w", err)
 	}
 
-	token, refreshToken, accountID, subdomain, email, err := runPKCEFlow(meta)
+	token, refreshToken, accountID, subdomain, email, err := ssoPKCEFlow(meta)
 	if err != nil {
 		return fmt.Errorf("SSO login failed: %w", err)
 	}
@@ -70,6 +72,19 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 	apiURL, err := resolveAPIURL(token, accountID, subdomain)
 	if err != nil {
 		return err
+	}
+
+	registryURL, err := fetchRegistryURL(&auth.ResolvedAuth{
+		AuthType:  auth.AuthTypeSSO,
+		APIUrl:    apiURL,
+		AccountID: accountID,
+		SSOToken:  token,
+	})
+	if err != nil {
+		return fmt.Errorf("discovering registry URL: %w", err)
+	}
+	if registryURL == "" {
+		return fmt.Errorf("discovering registry URL: system/info response missing data.registryUrl")
 	}
 
 	// Reuse the existing set-wizard to pick org/project. Without a TTY, or when both
@@ -125,15 +140,16 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 	}
 
 	cfg.Profiles[profileName] = &config.Profile{
-		APIUrl:    apiURL,
-		UIUrl:     resolveUIURL(subdomain),
-		AccountID: accountID,
-		OrgID:     orgID,
-		ProjectID: projectID,
-		AuthType:  auth.AuthTypeSSO,
-		Email:     email,
-		UserType:  userType,
-		UserID:    userID,
+		APIUrl:      apiURL,
+		UIUrl:       resolveUIURL(subdomain),
+		AccountID:   accountID,
+		OrgID:       orgID,
+		ProjectID:   projectID,
+		RegistryURL: registryURL,
+		AuthType:    auth.AuthTypeSSO,
+		Email:       email,
+		UserType:    userType,
+		UserID:      userID,
 	}
 	if err := config.SaveConfig(cfg); err != nil {
 		return fmt.Errorf("saving profile: %w", err)
