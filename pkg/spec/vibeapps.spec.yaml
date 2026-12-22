@@ -627,8 +627,8 @@ commands:
     short: "Roll back to the previous successful version: harness execute vibeapp:rollback <app-id>"
     long: |
       Deploys the newest successful version other than the live one behind the
-      usual approval gate. A transient conflict while the previous run settles is
-      retried briefly; other conflicts are returned immediately.
+      usual approval gate. Conflicts are returned immediately; only an accepted
+      deployment is followed.
     handler_type: workflow
     workflow_id: rollback_vibeapp
     flags: *app_deployment_flags

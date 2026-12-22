@@ -4,14 +4,10 @@
 package vibeapps
 
 import (
-	"bytes"
-	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/harness/cli/v3/pkg/client"
 )
@@ -88,101 +84,6 @@ func TestDecodeVibeErrorHintTable(t *testing.T) {
 			err := decodeVibeError(&client.APIError{Status: http.StatusConflict, Body: []byte(body)})
 			if hint == "" || !strings.Contains(err.Error(), "hint: "+hint) {
 				t.Errorf("error = %v, want hint %q", err, hint)
-			}
-		})
-	}
-}
-
-func TestRetryVibeTransientConflictSettlingDeploy(t *testing.T) {
-	saved := vibeConflictRetry
-	t.Cleanup(func() { vibeConflictRetry = saved })
-	vibeConflictRetry.attempts = 3
-	vibeConflictRetry.sleep = func(context.Context, time.Duration) bool { return true }
-
-	for _, test := range []struct {
-		name          string
-		finished      bool
-		checkErr      error
-		failures      int
-		wantCalls     int
-		wantChecks    int
-		wantErr       bool
-		wantRetryNote bool
-	}{
-		{name: "finished run is retried and succeeds", finished: true, failures: 1, wantCalls: 2, wantChecks: 1, wantRetryNote: true},
-		{name: "running run is not retried", failures: 1, wantCalls: 1, wantChecks: 1, wantErr: true},
-		{name: "check error is not retried", checkErr: fmt.Errorf("status unavailable"), failures: 1, wantCalls: 1, wantChecks: 1, wantErr: true},
-		{name: "budget exhausted returns original error", finished: true, failures: 4, wantCalls: 3, wantChecks: 2, wantErr: true, wantRetryNote: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			calls, checks := 0, 0
-			original := &ApiError{Status: http.StatusConflict, Code: "deploy_in_progress", Message: "settling", Hint: "retry later"}
-			var out bytes.Buffer
-			raw, err := retryVibeTransientConflict(context.Background(), &out, func() (any, error) {
-				calls++
-				if calls <= test.failures {
-					return nil, original
-				}
-				return map[string]any{"id": "deployment"}, nil
-			}, func() (bool, error) {
-				checks++
-				return test.finished, test.checkErr
-			})
-			if calls != test.wantCalls || checks != test.wantChecks {
-				t.Fatalf("calls=%d checks=%d, want %d and %d", calls, checks, test.wantCalls, test.wantChecks)
-			}
-			if test.wantErr {
-				if err != original {
-					t.Fatalf("error = %v, want original %v", err, original)
-				}
-			} else if err != nil || raw == nil {
-				t.Fatalf("raw=%v err=%v", raw, err)
-			}
-			wantNotes := 0
-			if test.wantRetryNote {
-				wantNotes = 1
-			}
-			if got := strings.Count(out.String(), "the previous run is still settling; retrying..."); got != wantNotes {
-				t.Fatalf("retry notes=%d output=%q", got, out.String())
-			}
-		})
-	}
-}
-
-func TestVibeLatestRunFinished(t *testing.T) {
-	for _, test := range []struct {
-		name       string
-		version    map[string]any
-		owner      string
-		runID      string
-		status     string
-		wantFinish bool
-	}{
-		{name: "finished deployment", version: map[string]any{"deploymentId": "deployment", "onboardingId": "old"}, owner: "deployments", runID: "deployment", status: "SUCCESS", wantFinish: true},
-		{name: "failed onboarding is finished", version: map[string]any{"onboardingId": "onboarding"}, owner: "onboardings", runID: "onboarding", status: "FAILED", wantFinish: true},
-		{name: "running deployment", version: map[string]any{"deploymentId": "deployment"}, owner: "deployments", runID: "deployment", status: "RUNNING"},
-		{name: "waiting onboarding", version: map[string]any{"onboardingId": "onboarding"}, owner: "onboardings", runID: "onboarding", status: "WAITING"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			base := spacePath("space") + "/apps/app"
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case base + "/versions":
-					if r.URL.Query().Get("size") != "1" {
-						t.Errorf("size = %q, want 1", r.URL.Query().Get("size"))
-					}
-					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": []any{test.version}})
-				case base + "/" + test.owner + "/" + test.runID + "/status":
-					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"status": test.status})
-				default:
-					t.Errorf("unexpected path %s", r.URL.Path)
-					writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
-				}
-			}))
-			t.Cleanup(server.Close)
-			finished, err := vibeLatestRunFinished(deployTestContext(server.URL), "space", "app")()
-			if err != nil || finished != test.wantFinish {
-				t.Fatalf("finished=%t err=%v, want %t", finished, err, test.wantFinish)
 			}
 		})
 	}

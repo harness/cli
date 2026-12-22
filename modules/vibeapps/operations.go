@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"sort"
@@ -287,13 +286,7 @@ func redeployVibeappWithWriters(ctx *cmdctx.Ctx, out, errOut io.Writer) error {
 	appID := ctx.Id
 	spaceID := cmdctx.GetString(ctx.FlagValues, "space")
 	jsonOutput := ctx.FormatFlags.Format == "json"
-	retryOut := out
-	if jsonOutput {
-		retryOut = io.Discard
-	}
-	raw, err := retryVibeTransientConflict(ctx.Context, retryOut, func() (any, error) {
-		return postVibeJSON(ctx, spacePath(spaceID)+"/apps/"+appID+"/versions", nil)
-	}, vibeLatestRunFinished(ctx, spaceID, appID))
+	raw, err := postVibeJSON(ctx, spacePath(spaceID)+"/apps/"+appID+"/versions", nil)
 	if err != nil {
 		return fmt.Errorf("redeploying app %s: %w", appID, err)
 	}
@@ -314,51 +307,11 @@ func rollbackVibeapp(ctx *cmdctx.Ctx) error {
 func rollbackVibeappWithWriters(ctx *cmdctx.Ctx, out, errOut io.Writer) error {
 	appID := ctx.Id
 	appPath := spacePath(cmdctx.GetString(ctx.FlagValues, "space")) + "/apps/" + appID
-	retryOut := out
-	if ctx.FormatFlags.Format == "json" {
-		retryOut = io.Discard
-	}
-	raw, err := retryVibeTransientConflict(ctx.Context, retryOut, func() (any, error) {
-		raw, err := postVibeJSON(ctx, appPath+"/deployments/rollback", nil)
-		// Right after a deploy the service briefly reports no_rollback_target even
-		// though two successful versions exist; report that as a transient conflict.
-		var apiErr *ApiError
-		if errors.As(err, &apiErr) && apiErr.Code == "no_rollback_target" && vibeHasRollbackCandidate(ctx, appPath) {
-			return nil, &ApiError{Status: http.StatusConflict, Code: "conflict", RequestID: apiErr.RequestID,
-				Message: "a successful earlier version exists, but the previous deploy is still settling", Hint: "retry the rollback in a minute"}
-		}
-		return raw, err
-	}, vibeLatestRunFinished(ctx, cmdctx.GetString(ctx.FlagValues, "space"), appID))
+	raw, err := postVibeJSON(ctx, appPath+"/deployments/rollback", nil)
 	if err != nil {
 		return fmt.Errorf("rolling back app %s: %w", appID, err)
 	}
 	return followVibeDeploymentResponseWithOptions(ctx, appID, raw, vibeRunStartOptions{Out: out, ErrOut: errOut})
-}
-
-// vibeHasRollbackCandidate reports whether a successful version other than the
-// live one exists, which is what the service's rollback target lookup needs.
-func vibeHasRollbackCandidate(ctx *cmdctx.Ctx, appPath string) bool {
-	apiClient := client.New(ctx)
-	apiClient.NoAccountID = true
-	raw, _, err := apiClient.Get(appPath+"/versions", map[string]string{"size": "100"})
-	if err != nil {
-		return false
-	}
-	var page struct {
-		Content []struct {
-			Status string `json:"status"`
-			Live   bool   `json:"live"`
-		} `json:"content"`
-	}
-	if decodeInto(raw, &page) != nil {
-		return false
-	}
-	for _, version := range page.Content {
-		if version.Status == "SUCCEEDED" && !version.Live {
-			return true
-		}
-	}
-	return false
 }
 
 func vibeVersionDeployIDs(ctx *cmdctx.Ctx) (string, string, error) {
@@ -386,13 +339,7 @@ func deployVibeappVersionWithWriters(ctx *cmdctx.Ctx, out, errOut io.Writer) err
 		return err
 	}
 	path := spacePath(cmdctx.GetString(ctx.FlagValues, "space")) + "/apps/" + appID + "/deployments"
-	retryOut := out
-	if ctx.FormatFlags.Format == "json" {
-		retryOut = io.Discard
-	}
-	raw, err := retryVibeTransientConflict(ctx.Context, retryOut, func() (any, error) {
-		return postVibeJSON(ctx, path, map[string]any{"workloadVersionId": versionID})
-	}, vibeLatestRunFinished(ctx, cmdctx.GetString(ctx.FlagValues, "space"), appID))
+	raw, err := postVibeJSON(ctx, path, map[string]any{"workloadVersionId": versionID})
 	if err != nil {
 		return fmt.Errorf("deploying version %s: %w", versionID, err)
 	}
@@ -649,7 +596,7 @@ func printVibeWorkflowCheck(out io.Writer, ctx *cmdctx.Ctx, appID, runID string)
 	fmt.Fprintf(out, "Check the app with:\n%s\n", vibeWorkflowCheckCommand(ctx, appID))
 }
 
-func runVibeAppWorkflowWithWriters(ctx *cmdctx.Ctx, operation string, body any, patch, retrySettling bool, out, errOut io.Writer) error {
+func runVibeAppWorkflowWithWriters(ctx *cmdctx.Ctx, operation string, body any, patch bool, out, errOut io.Writer) error {
 	appID := ctx.Id
 	spaceID := cmdctx.GetString(ctx.FlagValues, "space")
 	path := spacePath(spaceID) + "/apps/" + appID + "/" + operation
@@ -660,17 +607,7 @@ func runVibeAppWorkflowWithWriters(ctx *cmdctx.Ctx, operation string, body any, 
 		return postVibeJSON(ctx, path, body)
 	}
 	jsonOutput := ctx.FormatFlags.Format == "json"
-	retryOut := out
-	if jsonOutput {
-		retryOut = io.Discard
-	}
-	var raw any
-	var err error
-	if retrySettling {
-		raw, err = retryVibeTransientConflict(ctx.Context, retryOut, request, vibeLatestRunFinished(ctx, spaceID, appID))
-	} else {
-		raw, err = request()
-	}
+	raw, err := request()
 	if err != nil {
 		return fmt.Errorf("starting %s for app %s: %w", operation, appID, err)
 	}
@@ -789,7 +726,7 @@ func pauseVibeapp(ctx *cmdctx.Ctx) error {
 }
 
 func pauseVibeappWithWriters(ctx *cmdctx.Ctx, out, errOut io.Writer) error {
-	return runVibeAppWorkflowWithWriters(ctx, "pause", nil, false, true, out, errOut)
+	return runVibeAppWorkflowWithWriters(ctx, "pause", nil, false, out, errOut)
 }
 
 func resumeVibeapp(ctx *cmdctx.Ctx) error {
@@ -797,7 +734,7 @@ func resumeVibeapp(ctx *cmdctx.Ctx) error {
 }
 
 func resumeVibeappWithWriters(ctx *cmdctx.Ctx, out, errOut io.Writer) error {
-	return runVibeAppWorkflowWithWriters(ctx, "resume", nil, false, true, out, errOut)
+	return runVibeAppWorkflowWithWriters(ctx, "resume", nil, false, out, errOut)
 }
 
 func normalizeVibeAppSize(size string) (string, error) {
@@ -819,7 +756,7 @@ func scaleVibeappWithWriters(ctx *cmdctx.Ctx, out, errOut io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return runVibeAppWorkflowWithWriters(ctx, "scale", map[string]any{"size": size}, false, true, out, errOut)
+	return runVibeAppWorkflowWithWriters(ctx, "scale", map[string]any{"size": size}, false, out, errOut)
 }
 
 func updateVibeappSubdomain(ctx *cmdctx.Ctx) error {
@@ -828,5 +765,5 @@ func updateVibeappSubdomain(ctx *cmdctx.Ctx) error {
 
 func updateVibeappSubdomainWithWriters(ctx *cmdctx.Ctx, out, errOut io.Writer) error {
 	subdomain := cmdctx.GetString(ctx.FlagValues, "subdomain")
-	return runVibeAppWorkflowWithWriters(ctx, "subdomain", map[string]any{"subdomain": subdomain}, true, false, out, errOut)
+	return runVibeAppWorkflowWithWriters(ctx, "subdomain", map[string]any{"subdomain": subdomain}, true, out, errOut)
 }

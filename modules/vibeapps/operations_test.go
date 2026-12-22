@@ -219,61 +219,6 @@ func TestDecideVibeRunJSON(t *testing.T) {
 	}
 }
 
-func TestRetryVibeTransientConflict(t *testing.T) {
-	original := vibeConflictRetry
-	defer func() { vibeConflictRetry = original }()
-	vibeConflictRetry.interval = time.Millisecond
-	vibeConflictRetry.attempts = 4
-	vibeConflictRetry.sleep = func(context.Context, time.Duration) bool { return true }
-
-	t.Run("generic conflict succeeds within the bound", func(t *testing.T) {
-		calls := 0
-		raw, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
-			calls++
-			if calls < 3 {
-				return nil, &ApiError{Status: http.StatusConflict, Code: "conflict", Message: "settling"}
-			}
-			return map[string]any{"id": "deployment"}, nil
-		}, nil)
-		if err != nil || calls != 3 || raw == nil {
-			t.Fatalf("raw=%v calls=%d err=%v", raw, calls, err)
-		}
-	})
-
-	t.Run("generic conflict stops at the bound", func(t *testing.T) {
-		calls := 0
-		_, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
-			calls++
-			return nil, &ApiError{Status: http.StatusConflict, Code: "conflict", Message: "settling"}
-		}, nil)
-		if !isVibeErrorCode(err, "conflict") || calls != vibeConflictRetry.attempts {
-			t.Fatalf("calls=%d err=%v", calls, err)
-		}
-	})
-
-	t.Run("specific conflict is not retried", func(t *testing.T) {
-		calls := 0
-		_, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
-			calls++
-			return nil, &ApiError{Status: http.StatusConflict, Code: "app_workflow_in_progress", Message: "busy"}
-		}, nil)
-		if !isVibeErrorCode(err, "app_workflow_in_progress") || calls != 1 {
-			t.Fatalf("calls=%d err=%v", calls, err)
-		}
-	})
-
-	t.Run("non-409 conflict code is not retried", func(t *testing.T) {
-		calls := 0
-		_, err := retryVibeTransientConflict(context.Background(), &bytes.Buffer{}, func() (any, error) {
-			calls++
-			return nil, &ApiError{Status: http.StatusInternalServerError, Code: "conflict", Message: "unexpected"}
-		}, nil)
-		if !isVibeErrorCode(err, "conflict") || calls != 1 {
-			t.Fatalf("calls=%d err=%v", calls, err)
-		}
-	})
-}
-
 func TestFollowVibeWorkflow(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -433,46 +378,41 @@ func TestVibeVersionDeployIDsAndError(t *testing.T) {
 	}
 }
 
-func TestDeployVibeappVersionRetriesFinishedPreviousRun(t *testing.T) {
-	saved := vibeConflictRetry
-	t.Cleanup(func() { vibeConflictRetry = saved })
-	vibeConflictRetry.attempts = 3
-	vibeConflictRetry.sleep = func(context.Context, time.Duration) bool { return true }
-
-	base := spacePath("space") + "/apps/app"
-	deploys, statusChecks := 0, 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == base+"/deployments":
-			deploys++
-			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["workloadVersionId"] != "version" {
-				t.Errorf("deployment body=%v err=%v", body, err)
-			}
-			if deploys == 1 {
-				writeDeployTestError(t, w, http.StatusConflict, "deploy_in_progress", "previous run is settling")
-				return
-			}
-			writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "new-deployment"})
-		case r.Method == http.MethodGet && r.URL.Path == base+"/versions":
-			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": []any{map[string]any{"deploymentId": "previous-deployment"}}})
-		case r.Method == http.MethodGet && r.URL.Path == base+"/deployments/previous-deployment/status":
-			statusChecks++
-			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"status": "SUCCESS"})
-		default:
-			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-			writeDeployTestError(t, w, http.StatusNotFound, "not_found", "unexpected")
+func TestVibeOperationsDoNotRetryConflicts(t *testing.T) {
+	for _, code := range []string{"conflict", "deploy_in_progress"} {
+		for _, operation := range []string{"redeploy", "rollback", "version-deploy", "pause", "resume", "scale"} {
+			t.Run(code+"/"+operation, func(t *testing.T) {
+				requests := 0
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					requests++
+					if r.Method != http.MethodPost {
+						t.Errorf("unexpected status or lookup request %s %s", r.Method, r.URL.Path)
+					}
+					writeDeployTestError(t, w, http.StatusConflict, code, "request rejected")
+				}))
+				t.Cleanup(server.Close)
+				ctx := deployTestContext(server.URL)
+				ctx.Id = "app"
+				ctx.Ids = map[string]string{"app": "app", "version": "version"}
+				ctx.FlagValues = map[string]any{"space": "space", "size": "SMALL", "no-follow": true}
+				var out, errOut bytes.Buffer
+				var err error
+				switch operation {
+				case "redeploy":
+					err = redeployVibeappWithWriters(ctx, &out, &errOut)
+				case "rollback":
+					err = rollbackVibeappWithWriters(ctx, &out, &errOut)
+				case "version-deploy":
+					ctx.Id = "app/version"
+					err = deployVibeappVersionWithWriters(ctx, &out, &errOut)
+				case "pause", "resume", "scale":
+					err = runVibeAppOperationForTest(ctx, operation, &out, &errOut)
+				}
+				if requests != 1 || err == nil || !strings.Contains(err.Error(), code) {
+					t.Fatalf("requests=%d err=%v, want one request and %s", requests, err, code)
+				}
+			})
 		}
-	}))
-	t.Cleanup(server.Close)
-	ctx := deployTestContext(server.URL)
-	ctx.Id = "app/version"
-	ctx.Ids = map[string]string{"app": "app", "version": "version"}
-	if err := deployVibeappVersion(ctx); err != nil {
-		t.Fatalf("deploy version: %v", err)
-	}
-	if deploys != 2 || statusChecks != 1 {
-		t.Fatalf("deploys=%d status checks=%d, want 2 and 1", deploys, statusChecks)
 	}
 }
 
@@ -492,63 +432,22 @@ func TestVibeRedeployRun(t *testing.T) {
 	}
 }
 
-func TestRollbackVibeappRetriesStaleNoRollbackTarget(t *testing.T) {
-	original := vibeConflictRetry
-	defer func() { vibeConflictRetry = original }()
-	vibeConflictRetry.attempts = 3
-	vibeConflictRetry.sleep = func(context.Context, time.Duration) bool { return true }
-
-	for _, tt := range []struct {
-		name          string
-		versions      []map[string]any
-		wantRollbacks int
-		wantErr       string
-	}{
-		{
-			name:          "earlier successful version exists",
-			versions:      []map[string]any{{"status": "SUCCEEDED", "live": true}, {"status": "SUCCEEDED", "live": false}},
-			wantRollbacks: 2,
-		},
-		{
-			name:          "only the live version succeeded",
-			versions:      []map[string]any{{"status": "SUCCEEDED", "live": true}, {"status": "FAILED", "live": false}},
-			wantRollbacks: 1, wantErr: "no_rollback_target",
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			rollbacks := 0
-			base := spacePath("space") + "/apps/app"
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch {
-				case r.Method == http.MethodPost && r.URL.Path == base+"/deployments/rollback":
-					rollbacks++
-					if rollbacks == 1 {
-						writeDeployTestError(t, w, http.StatusConflict, "no_rollback_target", "There is no earlier successful version to roll back to.")
-						return
-					}
-					writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "rollback-deployment"})
-				case r.Method == http.MethodGet && r.URL.Path == base+"/versions":
-					writeDeployTestJSON(t, w, http.StatusOK, map[string]any{"content": tt.versions})
-				default:
-					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			t.Cleanup(server.Close)
-			ctx := spaceTestContext(server.URL, "org", "project")
-			ctx.Id = "app"
-			ctx.FlagValues = map[string]any{"space": "space", "no-follow": true}
-			err := rollbackVibeapp(ctx)
-			if rollbacks != tt.wantRollbacks {
-				t.Fatalf("rollback calls = %d, want %d", rollbacks, tt.wantRollbacks)
-			}
-			if tt.wantErr == "" && err != nil {
-				t.Fatalf("rollback: %v", err)
-			}
-			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
-				t.Fatalf("err = %v, want %q", err, tt.wantErr)
-			}
-		})
+func TestRollbackVibeappDoesNotProbeOrRetryNoRollbackTarget(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/deployments/rollback") {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		writeDeployTestError(t, w, http.StatusConflict, "no_rollback_target", "There is no earlier successful version to roll back to.")
+	}))
+	t.Cleanup(server.Close)
+	ctx := spaceTestContext(server.URL, "org", "project")
+	ctx.Id = "app"
+	ctx.FlagValues = map[string]any{"space": "space", "no-follow": true}
+	err := rollbackVibeapp(ctx)
+	if requests != 1 || err == nil || !strings.Contains(err.Error(), "no_rollback_target") {
+		t.Fatalf("requests=%d err=%v", requests, err)
 	}
 }
 
