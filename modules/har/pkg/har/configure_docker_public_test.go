@@ -62,7 +62,17 @@ func TestConfigureDockerPublicPluginSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, stdout, stderr := runDockerConfigurePublic(t, harnessPath, home)
+	code, stdout, stderr := runDockerConfigurePublic(t, harnessPath, home, "--help")
+	if code != 0 {
+		t.Fatalf("help: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	for _, documented := range []string{"$DOCKER_CONFIG/config.json", "DOCKER_CONFIG is nonempty", "~/.docker/config.json"} {
+		if !strings.Contains(stdout, documented) {
+			t.Errorf("help stdout = %q, want documented config path %q", stdout, documented)
+		}
+	}
+
+	code, stdout, stderr = runDockerConfigurePublic(t, harnessPath, home)
 	if code != 0 {
 		t.Fatalf("create: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
@@ -192,9 +202,9 @@ func TestConfigureDockerPublicPluginSmoke(t *testing.T) {
 	}
 }
 
-func runDockerConfigurePublic(t *testing.T, harnessPath, home string) (int, string, string) {
+func runDockerConfigurePublic(t *testing.T, harnessPath, home string, args ...string) (int, string, string) {
 	t.Helper()
-	cmd := exec.Command(harnessPath, "configure", "registry:docker")
+	cmd := exec.Command(harnessPath, append([]string{"configure", "registry:docker"}, args...)...)
 	cmd.Dir = home
 	cmd.Env = append(os.Environ(),
 		"HOME="+home,
