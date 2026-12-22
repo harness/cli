@@ -155,10 +155,15 @@ harness install cli --force          # reinstall even if already up to date
 harness install cli --core-only      # skip module updates
 ```
 
+Each install or upgrade also installs or refreshes `docker-credential-harness`
+(`.exe` on Windows) beside `harness`. It never edits Docker config; see
+[Docker, Helm, and OCI with SSO](docs/auth.md#docker-helm-and-oci-with-sso) for the
+opt-in `harness configure registry:docker` setup and profile-selection rules.
+
 | Flag                   | Description                                                          |
 | ---------------------- | -------------------------------------------------------------------- |
 | `--version <v>`        | Version to install (default: `latest`)                               |
-| `--install-dir <path>` | Directory to install the core binary into (default: `~/.local/bin`)  |
+| `--install-dir <path>` | Directory for the core binary and Docker credential helper (default: `~/.local/bin`) |
 | `--force`              | Install even if the current version is already up to date            |
 | `--check`              | Print the resolved version without installing; exits 1 if not found  |
 | `--core-only`          | Only install the core binary, skip module updates                    |
@@ -310,6 +315,10 @@ harness auth login --sso
 ```
 
 Routes straight to the browser-based OAuth2 PKCE flow instead of prompting for a PAT/SAT token. `--org` / `--project` passed on the command line are respected and won't be overwritten by the picker.
+
+Saved SSO profiles can also authenticate Docker and compatible Helm/OCI clients through
+`docker-credential-harness`. See [Docker, Helm, and OCI with SSO](docs/auth.md#docker-helm-and-oci-with-sso),
+including the non-production registry issuer requirement and troubleshooting.
 
 ### Non-interactive login (CI, scripting)
 
@@ -607,6 +616,9 @@ The `har` binary ships alongside `harness` in the default bundle. It manages reg
 | `artifact_file`                  |  ✓   |     |        |        |        |         |      |      |
 
 `configure registry:npm|maven|pip|nuget <id>` wires a local package manager client to a Harness registry.
+`configure registry:docker` instead opts the active saved SSO profile's registry host into
+Docker `credHelpers`, with backup, preservation, atomic writes, and idempotence. See
+[Docker, Helm, and OCI with SSO](docs/auth.md#docker-helm-and-oci-with-sso).
 
 **Push variants (†)** — pick the variant that matches your package type; each validates the file format and sets the correct registry type:
 

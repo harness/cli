@@ -101,6 +101,98 @@ When you run `harness auth login` interactively, "Login with SSO" is also one of
 
 ---
 
+## Docker, Helm, and OCI with SSO
+
+Docker can obtain the active saved SSO profile's short-lived token from
+`docker-credential-harness`; no `docker login`, PAT, or SAT is used. The helper
+refreshes an expired or nearly expired access token and persists rotated SSO
+credentials through the same refresh path as other CLI commands.
+
+### Install and configure
+
+Install or upgrade the CLI. This installs `docker-credential-harness` (with an
+`.exe` suffix on Windows) beside `harness`, including when `--install-dir` selects
+a custom directory, and refreshes it on subsequent upgrades:
+
+```sh
+harness install cli
+# Or: harness install cli --install-dir /path/on/PATH --core-only
+```
+
+The install directory must be on `PATH` so Docker can find the helper. Installation
+never edits Docker configuration. Opt in separately after installing the HAR module:
+
+```sh
+harness auth login --sso --profile <name>
+HARNESS_PROFILE=<name> harness configure registry:docker
+```
+
+The configure command writes the active profile's canonical `registry_url` host to
+`credHelpers` in `${DOCKER_CONFIG}/config.json`, or `~/.docker/config.json` when
+`DOCKER_CONFIG` is unset. It preserves other JSON settings and credential helpers,
+creates a timestamped backup under `~/.harness` before a change, writes atomically,
+and makes no change when the entry is already correct. Invalid JSON or an invalid
+`credHelpers` value is rejected without overwriting the file.
+
+A manual binary installation must also copy `harness` to
+`docker-credential-harness` beside it; see [Manual Install](manual-install.md).
+
+### Profile and host selection
+
+The helper follows the normal `--profile`, `HARNESS_PROFILE`, then default-profile
+selection rules. Docker cannot add a CLI `--profile` flag to helper invocations, so
+set `HARNESS_PROFILE` in Docker's environment to select a non-default profile. An
+explicit profile or `HARNESS_PROFILE` also prevents `HARNESS_API_KEY` from switching
+the command to env-var authentication. The helper rejects PAT/SAT and env-var auth:
+a saved SSO profile is mandatory.
+
+`get` accepts a bare host or an HTTP(S) URL and compares only the normalized host
+and optional port with the active profile's `registry_url`. It never returns a token
+for a different host. If SSO login could not discover and save `registry_url`, log in
+again after upgrading so the profile contains the correct environment-specific host.
+
+Docker, Helm OCI, and OCI clients that support Docker credential helpers can share
+this configuration. For example, use `helm push <chart> oci://<registry-host>/<path>`
+or an ORAS/crane command against the same host without a separate login. The client
+must implement Docker `credHelpers` lookup; clients that only read static `auths`
+entries need their own Docker credential-store integration. Live Helm and generic
+OCI client/server compatibility is environment- and client-version-dependent and is
+not guaranteed by installation alone.
+
+Non-production registry deployments must trust the issuer used by SSO login through
+`REGISTRY_HARNESS_ID_PROVIDERS`; the CLI cannot override registry-side issuer trust.
+Production uses `https://id.harness.io/idp/realms/HarnessIDP`. Set the override to the
+issuer configured for the target non-production environment, and use a registry
+version that accepts Harness ID tokens. Otherwise authentication can fail even when
+the helper returns a valid token. QA and other remote environments still require
+separate deployment and client verification.
+
+### Protocol and troubleshooting
+
+`harness auth docker-helper get|store|erase|list` implements the standard Docker
+protocol. `store` and `erase` are intentional no-ops. `list` prints only the registry
+host and the fixed username `_harness_sso_token`, never a secret. `get` prints the
+SSO token in the required JSON `Secret` field, so do not log or share its output.
+An unauthorized host returns `credentials not found in native keychain` with exit 1.
+
+- **Docker cannot find the helper:** confirm `docker-credential-harness` is beside
+  `harness`, the directory is on `PATH`, and Docker inherits that `PATH`.
+- **Credentials not found:** compare the host and optional port in `credHelpers`
+  with the selected profile's `registry_url`, then rerun
+  `configure registry:docker`. Do not add an entry for an unrelated host.
+- **SSO required:** unset `HARNESS_API_KEY` or select the intended saved profile
+  explicitly, then run `harness auth login --sso --profile <name>`.
+- **Expired session or refresh failure:** run
+  `harness auth login --sso --profile <name>` again. Check expiry with
+  `harness auth sso_status --profile <name>`.
+- **401 from a non-production registry:** verify its
+  `REGISTRY_HARNESS_ID_PROVIDERS` issuer override and registry version with the
+  environment administrator.
+- **Helm or another OCI client does not call the helper:** verify that client
+  version supports Docker `credHelpers` and is reading the same `DOCKER_CONFIG`.
+
+---
+
 ## Config Files
 
 Credentials are split across two files for security — profile metadata is separate from tokens.

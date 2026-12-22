@@ -69,6 +69,10 @@ mkdir -p ~/.local/bin
 mv /tmp/harness-install/harness ~/.local/bin/harness
 chmod +x ~/.local/bin/harness
 
+# optional: Docker/Helm/OCI SSO credential helper
+cp ~/.local/bin/harness ~/.local/bin/docker-credential-harness
+chmod +x ~/.local/bin/docker-credential-harness
+
 # register the bundled har plugin (skip if using harness-core)
 ~/.local/bin/harness install plugin /tmp/harness-install/harness-har
 ```
@@ -80,9 +84,17 @@ Expand-Archive harness-bundle_<version>_windows_amd64.zip -DestinationPath $env:
 New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\Programs\harness"
 Copy-Item "$env:TEMP\harness-install\harness.exe" "$env:LOCALAPPDATA\Programs\harness\"
 
+# optional: Docker/Helm/OCI SSO credential helper
+Copy-Item "$env:LOCALAPPDATA\Programs\harness\harness.exe" "$env:LOCALAPPDATA\Programs\harness\docker-credential-harness.exe"
+
 # register the bundled har plugin (skip if using harness-core)
 & "$env:LOCALAPPDATA\Programs\harness\harness.exe" install plugin "$env:TEMP\harness-install\harness-har.exe"
 ```
+
+The optional helper copy enables [Docker, Helm, and OCI with SSO](auth.md#docker-helm-and-oci-with-sso).
+It uses its executable name to dispatch to the credential protocol and must be refreshed
+whenever `harness` is replaced manually. Neither this copy nor installation edits Docker
+config; run `harness configure registry:docker` to opt in.
 
 `~/.local/bin` (Unix) and `%LOCALAPPDATA%\Programs\harness` (Windows) match the default
 installer locations for the **core** binary, and any directory on your `PATH` works. The
@@ -126,6 +138,7 @@ On Windows Command Prompt, use `harness.exe version` if the install directory is
 
 ## Upgrading later
 
-Once installed, `harness install cli` can upgrade in place — see the
+Once installed, `harness install cli` can upgrade both `harness` and an installed
+`docker-credential-harness` in place — see the
 [Upgrade section in the README](../README.md#-upgrade). If `harness install cli` also can't
 reach GitHub in your environment, repeat steps 1–3 above with the new version.

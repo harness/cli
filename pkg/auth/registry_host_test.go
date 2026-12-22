@@ -1,0 +1,40 @@
+// Copyright © 2026 Harness Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package auth
+
+import "testing"
+
+func TestRegistryHost(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{name: "bare host", raw: "registry.example.test", want: "registry.example.test"},
+		{name: "scheme slash and case", raw: " HTTPS://REGISTRY.EXAMPLE.TEST/ ", want: "registry.example.test"},
+		{name: "path is not host identity", raw: "https://registry.example.test/v2/", want: "registry.example.test"},
+		{name: "port", raw: "registry.example.test:5443", want: "registry.example.test:5443"},
+		{name: "trailing dot", raw: "registry.example.test.", want: "registry.example.test"},
+		{name: "IPv6", raw: "https://[2001:DB8::1]:5443/", want: "[2001:db8::1]:5443"},
+		{name: "empty", raw: " ", wantErr: true},
+		{name: "missing host", raw: "https:///path", wantErr: true},
+		{name: "unsupported scheme", raw: "ftp://registry.example.test", wantErr: true},
+		{name: "userinfo", raw: "https://user@registry.example.test", wantErr: true},
+		{name: "query", raw: "https://registry.example.test/?x=1", wantErr: true},
+		{name: "fragment", raw: "https://registry.example.test/#fragment", wantErr: true},
+		{name: "bad port", raw: "registry.example.test:bad", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := RegistryHost(tt.raw)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("RegistryHost() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("RegistryHost() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

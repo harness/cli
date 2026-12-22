@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/config"
@@ -500,6 +501,24 @@ func TestFetchRegistryURL(t *testing.T) {
 				t.Fatalf("fetchRegistryURL = %q, want %q", got, tc.wantURL)
 			}
 		})
+	}
+}
+
+func TestFetchRegistryURLUsesBearerForSSO(t *testing.T) {
+	token := dockerHelperJWT(time.Now().Add(time.Hour))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer "+token {
+			t.Errorf("Authorization = %q, want bearer SSO token", got)
+		}
+		if got := r.Header.Get("x-api-key"); got != "" {
+			t.Errorf("x-api-key = %q, want empty for SSO", got)
+		}
+		_, _ = w.Write([]byte(`{"data":{"registryUrl":"https://registry.example.test"}}`))
+	}))
+	defer srv.Close()
+	got, err := fetchRegistryURL(srv.URL, token, "test-account")
+	if err != nil || got != "https://registry.example.test" {
+		t.Errorf("fetchRegistryURL() = %q, %v", got, err)
 	}
 }
 

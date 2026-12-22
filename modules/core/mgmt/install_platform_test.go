@@ -91,6 +91,20 @@ func TestInstalledBinaryName(t *testing.T) {
 	if got := installedBinaryName("harness.exe"); got != "harness.exe" {
 		t.Errorf("installedBinaryName(\"harness.exe\") = %q, want %q", got, "harness.exe")
 	}
+	for _, tt := range []struct {
+		goos string
+		base string
+		want string
+	}{
+		{goos: "linux", base: dockerCredentialBinaryName, want: dockerCredentialBinaryName},
+		{goos: "darwin", base: dockerCredentialBinaryName, want: dockerCredentialBinaryName},
+		{goos: "windows", base: dockerCredentialBinaryName, want: dockerCredentialBinaryName + ".exe"},
+		{goos: "windows", base: dockerCredentialBinaryName + ".EXE", want: dockerCredentialBinaryName + ".EXE"},
+	} {
+		if got := installedBinaryNameForOS(tt.base, tt.goos); got != tt.want {
+			t.Errorf("installedBinaryNameForOS(%q, %q) = %q, want %q", tt.base, tt.goos, got, tt.want)
+		}
+	}
 }
 
 func TestDefaultInstallDir(t *testing.T) {

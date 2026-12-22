@@ -364,7 +364,11 @@ func fetchRegistryURL(apiURL, token, accountID string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("building request: %w", err)
 	}
-	req.Header.Set("x-api-key", token)
+	if auth.TokenType(token) == auth.TokenKindJWT {
+		req.Header.Set("Authorization", "Bearer "+token)
+	} else {
+		req.Header.Set("x-api-key", token)
+	}
 	auth.SetAccountHeader(req, accountID)
 
 	resp, err := hclient.DoWithProxyCheck(c, req)

@@ -95,8 +95,14 @@ func versionLabel(version string) string {
 }
 
 const (
-	installBinaryName = "harness"
-	installBundleName = "harness-core"
+	installBinaryName          = "harness"
+	installBundleName          = "harness-core"
+	dockerCredentialBinaryName = "docker-credential-harness"
+)
+
+var (
+	resolveCLIReleaseFn = resolveReleaseForPrefix
+	installCLIBinaryFn  = downloadAndInstallBinary
 )
 
 // defaultInstallDir is where the core binary lands when --install-dir is not
@@ -120,7 +126,11 @@ func defaultInstallDir() (string, error) {
 // installedBinaryName returns the file name a binary is stored under on this
 // platform: Windows needs the .exe suffix for the OS to consider it executable.
 func installedBinaryName(base string) string {
-	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(base), ".exe") {
+	return installedBinaryNameForOS(base, runtime.GOOS)
+}
+
+func installedBinaryNameForOS(base, goos string) string {
+	if goos == "windows" && !strings.HasSuffix(strings.ToLower(base), ".exe") {
 		return base + ".exe"
 	}
 	return base
@@ -201,7 +211,7 @@ func InstallCLIHandler(ctx *cmdctx.Ctx) error {
 	}
 	hlog.Debug("platform detected", "platform", platform)
 
-	rel, version, err := resolveReleaseForPrefix(release.Repo, "", version, "", false)
+	rel, version, err := resolveCLIReleaseFn(release.Repo, "", version, "", false)
 	if err != nil {
 		return err
 	}
@@ -243,11 +253,16 @@ func InstallCLIHandler(ctx *cmdctx.Ctx) error {
 			return fmt.Errorf("creating install directory %s: %w", installDir, err)
 		}
 		hlog.Info("downloading", "version", version, "platform", platform)
-		if err := downloadAndInstallBinary(rel, installBundleName, version, platform, installDir, installBinaryName, ""); err != nil {
+		if err := installCLIBinaryFn(rel, installBundleName, version, platform, installDir, installBinaryName, ""); err != nil {
 			return err
 		}
 		fmt.Printf("Installed harness %s to %s\n", version, installedBinPath)
 	}
+
+	if err := installDockerCredentialHelper(installedBinPath, installDir); err != nil {
+		return err
+	}
+	fmt.Printf("Installed %s to %s\n", dockerCredentialBinaryName, filepath.Join(installDir, installedBinaryName(dockerCredentialBinaryName)))
 
 	if coreOnly {
 		return nil
@@ -269,6 +284,36 @@ func InstallCLIHandler(ctx *cmdctx.Ctx) error {
 		fmt.Printf("warning: post-upgrade hook failed: %v\n", err)
 	}
 
+	return nil
+}
+
+func installDockerCredentialHelper(installedBinPath, installDir string) error {
+	source, err := os.Open(installedBinPath)
+	if err != nil {
+		return fmt.Errorf("opening installed harness binary: %w", err)
+	}
+	defer source.Close()
+
+	staging, err := os.CreateTemp(installDir, ".docker-credential-harness-*")
+	if err != nil {
+		return fmt.Errorf("creating Docker credential helper: %w", err)
+	}
+	stagingPath := staging.Name()
+	defer os.Remove(stagingPath)
+	if _, err := io.Copy(staging, source); err != nil {
+		staging.Close()
+		return fmt.Errorf("copying Docker credential helper: %w", err)
+	}
+	if err := staging.Close(); err != nil {
+		return fmt.Errorf("closing Docker credential helper: %w", err)
+	}
+	if err := os.Chmod(stagingPath, 0755); err != nil {
+		return fmt.Errorf("setting Docker credential helper permissions: %w", err)
+	}
+	dest := filepath.Join(installDir, installedBinaryName(dockerCredentialBinaryName))
+	if err := os.Rename(stagingPath, dest); err != nil {
+		return fmt.Errorf("installing Docker credential helper: %w", err)
+	}
 	return nil
 }
 

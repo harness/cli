@@ -252,6 +252,23 @@ commands:
     id_label: "<name>"
     flags: []
 
+  - command: auth docker-helper
+    verb: auth
+    noun: docker-helper
+    short: Serve Docker credentials from the active saved SSO profile
+    long: |
+      Implements Docker's credential-helper protocol. The docker-credential-harness
+      executable invokes this command as get, store, erase, or list. Only get returns
+      a secret, and only for the registry_url host on the active saved SSO profile.
+      Store and erase intentionally do nothing; list never returns a token.
+    no_auth: true
+    handler_type: workflow
+    workflow_id: docker_helper
+    allows_id: true
+    requires_id: true
+    id_label: "<get|store|erase|list>"
+    flags: []
+
   - command: auth sso_refresh
     verb: auth
     noun: sso_refresh
@@ -300,14 +317,16 @@ commands:
     noun: cli
     short: Install or upgrade the Harness CLI and installed modules
     long: |
-      Install or upgrade the Harness CLI binary and any installed modules.
+      Install or upgrade the Harness CLI binary and any installed modules. The
+      docker-credential-harness executable is installed or refreshed beside harness.
+      Installation never edits Docker config; use 'configure registry:docker' to opt in.
 
       By default, updates the core binary and all installed Harness modules. Module
       failures print a warning but do not fail the command. Use --core-only to skip
       module updates.
 
-      --install-dir applies to the core binary only; modules and plugins always
-      install into ~/.harness/bin, a directory the CLI owns.
+      --install-dir applies to the core binary and Docker credential helper; modules
+      and plugins always install into ~/.harness/bin, a directory the CLI owns.
 
       Version is optional and defaults to "latest". You may also pass "latest" explicitly.
       If the resolved version is already installed, the command exits without installing
