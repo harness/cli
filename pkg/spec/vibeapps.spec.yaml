@@ -566,11 +566,45 @@ commands:
       secret references merge by top-level name; flags override file values.
       One concurrent stale_version conflict is re-read and retried. --unset
       deletes a runtime variable in default, stores null in preview or production,
-      and is a no-op when the key is absent in default. Saving alone does not
-      change the running app; the success message shows how to deploy the live
-      version so a new run reads the saved config. --apply starts that deployment
-      immediately and follows it, stopping at an approval gate unless --wait is
-      set. --no-follow returns after the deployment starts.
+      and is a no-op when the key is absent in default.
+
+      The --config-file YAML/JSON schema is a top-level environment name mapped
+      to a block with three optional mappings:
+
+        default | preview | production:
+          runtimeConfigs:   # map[string]scalar: runtime environment variables
+            KEY: "value"
+          runtimeSecrets:   # map[string]string: Harness references, never values
+            KEY: "org.example_secret"
+          appConfigs:       # nested app settings; objects/scalars/arrays/null
+            hpa:
+              enabled: true
+              minReplicas: 1
+              maxReplicas: 3
+
+      The block matching --env is required. For example, this config.yaml works
+      with --env default:
+
+        default:
+          runtimeConfigs:
+            FEATURE_FLAG: "on"
+            LOG_LEVEL: "debug"
+          runtimeSecrets:
+            DEMO_SECRET: "org.example_secret"
+          appConfigs:
+            hpa:
+              enabled: true
+              minReplicas: 2
+              maxReplicas: 4
+
+      Apply that file with:
+
+        harness update vibeapp_config <app-id> --env default --config-file config.yaml
+
+      Saving alone does not change the running app; the success message shows how
+      to deploy the live version so a new run reads the saved config. --apply
+      starts that deployment immediately and follows it, stopping at an approval
+      gate unless --wait is set. --no-follow returns after the deployment starts.
     handler_type: workflow
     workflow_id: update_vibeapp_config
     flags:
@@ -583,7 +617,7 @@ commands:
         description: "Stored environment to replace: default, preview, or production"
         completion_values: [default, preview, production]
       - name: config-file
-        description: "YAML or JSON environment blocks; deep-merge appConfigs objects, replace scalars/arrays, and remove nested null keys from the --env block"
+        description: "YAML/JSON with a default, preview, or production block matching --env; each block supports runtimeConfigs, runtimeSecrets, and appConfigs mappings (see command help example)"
       - name: env-var
         is_multi: true
         description: "Set a runtime variable as K=V (repeatable; overrides the file; empty values are server-validated)"

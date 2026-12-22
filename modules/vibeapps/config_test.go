@@ -714,6 +714,54 @@ func TestReadVibeConfigFile(t *testing.T) {
 	}
 }
 
+func TestReadVibeConfigFileRejectsUnknownBlockKeys(t *testing.T) {
+	dir := t.TempDir()
+	for _, test := range []struct {
+		name    string
+		file    string
+		content string
+		want    string
+	}{
+		{name: "default YAML", file: "default.yaml", content: "default:\n  swaroop: true\n", want: "default.swaroop"},
+		{name: "preview YAML", file: "preview.yaml", content: "preview:\n  swaroop: true\n", want: "preview.swaroop"},
+		{name: "production YAML", file: "production.yaml", content: "production:\n  swaroop: true\n", want: "production.swaroop"},
+		{name: "default JSON", file: "default.json", content: `{"default":{"swaroop":true}}`, want: "default.swaroop"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(dir, test.file)
+			if err := os.WriteFile(path, []byte(test.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := readVibeConfigFile(path)
+			if err == nil || !strings.Contains(err.Error(), test.want+" is unknown") || !strings.Contains(err.Error(), "appConfigs, runtimeConfigs, or runtimeSecrets") {
+				t.Fatalf("error = %v, want unknown %s", err, test.want)
+			}
+		})
+	}
+}
+
+func TestUpdateVibeappConfigRejectsUnknownBlockKeysBeforeRequests(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("default:\n  swaroop: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+	}))
+	t.Cleanup(server.Close)
+	ctx := deployTestContext(server.URL)
+	ctx.Id = "app"
+	ctx.FlagValues["env"] = "default"
+	ctx.FlagValues["config-file"] = path
+	ctx.FlagValues["apply"] = true
+	err := updateVibeappConfig(ctx, &bytes.Buffer{})
+	if requests != 0 || err == nil || !strings.Contains(err.Error(), "default.swaroop is unknown") {
+		t.Fatalf("requests=%d err=%v", requests, err)
+	}
+}
+
 func TestReadVibeConfigFileKeepsNumberLiterals(t *testing.T) {
 	dir := t.TempDir()
 	for name, content := range map[string]string{
@@ -817,6 +865,33 @@ func TestDeployConfigFlags(t *testing.T) {
 		secrets := base["runtimeSecrets"].(map[string]any)
 		if runtime["LOG_LEVEL"] != "info" || secrets["DB_URL"] != "project_secret" {
 			t.Fatalf("onboarding configs = %#v", configs)
+		}
+	})
+
+	t.Run("unknown config key rejects before upload", func(t *testing.T) {
+		root := deployTestRepo(t)
+		path := filepath.Join(root, "unknown.yaml")
+		if err := os.WriteFile(path, []byte("default:\n  swaroop: true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		uploadCalls, writeCalls := 0, 0
+		uploadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			uploadCalls++
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(uploadServer.Close)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				writeCalls++
+			}
+			writeDeployTestJSON(t, w, http.StatusOK, map[string]any{})
+		}))
+		t.Cleanup(server.Close)
+		ctx := deployTestContext(server.URL)
+		ctx.FlagValues["config-file"] = path
+		err := vibeappDeploy(ctx, vibeappDeployOptions{out: &bytes.Buffer{}, errOut: &bytes.Buffer{}})
+		if uploadCalls != 0 || writeCalls != 0 || err == nil || !strings.Contains(err.Error(), "default.swaroop is unknown") {
+			t.Fatalf("uploads=%d writes=%d err=%v", uploadCalls, writeCalls, err)
 		}
 	})
 

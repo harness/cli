@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -183,6 +184,18 @@ func readVibeConfigFile(path string) (map[string]vibeConfigBlocks, error) {
 			return nil, fmt.Errorf("config file %s: %s must be a mapping of appConfigs, runtimeConfigs and runtimeSecrets", path, env)
 		}
 		var block vibeConfigBlocks
+		var unknown []string
+		for name := range blocks {
+			switch name {
+			case "appConfigs", "runtimeConfigs", "runtimeSecrets":
+			default:
+				unknown = append(unknown, name)
+			}
+		}
+		if len(unknown) > 0 {
+			sort.Strings(unknown)
+			return nil, fmt.Errorf("config file %s: %s.%s is unknown; use appConfigs, runtimeConfigs, or runtimeSecrets", path, env, unknown[0])
+		}
 		for name, target := range map[string]*map[string]any{"appConfigs": &block.AppConfigs, "runtimeConfigs": &block.RuntimeConfigs, "runtimeSecrets": &block.RuntimeSecrets} {
 			value, present := blocks[name]
 			if !present || value == nil {
