@@ -94,7 +94,7 @@ Copy-Item "$env:LOCALAPPDATA\Programs\harness\harness.exe" "$env:LOCALAPPDATA\Pr
 The optional helper copy enables [Docker, Helm, and OCI with SSO](auth.md#docker-helm-and-oci-with-sso).
 It uses its executable name to dispatch to the credential protocol and must be refreshed
 whenever `harness` is replaced manually. Neither this copy nor installation edits Docker
-config.
+config; run `harness configure registry:docker` to opt in.
 
 `~/.local/bin` (Unix) and `%LOCALAPPDATA%\Programs\harness` (Windows) match the default
 installer locations for the **core** binary, and any directory on your `PATH` works. The

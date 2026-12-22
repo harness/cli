@@ -108,7 +108,7 @@ Docker can obtain the active saved SSO profile's short-lived token from
 refreshes an expired or nearly expired access token and persists rotated SSO
 credentials through the same refresh path as other CLI commands.
 
-### Install
+### Install and configure
 
 Install or upgrade the CLI. This installs `docker-credential-harness` (with an
 `.exe` suffix on Windows) beside `harness`, including when `--install-dir` selects
@@ -120,7 +120,21 @@ harness install cli
 ```
 
 The install directory must be on `PATH` so Docker can find the helper. Installation
-never edits Docker configuration.
+never edits Docker configuration. Opt in separately after installing the HAR module:
+
+```sh
+harness auth login --sso --profile <name>
+HARNESS_PROFILE=<name> harness configure registry:docker
+```
+
+The configure command writes the active profile's canonical `registry_url` host to
+`credHelpers` in `${DOCKER_CONFIG}/config.json`, or `~/.docker/config.json` when
+`DOCKER_CONFIG` is unset. It preserves other JSON settings and credential helpers,
+creates a timestamped backup under `~/.harness` before a change, writes atomically,
+and makes no change when the entry is already correct. Invalid JSON or an invalid
+`credHelpers` value is rejected without overwriting the file. If the profile has no
+explicitly saved `registry_url`, configure fails without discovery or modification;
+log in again to persist the environment-specific host first.
 
 A manual binary installation must also copy `harness` to
 `docker-credential-harness` beside it; see [Manual Install](manual-install.md).
@@ -167,8 +181,8 @@ An unauthorized host returns `credentials not found in native keychain` with exi
 - **Docker cannot find the helper:** confirm `docker-credential-harness` is beside
   `harness`, the directory is on `PATH`, and Docker inherits that `PATH`.
 - **Credentials not found:** compare the host and optional port in `credHelpers`
-  with the selected profile's `registry_url`, then correct the client configuration.
-  Do not add an entry for an unrelated host.
+  with the selected profile's `registry_url`, then rerun
+  `configure registry:docker`. Do not add an entry for an unrelated host.
 - **SSO required:** unset `HARNESS_API_KEY` or select the intended saved profile
   explicitly, then run `harness auth login --sso --profile <name>`.
 - **Expired session or refresh failure:** run
