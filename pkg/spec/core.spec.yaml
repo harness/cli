@@ -272,8 +272,9 @@ commands:
 
       get reads one registry host from stdin and writes only a Docker credential JSON object.
       The host must match the active saved SSO profile's registry_url, including its effective
-      port; an optional http(s) scheme is accepted. Unknown hosts return Docker's standard
-      credentials-not-found error. store and erase are no-ops, and list never emits a secret.
+      port; an optional http(s) scheme is accepted, but an explicit scheme must match the profile.
+      Unknown hosts return Docker's standard credentials-not-found error. store and erase are
+      no-ops, and list never emits a secret.
 
       PAT/SAT, environment, and pipeline authentication are not supported. Select a saved SSO
       profile with the global --profile flag or HARNESS_PROFILE.

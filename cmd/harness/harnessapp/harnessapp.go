@@ -9,6 +9,8 @@ package harnessapp
 import (
 	_ "embed"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -60,6 +62,9 @@ type EmbeddedModule struct {
 }
 
 func Run(opts Options) {
+	if isDockerCredentialHelperInvocation(os.Args[0]) {
+		os.Args = append([]string{os.Args[0], "auth", "docker-helper"}, os.Args[1:]...)
+	}
 	rootcmd.MaybeRunBackgroundUpdateCheck()
 	rootcmd.MaybeRunPostInstall()
 	rootcmd.MaybeRunPostUpgrade()
@@ -123,6 +128,11 @@ func Run(opts Options) {
 		defaultHelp(cmd, args)
 	})
 	rootcmd.SetupAndExecuteRootCmd(root, reg)
+}
+
+func isDockerCredentialHelperInvocation(argv0 string) bool {
+	name := strings.ToLower(filepath.Base(argv0))
+	return name == "docker-credential-harness" || name == "docker-credential-harness.exe"
 }
 
 func renderModules(metas []spec.ModuleMeta) string {

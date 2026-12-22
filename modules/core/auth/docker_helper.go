@@ -30,9 +30,10 @@ type dockerCredential struct {
 }
 
 type dockerRegistryAuthority struct {
-	scheme   string
-	hostname string
-	port     string
+	scheme         string
+	schemeExplicit bool
+	hostname       string
+	port           string
 }
 
 func DockerHelperHandler(ctx *cmdctx.Ctx) error {
@@ -128,7 +129,8 @@ func parseDockerRegistryAuthority(raw string) (dockerRegistryAuthority, error) {
 	if strings.ContainsAny(raw, "\r\n") {
 		return dockerRegistryAuthority{}, errors.New("server address must contain exactly one host")
 	}
-	if !strings.Contains(raw, "://") {
+	schemeExplicit := strings.Contains(raw, "://")
+	if !schemeExplicit {
 		raw = "https://" + raw
 	}
 	u, err := url.Parse(raw)
@@ -154,11 +156,11 @@ func parseDockerRegistryAuthority(raw string) (dockerRegistryAuthority, error) {
 			port = "80"
 		}
 	}
-	return dockerRegistryAuthority{scheme: u.Scheme, hostname: hostname, port: port}, nil
+	return dockerRegistryAuthority{scheme: u.Scheme, schemeExplicit: schemeExplicit, hostname: hostname, port: port}, nil
 }
 
 func (a dockerRegistryAuthority) matches(other dockerRegistryAuthority) bool {
-	return a.hostname == other.hostname && a.port == other.port
+	return a.hostname == other.hostname && a.port == other.port && (!a.schemeExplicit || a.scheme == other.scheme)
 }
 
 func (a dockerRegistryAuthority) url() string {

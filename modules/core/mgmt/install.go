@@ -126,19 +126,40 @@ func installedBinaryName(base string) string {
 	return base
 }
 
-func dockerCredentialHelperLauncher(goos string) (string, string) {
+func dockerCredentialHelperName(goos string) string {
 	if goos == "windows" {
-		return "docker-credential-harness.cmd", "@echo off\r\n\"%~dp0harness.exe\" auth docker-helper %*\r\nexit /b %ERRORLEVEL%\r\n"
+		return "docker-credential-harness.exe"
 	}
-	return "docker-credential-harness", "#!/bin/sh\nexec \"$(dirname \"$0\")/harness\" auth docker-helper \"$@\"\n"
+	return "docker-credential-harness"
 }
 
 func installDockerCredentialHelper(installDir string) error {
+	return installDockerCredentialHelperForOS(installDir, runtime.GOOS)
+}
+
+func installDockerCredentialHelperForOS(installDir, goos string) error {
 	if err := os.MkdirAll(installDir, 0755); err != nil {
 		return fmt.Errorf("creating install directory %s: %w", installDir, err)
 	}
-	name, launcher := dockerCredentialHelperLauncher(runtime.GOOS)
-	path := filepath.Join(installDir, name)
+	path := filepath.Join(installDir, dockerCredentialHelperName(goos))
+	if goos == "windows" {
+		source := filepath.Join(installDir, "harness.exe")
+		staging := path + ".new"
+		if err := copyFile(source, staging, 0755); err != nil {
+			os.Remove(staging)
+			return fmt.Errorf("copying %s to %s: %w", source, staging, err)
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			os.Remove(staging)
+			return fmt.Errorf("replacing %s: %w", path, err)
+		}
+		if err := os.Rename(staging, path); err != nil {
+			os.Remove(staging)
+			return fmt.Errorf("installing %s: %w", path, err)
+		}
+		return nil
+	}
+	launcher := "#!/bin/sh\nexec \"$(dirname \"$0\")/harness\" auth docker-helper \"$@\"\n"
 	if err := os.WriteFile(path, []byte(launcher), 0755); err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
 	}
@@ -245,20 +266,23 @@ func InstallCLIHandler(ctx *cmdctx.Ctx) error {
 		return nil
 	}
 
+	installedBinPath := filepath.Join(installDir, installedBinaryName(installBinaryName))
 	installCore := true
 	if !force {
 		current := hbase.Version
 		if cmp, ok := cmpVersion(version, current); ok && cmp <= 0 {
-			if cmp < 0 {
-				fmt.Printf("Core is ahead of latest (current: %s, latest: %s). Use --force to reinstall.\n", current, version)
-			} else {
-				fmt.Printf("Core is up to date (current: %s, latest: %s).\n", current, version)
+			if info, statErr := os.Stat(installedBinPath); statErr == nil && !info.IsDir() {
+				if cmp < 0 {
+					fmt.Printf("Core is ahead of latest (current: %s, latest: %s). Use --force to reinstall.\n", current, version)
+				} else {
+					fmt.Printf("Core is up to date (current: %s, latest: %s).\n", current, version)
+				}
+				installCore = false
+			} else if statErr != nil && !os.IsNotExist(statErr) {
+				return fmt.Errorf("checking installed harness binary %s: %w", installedBinPath, statErr)
 			}
-			installCore = false
 		}
 	}
-
-	installedBinPath := filepath.Join(installDir, installedBinaryName(installBinaryName))
 
 	if installCore {
 		if err := os.MkdirAll(installDir, 0755); err != nil {

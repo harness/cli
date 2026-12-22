@@ -24,59 +24,68 @@ import (
 	"github.com/harness/cli/v3/pkg/release"
 )
 
-func TestDockerCredentialHelperLauncher(t *testing.T) {
-	name, script := dockerCredentialHelperLauncher("linux")
-	if name != "docker-credential-harness" {
-		t.Fatalf("Unix launcher name = %q", name)
+func TestDockerCredentialHelperName(t *testing.T) {
+	if got := dockerCredentialHelperName("linux"); got != "docker-credential-harness" {
+		t.Fatalf("Unix helper name = %q", got)
 	}
-	if script != "#!/bin/sh\nexec \"$(dirname \"$0\")/harness\" auth docker-helper \"$@\"\n" {
-		t.Fatalf("Unix launcher = %q", script)
-	}
-	for _, want := range []string{"$(dirname \"$0\")/harness", "auth docker-helper", "\"$@\""} {
-		if !strings.Contains(script, want) {
-			t.Errorf("Unix launcher %q does not contain %q", script, want)
-		}
-	}
-
-	name, script = dockerCredentialHelperLauncher("windows")
-	if name != "docker-credential-harness.cmd" {
-		t.Fatalf("Windows launcher name = %q", name)
-	}
-	for _, want := range []string{"@echo off\r\n", "\"%~dp0harness.exe\" auth docker-helper %*", "exit /b %ERRORLEVEL%"} {
-		if !strings.Contains(script, want) {
-			t.Errorf("Windows launcher %q does not contain %q", script, want)
-		}
+	if got := dockerCredentialHelperName("windows"); got != "docker-credential-harness.exe" {
+		t.Fatalf("Windows helper name = %q", got)
 	}
 }
 
 func TestInstallDockerCredentialHelperCreatesAndRefreshes(t *testing.T) {
-	installDir := filepath.Join(t.TempDir(), "custom path with spaces")
-	name, want := dockerCredentialHelperLauncher(runtime.GOOS)
-	path := filepath.Join(installDir, name)
-	if err := os.MkdirAll(installDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("stale launcher"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := installDockerCredentialHelper(installDir); err != nil {
-		t.Fatal(err)
-	}
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(contents) != want {
-		t.Fatalf("launcher = %q, want refreshed content %q", contents, want)
-	}
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Mode().Perm() != 0755 {
-			t.Fatalf("launcher mode = %04o, want 0755", info.Mode().Perm())
-		}
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			installDir := filepath.Join(t.TempDir(), "custom path with spaces")
+			path := filepath.Join(installDir, dockerCredentialHelperName(goos))
+			if err := os.MkdirAll(installDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("stale helper"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			want := "#!/bin/sh\nexec \"$(dirname \"$0\")/harness\" auth docker-helper \"$@\"\n"
+			if goos == "windows" {
+				want = "current harness.exe contents"
+				if err := os.WriteFile(filepath.Join(installDir, "harness.exe"), []byte(want), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := installDockerCredentialHelperForOS(installDir, goos); err != nil {
+				t.Fatal(err)
+			}
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(contents) != want {
+				t.Fatalf("helper = %q, want refreshed content %q", contents, want)
+			}
+			if info, err := os.Stat(path); err != nil {
+				t.Fatal(err)
+			} else if info.Mode().Perm() != 0755 {
+				t.Fatalf("helper mode = %04o, want 0755", info.Mode().Perm())
+			}
+			if _, err := os.Stat(filepath.Join(installDir, "docker-credential-harness.cmd")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected batch launcher or stat error: %v", err)
+			}
+			if goos == "windows" {
+				want = "upgraded harness.exe contents"
+				if err := os.WriteFile(filepath.Join(installDir, "harness.exe"), []byte(want), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := installDockerCredentialHelperForOS(installDir, goos); err != nil {
+					t.Fatal(err)
+				}
+				contents, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(contents) != want {
+					t.Fatalf("refreshed helper = %q, want upgraded binary %q", contents, want)
+				}
+			}
+		})
 	}
 }
 
@@ -110,6 +119,9 @@ func TestInstallCLIHandlerAlreadyCurrentCustomPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	installDir := filepath.Dir(executable)
+	if err := os.WriteFile(filepath.Join(installDir, installedBinaryName(installBinaryName)), []byte("current harness binary"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	installFakeCLIRelease(t, "v2.0.0")
 	setInstallTestVersion(t, "2.0.0")
 
@@ -122,6 +134,42 @@ func TestInstallCLIHandlerAlreadyCurrentCustomPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertInstalledDockerHelper(t, installDir)
+}
+
+func TestInstallCLIHandlerCurrentVersionInstallsMissingDestinationBinary(t *testing.T) {
+	for _, coreOnly := range []bool{true, false} {
+		for _, defaultDir := range []bool{true, false} {
+			t.Run(fmt.Sprintf("core-only=%t/default=%t", coreOnly, defaultDir), func(t *testing.T) {
+				home := filepath.Join(t.TempDir(), "home with spaces")
+				t.Setenv("HOME", home)
+				t.Setenv("LOCALAPPDATA", home)
+				installDir := filepath.Join(t.TempDir(), "new install dir with spaces")
+				flags := map[string]any{
+					"version":     "v2.0.0",
+					"install-dir": installDir,
+					"core-only":   coreOnly,
+				}
+				if defaultDir {
+					delete(flags, "install-dir")
+					installDir = filepath.Join(home, ".local", "bin")
+					if runtime.GOOS == "windows" {
+						installDir = filepath.Join(home, "Programs", "harness")
+					}
+				}
+				installFakeCLIRelease(t, "v2.0.0")
+				setInstallTestVersion(t, "2.0.0")
+
+				if err := InstallCLIHandler(&cmdctx.Ctx{FlagValues: flags}); err != nil {
+					t.Fatal(err)
+				}
+				binaryPath := filepath.Join(installDir, installedBinaryName(installBinaryName))
+				if info, err := os.Stat(binaryPath); err != nil || info.IsDir() {
+					t.Fatalf("current-version install did not create harness binary: info=%v err=%v", info, err)
+				}
+				assertInstalledDockerHelper(t, installDir)
+			})
+		}
+	}
 }
 
 func TestInstallCLIHandlerCheckDoesNotCreateHelper(t *testing.T) {
@@ -139,7 +187,7 @@ func TestInstallCLIHandlerCheckDoesNotCreateHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, _ := dockerCredentialHelperLauncher(runtime.GOOS)
+	name := dockerCredentialHelperName(runtime.GOOS)
 	if _, err := os.Stat(filepath.Join(installDir, name)); !os.IsNotExist(err) {
 		t.Fatalf("--check created launcher or returned unexpected stat error: %v", err)
 	}
@@ -150,13 +198,21 @@ func TestInstallCLIHandlerCheckDoesNotCreateHelper(t *testing.T) {
 
 func assertInstalledDockerHelper(t *testing.T, installDir string) {
 	t.Helper()
-	name, want := dockerCredentialHelperLauncher(runtime.GOOS)
+	name := dockerCredentialHelperName(runtime.GOOS)
 	contents, err := os.ReadFile(filepath.Join(installDir, name))
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := "#!/bin/sh\nexec \"$(dirname \"$0\")/harness\" auth docker-helper \"$@\"\n"
+	if runtime.GOOS == "windows" {
+		binary, err := os.ReadFile(filepath.Join(installDir, "harness.exe"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = string(binary)
+	}
 	if string(contents) != want {
-		t.Fatalf("launcher = %q, want %q", contents, want)
+		t.Fatalf("helper = %q, want %q", contents, want)
 	}
 }
 
@@ -222,7 +278,7 @@ func installTestArchive(t *testing.T, extension string) []byte {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := entry.Write([]byte("test harness binary")); err != nil {
+		if _, err := entry.Write([]byte("#!/bin/sh\nexit 0\n")); err != nil {
 			t.Fatal(err)
 		}
 		if err := zipWriter.Close(); err != nil {
@@ -232,7 +288,7 @@ func installTestArchive(t *testing.T, extension string) []byte {
 	}
 	gzipWriter := gzip.NewWriter(&buffer)
 	tarWriter := tar.NewWriter(gzipWriter)
-	contents := []byte("test harness binary")
+	contents := []byte("#!/bin/sh\nexit 0\n")
 	if err := tarWriter.WriteHeader(&tar.Header{Name: installedBinaryName(installBinaryName), Mode: 0755, Size: int64(len(contents))}); err != nil {
 		t.Fatal(err)
 	}
