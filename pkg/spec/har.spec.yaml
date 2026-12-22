@@ -1615,6 +1615,21 @@ commands:
     handler_type: workflow
     workflow_id: configure_registry_nuget
 
+  - command: configure registry:docker
+    verb: configure
+    noun: registry
+    noun_variant: docker
+    short: "Configure Docker to use the Harness SSO credential helper: harness configure registry:docker"
+    no_id: true
+    no_auth: true
+    long: |
+      Configure the selected SSO profile's saved registry host to use the
+      docker-credential-harness helper in ~/.docker/config.json. The helper must
+      be installed and available on Docker's PATH. Existing configuration is
+      backed up before mutation; an already-correct configuration is unchanged.
+    handler_type: workflow
+    workflow_id: configure_registry_docker
+
   - command: execute artifact:download
     verb: execute
     noun: artifact

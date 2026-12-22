@@ -103,7 +103,27 @@ When you run `harness auth login` interactively, "Login with SSO" is also one of
 
 `harness install cli` installs or refreshes `docker-credential-harness` next to the installed `harness` binary. This happens for new installs, upgrades, already-current installs, and `--core-only`; the default directory and a custom `--install-dir` are both supported. Unix installs use a small shell launcher. Windows installs use `docker-credential-harness.exe`, a directly executable hard link to the adjacent `harness.exe` that dispatches by executable name, so Docker can start it without a command interpreter, batch script, or second physical binary. The two directory entries reference the same underlying binary and require a filesystem with hard-link support. The installer removes and recreates the link whenever it refreshes the helper, including after the staged binary replacement performed by an upgrade; unsupported hard links produce an error rather than a copied-binary fallback. Both forms preserve the credential protocol's operation, standard input, standard output, and exit status. `--check` remains read-only. Installation never edits Docker's configuration file.
 
-Register the `docker-credential-harness` helper for your registry using Docker's credential-helper configuration, and ensure its directory is on Docker's `PATH`. This core command does not register the helper automatically and does not provide a `harness configure registry:docker` command.
+After signing in with SSO and installing the helper, register it for the selected profile's registry host:
+
+```sh
+harness configure registry:docker
+```
+
+This HAR plugin command takes no registry ID. It resolves the active profile with the normal CLI precedence, reads that profile's explicitly saved `registry_url` (including the application-URL fallback saved when discovery failed), normalizes the host for Docker, and writes it to `~/.docker/config.json`. It does not call `system/info` or substitute an implicit production registry. A legacy profile with no saved URL, or an unusable saved URL, fails with a profile-specific `harness --profile <name> auth login --sso --overwrite` recovery command.
+
+Ensure `docker-credential-harness` is available on Docker's `PATH`; the install directory must be on `PATH` in the environment where Docker runs. Before changing an existing Docker config, the command copies its exact contents to a new, non-overwriting `~/.harness/docker-config-backup-<timestamp>` file. It preserves unrelated top-level fields, `auths`, other `credHelpers`, JSON values, and the original config file mode, while replacing only the selected host's stale entry. Running it again when the entry is already correct does not rewrite the config or create another backup. Missing config files and the `.docker` parent are created with restrictive permissions. Malformed JSON, a non-object config or `credHelpers` value, duplicate keys, and non-string helper entries fail before backup or mutation.
+
+The manual alternative is to merge the following entry into `~/.docker/config.json`, replacing the example host with the normalized host from the selected profile's saved `registry_url` (without a scheme and with an explicit nondefault port when required):
+
+```json
+{
+  "credHelpers": {
+    "registry.example.com": "harness"
+  }
+}
+```
+
+Preserve any existing fields when editing manually. The explicit configure command is the only new Docker-config writer; installing or upgrading the CLI never edits Docker config.
 
 The public protocol entry point is:
 
@@ -122,7 +142,7 @@ For `get`, a matching host produces only the Docker credential JSON object on st
 
 Diagnostics and failures go to stderr with a nonzero exit status. Expiring access tokens are refreshed through the same policy and credential persistence used by other CLI commands. `store` and `erase` do not save or delete anything because the existing Harness SSO credential store remains authoritative.
 
-**Profile selection:** the helper uses normal CLI profile resolution: `--profile`, then `HARNESS_PROFILE`, then the default resolution. The selected credentials must come from a saved SSO profile with an explicitly saved `registry_url`. SSO login discovers and saves this value, or explicitly saves the application-URL fallback described above; the helper reads the saved value and does not call `system/info` on each request. A legacy SSO profile with no `registry_url` fails with a profile-aware reauthentication hint instead of substituting `https://pkg.harness.io` or sending credentials to a default host. PAT/SAT profiles, `HARNESS_API_KEY` environment auth, and pipeline auth are rejected; there is no PAT or service-token fallback. If login or refresh fails, use the selected profile named in the error, for example `harness --profile <name> auth login --sso --overwrite`.
+**Profile selection:** the helper and `configure registry:docker` use normal CLI profile resolution: `--profile`, then `HARNESS_PROFILE`, then the default resolution. The selected credentials must come from a saved SSO profile with an explicitly saved `registry_url`. SSO login discovers and saves this value, or explicitly saves the application-URL fallback described above; the helper reads the saved value and does not call `system/info` on each request. A legacy SSO profile with no `registry_url` fails with a profile-aware reauthentication hint instead of substituting `https://pkg.harness.io` or sending credentials to a default host. PAT/SAT profiles, `HARNESS_API_KEY` environment auth, and pipeline auth are rejected; there is no PAT or service-token fallback. If login or refresh fails, use the selected profile named in the error, for example `harness --profile <name> auth login --sso --overwrite`.
 
 **Host restrictions:** Docker may send the host with or without an `http(s)` scheme. The helper compares the normalized hostname and numeric effective port with the active profile's `registry_url`; explicit default ports and equivalent numeric spellings with leading zeroes are equivalent, and URL paths do not change registry host identity. An explicit scheme must match the profile scheme, so plaintext HTTP cannot obtain credentials for an HTTPS profile even when it names the same host and port. User information, nonempty query strings, fragments, multiple hosts, lookalike hosts, and unexpected ports are not accepted. IPv6 hosts are normalized with brackets when required. An unknown or rejected host returns Docker's standard `credentials not found in native keychain` error, and no token is emitted or refreshed for that request.
 
@@ -138,7 +158,7 @@ A missing, malformed, typed-invalid, or otherwise unusable profile fails closed 
 - SSO-only, expired-session, or refresh errors: sign in again with the profile-aware command in the error. The helper intentionally does not use a PAT/SAT.
 - Empty or malformed protocol input: invoke `get` with exactly one registry host on stdin, not a credential JSON document. Only `store` receives Docker's credential JSON, and it intentionally ignores it.
 
-**OCI client coverage:** this core phase verifies the helper protocol locally; it does not claim remote Docker push/pull, Windows Docker runtime, Helm OCI, or generic OCI-client verification. Helm and other OCI clients have their own credential discovery behavior and may require explicit Docker credential-helper wiring or separate registry authentication configuration. Installing this launcher alone does not establish their compatibility.
+**OCI client coverage:** local verification covers the helper protocol and Docker configuration; it does not claim remote Docker push/pull, Windows Docker runtime, Helm OCI, or generic OCI-client verification. Helm and other OCI clients have their own credential discovery behavior and may require explicit Docker credential-helper wiring or separate registry authentication configuration. Installing this launcher alone does not establish their compatibility.
 
 ---
 

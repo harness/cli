@@ -163,7 +163,7 @@ harness install cli --core-only      # skip module updates
 | `--check`              | Print the resolved version without installing; exits 1 if not found  |
 | `--core-only`          | Only install the core binary, skip module updates                    |
 
-Every non-check install or upgrade also creates or refreshes `docker-credential-harness` beside `harness`, including already-current and `--core-only` runs. Windows uses the directly executable `docker-credential-harness.exe` hard link to the same physical binary as `harness.exe`, not a batch file or a second binary copy. The link is removed and recreated on refresh and requires filesystem hard-link support. This works in the default directory and a custom `--install-dir`; `--check` writes nothing. The installer never edits Docker config. See [Docker credential helper (SSO)](docs/auth.md#docker-credential-helper-sso) for helper registration, active-profile and host rules, issuer trust, troubleshooting, and OCI-client limitations.
+Every non-check install or upgrade also creates or refreshes `docker-credential-harness` beside `harness`, including already-current and `--core-only` runs. Windows uses the directly executable `docker-credential-harness.exe` hard link to the same physical binary as `harness.exe`, not a batch file or a second binary copy. The link is removed and recreated on refresh and requires filesystem hard-link support. This works in the default directory and a custom `--install-dir`; `--check` writes nothing. The installer never edits Docker config. After SSO login, run `harness configure registry:docker` with the install directory on Docker's `PATH` to register the helper for the selected profile's saved registry host. See [Docker credential helper (SSO)](docs/auth.md#docker-credential-helper-sso) for backup/idempotence behavior, active-profile and host rules, the application-URL fallback, manual configuration, issuer trust, troubleshooting, and OCI-client limitations.
 
 > [!NOTE]
 > If you installed with Homebrew, upgrade with Homebrew: `brew upgrade --cask harness/tap/harness-cli`.
@@ -313,7 +313,7 @@ harness auth login --sso
 
 Routes straight to the browser-based OAuth2 PKCE flow instead of prompting for a PAT/SAT token. `--org` / `--project` passed on the command line are respected and won't be overwritten by the picker.
 
-Saved SSO profiles can also authenticate Docker and compatible Helm/OCI clients through `docker-credential-harness`. See [Docker credential helper (SSO)](docs/auth.md#docker-credential-helper-sso) for installation, profile selection, issuer requirements, and troubleshooting.
+Saved SSO profiles can also authenticate Docker and compatible Helm/OCI clients through `docker-credential-harness`. After installation, run `harness configure registry:docker` (no registry ID) to add the selected profile's normalized saved registry host to Docker's `credHelpers`. The command backs up an existing config before mutation, preserves unrelated entries and file mode, and is idempotent without duplicate writes or backups. The helper must be on Docker's `PATH`. See [Docker credential helper (SSO)](docs/auth.md#docker-credential-helper-sso) for installation, profile selection, the saved registry/application-URL fallback, manual configuration, issuer requirements, and troubleshooting.
 
 ### Non-interactive login (CI, scripting)
 
@@ -610,7 +610,7 @@ The `har` binary ships alongside `harness` in the default bundle. It manages reg
 | `artifact_version_metadata`      |      |  ✓  |        |  GTP   |        |         |      |      |
 | `artifact_file`                  |  ✓   |     |        |        |        |         |      |      |
 
-`configure registry:npm|maven|pip|nuget <id>` wires a local package manager client to a Harness registry.
+`configure registry:npm|maven|pip|nuget <id>` wires a local package manager client to a Harness registry. `configure registry:docker` takes no registry ID; it configures Docker's `credHelpers` for the selected SSO profile's explicitly saved registry host and the installed `docker-credential-harness` helper.
 
 **Push variants (†)** — pick the variant that matches your package type; each validates the file format and sets the correct registry type:
 

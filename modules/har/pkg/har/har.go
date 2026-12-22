@@ -35,6 +35,7 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow(configureRegistryMavenHandlerID, withPackageHost(configureMaven))
 	reg.RegisterWorkflow(configureRegistryPipHandlerID, withPackageHost(configurePip))
 	reg.RegisterWorkflow(configureRegistryNugetHandlerID, withPackageHost(configureNuget))
+	reg.RegisterWorkflow(configureRegistryDockerHandlerID, configureDocker)
 	reg.RegisterWorkflow(executeArtifactNpmInstallHandlerID, executeArtifactNpmInstallHandler)
 	reg.RegisterWorkflow(executeArtifactNpmCiHandlerID, executeArtifactNpmCiHandler)
 	reg.RegisterWorkflow(executeArtifactPipInstallHandlerID, executeArtifactPipInstallHandler)
