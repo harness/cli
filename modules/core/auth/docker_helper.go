@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	dockerCredentialUsername = "_harness_sso_token"
+	dockerCredentialUsername  = "_harness_sso_token"
 	dockerCredentialsNotFound = "credentials not found in native keychain"
 )
 
