@@ -45,10 +45,10 @@ func TestDockerHelperHandlerGetHostMatching(t *testing.T) {
 		{name: "scheme downgrade explicit non-default port", registryURL: "https://registry.example.com:8443", input: "http://registry.example.com:8443", wantErr: dockerHelperNotFound},
 		{name: "scheme upgrade", registryURL: "http://registry.example.com", input: "https://registry.example.com:80", wantErr: dockerHelperNotFound},
 		{name: "scheme upgrade non-default port", registryURL: "http://registry.example.com:8080", input: "https://registry.example.com:8080", wantErr: dockerHelperNotFound},
-		{name: "path rejected", registryURL: "https://registry.example.com", input: "https://registry.example.com/v2/", wantErr: "invalid Docker registry server address"},
-		{name: "userinfo rejected", registryURL: "https://registry.example.com", input: "https://user@registry.example.com", wantErr: "invalid Docker registry server address"},
-		{name: "empty input", registryURL: "https://registry.example.com", input: "\n", wantErr: "server address is empty"},
-		{name: "multiple hosts", registryURL: "https://registry.example.com", input: "registry.example.com\nother.example.com\n", wantErr: "exactly one host"},
+		{name: "path does not change host identity", registryURL: "https://registry.example.com", input: "https://registry.example.com/v2/"},
+		{name: "userinfo rejected", registryURL: "https://registry.example.com", input: "https://user@registry.example.com", wantErr: dockerHelperNotFound},
+		{name: "empty input", registryURL: "https://registry.example.com", input: "\n", wantErr: "registry host is required on stdin"},
+		{name: "multiple hosts", registryURL: "https://registry.example.com", input: "registry.example.com\nother.example.com\n", wantErr: dockerHelperNotFound},
 	}
 
 	for _, tc := range tests {
@@ -72,7 +72,7 @@ func TestDockerHelperHandlerGetHostMatching(t *testing.T) {
 			if err := json.Unmarshal([]byte(stdout), &credential); err != nil {
 				t.Fatalf("stdout is not one Docker credential object: %q: %v", stdout, err)
 			}
-			if credential.Username != dockerHelperUsername || credential.Secret != accessToken {
+			if credential.ServerURL != strings.TrimSpace(tc.input) || credential.Username != dockerHelperUsername || credential.Secret != accessToken {
 				t.Fatalf("credential = %+v, want SSO username and active access token", credential)
 			}
 		})
@@ -150,10 +150,9 @@ func TestDockerHelperHandlerRefreshFailure(t *testing.T) {
 		name         string
 		refreshToken string
 		server       bool
-		wantErr      string
 	}{
-		{name: "refresh request fails", refreshToken: dockerHelperTestJWT(time.Now().Add(time.Hour)), server: true, wantErr: "token refresh failed"},
-		{name: "refresh token expired", refreshToken: dockerHelperTestJWT(time.Now().Add(-time.Minute)), wantErr: "SSO session expired"},
+		{name: "refresh request fails", refreshToken: dockerHelperTestJWT(time.Now().Add(time.Hour)), server: true},
+		{name: "refresh token expired", refreshToken: dockerHelperTestJWT(time.Now().Add(-time.Minute))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setupDockerHelperProfile(t, "work", config.AuthTypeSSO, "https://registry.example.com", dockerHelperTestJWT(time.Now().Add(-time.Minute)), tc.refreshToken)
@@ -171,8 +170,11 @@ func TestDockerHelperHandlerRefreshFailure(t *testing.T) {
 				t.Setenv(hbase.EnvSSOAuthServerURL, server.URL)
 			}
 			stdout, err := invokeDockerHelperHandler(t, "get", "work", "registry.example.com")
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "harness auth login --profile work --sso") {
-				t.Fatalf("error = %v, want %q and profile-aware login hint", err, tc.wantErr)
+			if err == nil || !strings.Contains(err.Error(), "could not refresh the SSO token") || !strings.Contains(err.Error(), "harness --profile work auth login --sso --overwrite") {
+				t.Fatalf("error = %v, want sanitized refresh error and profile-aware overwrite hint", err)
+			}
+			if strings.Contains(err.Error(), "refresh denied") || strings.Contains(err.Error(), "SSO session expired") {
+				t.Fatalf("error exposed refresh failure details: %v", err)
 			}
 			if stdout != "" {
 				t.Fatalf("stdout = %q, want empty on refresh failure", stdout)
@@ -196,8 +198,7 @@ func TestDockerHelperHandlerRejectsUnsupportedProfiles(t *testing.T) {
 				clearDockerHelperAuthEnv(t)
 				t.Setenv(hbase.EnvCLIHome, t.TempDir())
 			},
-			wantErr:  "not logged in",
-			wantHint: "harness auth login --profile default --sso",
+			wantErr: dockerHelperNotFound,
 		},
 		{
 			name:        "missing named profile",
@@ -206,32 +207,37 @@ func TestDockerHelperHandlerRejectsUnsupportedProfiles(t *testing.T) {
 				clearDockerHelperAuthEnv(t)
 				t.Setenv(hbase.EnvCLIHome, t.TempDir())
 			},
-			wantErr:  "profile \"missing\" not found",
-			wantHint: "harness auth login --profile missing --sso",
+			wantErr: dockerHelperNotFound,
 		},
 		{
 			name: "PAT profile",
 			setup: func(t *testing.T) {
 				setupDockerHelperProfile(t, "default", config.AuthTypePAT, "https://registry.example.com", "pat.test-account.test-token.test-secret", "")
 			},
-			wantErr:  "supports SSO only",
-			wantHint: "harness auth login --profile default --sso",
+			wantErr: dockerHelperNotFound,
 		},
 		{
 			name: "missing SSO token",
 			setup: func(t *testing.T) {
 				setupDockerHelperProfile(t, "default", config.AuthTypeSSO, "https://registry.example.com", "", validToken)
 			},
-			wantErr:  "no token found",
-			wantHint: "harness auth login --profile default --sso",
+			wantErr: dockerHelperNotFound,
 		},
 		{
-			name: "SSO profile without saved registry URL",
+			name: "invalid saved registry URL",
 			setup: func(t *testing.T) {
-				setupDockerHelperProfile(t, "default", config.AuthTypeSSO, "", validToken, validToken)
+				setupDockerHelperProfile(t, "default", config.AuthTypeSSO, "://invalid", validToken, validToken)
+			},
+			wantErr: dockerHelperNotFound,
+		},
+		{
+			name:        "SSO profile without saved registry URL",
+			profileFlag: "selected",
+			setup: func(t *testing.T) {
+				setupDockerHelperProfile(t, "selected", config.AuthTypeSSO, "", validToken, validToken)
 			},
 			wantErr:  "has no saved registry_url",
-			wantHint: "harness auth login --profile default --sso",
+			wantHint: "harness --profile selected auth login --sso --overwrite",
 		},
 		{
 			name: "environment auth",
@@ -240,8 +246,7 @@ func TestDockerHelperHandlerRejectsUnsupportedProfiles(t *testing.T) {
 				t.Setenv(hbase.EnvCLIHome, t.TempDir())
 				t.Setenv(hbase.EnvAPIKey, "pat.test-account.test-token.test-secret")
 			},
-			wantErr:  "requires a saved SSO profile",
-			wantHint: "harness auth login --profile default --sso",
+			wantErr: dockerHelperNotFound,
 		},
 		{
 			name: "malformed config",
@@ -251,8 +256,7 @@ func TestDockerHelperHandlerRejectsUnsupportedProfiles(t *testing.T) {
 				t.Setenv(hbase.EnvCLIHome, dir)
 				writeTestConfig(t, dir, "profiles: [invalid")
 			},
-			wantErr:  "yaml",
-			wantHint: "harness auth login --profile default --sso",
+			wantErr: dockerHelperNotFound,
 		},
 	}
 
@@ -303,7 +307,7 @@ func TestDockerHelperHandlerOperationsAndActiveProfile(t *testing.T) {
 		if err := json.Unmarshal([]byte(stdout), &listed); err != nil {
 			t.Fatal(err)
 		}
-		if len(listed) != 1 || listed["https://selected.example.com:8443"] != dockerHelperUsername {
+		if len(listed) != 1 || listed["selected.example.com:8443"] != dockerHelperUsername {
 			t.Fatalf("list = %#v, want selected registry and helper username only", listed)
 		}
 		if strings.Contains(stdout, selectedToken) || strings.Contains(stdout, "Secret") {
@@ -319,6 +323,48 @@ func TestDockerHelperHandlerOperationsAndActiveProfile(t *testing.T) {
 			stdout, err := invokeDockerHelperHandler(t, tc.operation, "", "")
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || stdout != "" {
 				t.Fatalf("stdout = %q, error = %v; want empty output and %q", stdout, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestDockerHelperProfileSelectionPrecedence(t *testing.T) {
+	clearDockerHelperAuthEnv(t)
+	t.Setenv(hbase.EnvCLIHome, t.TempDir())
+	defaultToken := dockerHelperTestJWT(time.Now().Add(time.Hour))
+	selectedToken := dockerHelperTestJWT(time.Now().Add(2 * time.Hour))
+	if err := config.SaveConfig(&config.Config{Profiles: map[string]*config.Profile{
+		"default":  {AuthType: config.AuthTypeSSO, RegistryURL: "https://default.example.com"},
+		"selected": {AuthType: config.AuthTypeSSO, RegistryURL: "https://selected.example.com"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, token := range map[string]string{"default": defaultToken, "selected": selectedToken} {
+		if err := coreauth.SetSSOCredentials(name, token, dockerHelperTestJWT(time.Now().Add(time.Hour))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name        string
+		environment string
+		profileFlag string
+		host        string
+		wantSecret  string
+	}{
+		{name: "default", host: "default.example.com", wantSecret: defaultToken},
+		{name: "environment selected", environment: "selected", host: "selected.example.com", wantSecret: selectedToken},
+		{name: "flag overrides environment to selected", environment: "default", profileFlag: "selected", host: "selected.example.com", wantSecret: selectedToken},
+		{name: "flag overrides environment to default", environment: "selected", profileFlag: "default", host: "default.example.com", wantSecret: defaultToken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(hbase.EnvProfile, tc.environment)
+			stdout, err := invokeDockerHelperHandler(t, "get", tc.profileFlag, tc.host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var credential dockerCredential
+			if err := json.Unmarshal([]byte(stdout), &credential); err != nil || credential.Secret != tc.wantSecret {
+				t.Fatalf("selected wrong profile: output %q, error %v", stdout, err)
 			}
 		})
 	}

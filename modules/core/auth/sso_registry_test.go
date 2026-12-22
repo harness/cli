@@ -167,17 +167,16 @@ func invokeSSOLoginCaptureStderr(t *testing.T, ctx *cmdctx.Ctx) (string, error) 
 	return string(output), loginErr
 }
 
-func TestLoginHandlerSSORegistryDiscoveryFailureSavesProfileWithoutRegistry(t *testing.T) {
+func TestLoginHandlerSSORegistryDiscoveryFailureSavesApplicationURLFallback(t *testing.T) {
 	tests := []struct {
-		name        string
-		status      int
-		body        string
-		wantWarnSub string
+		name   string
+		status int
+		body   string
 	}{
-		{name: "transient API failure", status: http.StatusServiceUnavailable, body: `{"message":"unavailable"}`, wantWarnSub: "status 503"},
-		{name: "invalid response", status: http.StatusOK, body: `not-json`, wantWarnSub: "decoding response"},
-		{name: "malformed registry URL", status: http.StatusOK, body: `{"data":{"registryUrl":123}}`, wantWarnSub: "decoding response"},
-		{name: "missing registry URL", status: http.StatusOK, body: `{"data":{}}`, wantWarnSub: "missing data.registryUrl"},
+		{name: "transient API failure", status: http.StatusServiceUnavailable, body: `{"message":"discovery-response-secret"}`},
+		{name: "invalid response", status: http.StatusOK, body: `not-json-discovery-response-secret`},
+		{name: "malformed registry URL", status: http.StatusOK, body: `{"data":{"registryUrl":123}}`},
+		{name: "missing registry URL", status: http.StatusOK, body: `{"data":{}}`},
 	}
 
 	for _, tc := range tests {
@@ -205,10 +204,11 @@ func TestLoginHandlerSSORegistryDiscoveryFailureSavesProfileWithoutRegistry(t *t
 				if err != nil {
 					t.Fatalf("LoginHandler() error = %v", err)
 				}
-				for _, want := range []string{"Warning: could not discover registry URL", tc.wantWarnSub, "harness auth login --profile default --sso"} {
-					if !strings.Contains(stderr, want) {
-						t.Fatalf("stderr = %q, want substring %q", stderr, want)
-					}
+				if !strings.Contains(stderr, "Warning: could not discover registry URL; using the application URL as registry_url") {
+					t.Fatalf("stderr = %q, want application-URL fallback warning", stderr)
+				}
+				if strings.Contains(stderr, "discovery-response-secret") || strings.Contains(stderr, f.accessToken) || strings.Contains(stderr, f.refreshToken) {
+					t.Fatalf("stderr exposed discovery or credential material: %q", stderr)
 				}
 
 				cfg, err := config.LoadConfig()
@@ -216,8 +216,9 @@ func TestLoginHandlerSSORegistryDiscoveryFailureSavesProfileWithoutRegistry(t *t
 					t.Fatalf("loading config: %v", err)
 				}
 				profile := cfg.Profiles["default"]
-				if profile == nil || profile.RegistryURL != "" || profile.AccountID != "acctid" || profile.AuthType != config.AuthTypeSSO {
-					t.Fatalf("saved profile = %#v, want new SSO identity with empty registry_url", profile)
+				const applicationURL = "https://qa.example.com"
+				if profile == nil || profile.RegistryURL != applicationURL || profile.UIUrl != applicationURL || profile.APIUrl != f.server.URL || profile.AccountID != "acctid" || profile.AuthType != config.AuthTypeSSO {
+					t.Fatalf("saved profile = %#v, want new SSO identity and application-URL fallback distinct from API gateway", profile)
 				}
 				credentials, err := coreauth.LoadCredentials()
 				if err != nil {
@@ -230,16 +231,24 @@ func TestLoginHandlerSSORegistryDiscoveryFailureSavesProfileWithoutRegistry(t *t
 				if err != nil {
 					t.Fatalf("loading resolved auth: %v", err)
 				}
-				if resolved.RegistryURL != hbase.DefaultRegistryURL || resolved.HasSavedRegistryURL {
-					t.Fatalf("resolved registry = %q, explicitly saved = %t; want legacy default marked unsaved", resolved.RegistryURL, resolved.HasSavedRegistryURL)
+				if resolved.RegistryURL != applicationURL || !resolved.HasSavedRegistryURL {
+					t.Fatalf("resolved registry = %q, explicitly saved = %t; want saved application URL", resolved.RegistryURL, resolved.HasSavedRegistryURL)
 				}
 
-				output, helperErr := invokeSSOTestDockerHelper(t, hbase.DefaultRegistryURL)
-				if helperErr == nil || !strings.Contains(helperErr.Error(), "has no saved registry_url") || !strings.Contains(helperErr.Error(), "harness auth login --profile default --sso") {
-					t.Fatalf("DockerHelperHandler() error = %v, want missing saved registry and reauthentication guidance", helperErr)
+				f.server.Close()
+				output, helperErr := invokeSSOTestDockerHelper(t, applicationURL)
+				if helperErr != nil {
+					t.Fatalf("DockerHelperHandler() rejected saved application-URL fallback: %v", helperErr)
 				}
-				if len(output) != 0 || strings.Contains(string(output), f.accessToken) {
-					t.Fatalf("helper emitted output or credentials for a default fallback: %q", output)
+				var credential dockerCredential
+				if err := json.Unmarshal(output, &credential); err != nil || credential.Secret != f.accessToken {
+					t.Fatalf("fallback helper output = %q, error = %v", output, err)
+				}
+				for _, rejected := range []string{hbase.DefaultRegistryURL, "https://old-registry.example.com"} {
+					output, helperErr = invokeSSOTestDockerHelper(t, rejected)
+					if helperErr == nil || helperErr.Error() != dockerHelperNotFound || len(output) != 0 {
+						t.Fatalf("helper accepted default/old host %q: output %q, error %v", rejected, output, helperErr)
+					}
 				}
 				if f.registryRequests != 1 || f.authorization != "Bearer "+f.accessToken {
 					t.Fatalf("system/info request count = %d, Authorization = %q", f.registryRequests, f.authorization)
@@ -447,7 +456,7 @@ func requireSSOOverwritePairPreserved(t *testing.T, oldAccessToken string) {
 func TestLoginHandlerSSOCredentialSaveFailureIsAtomic(t *testing.T) {
 	for _, existing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
-			_, ctx := newSSORegistryLoginFixture(t, http.StatusOK, `{"data":{"registryUrl":"https://new-registry.example.com"}}`)
+			_, ctx := newSSORegistryLoginFixture(t, http.StatusServiceUnavailable, `{"message":"discovery unavailable"}`)
 			oldAccessToken := ""
 			configState := captureSSOTestFileState(t, hbase.GetConfigFilePath())
 			credentialsState := captureSSOTestFileState(t, hbase.GetCredentialsFilePath())
@@ -507,6 +516,13 @@ func TestLoginHandlerSSOConfigSaveFailureRollsBackCredentials(t *testing.T) {
 							return errors.New("new SSO credentials were not written before config")
 						}
 						credentialWriteObserved = true
+						wantRegistry := "https://new-registry.example.com"
+						if discovery.status != http.StatusOK {
+							wantRegistry = "https://qa.example.com"
+						}
+						if got := cfg.Profiles["default"].RegistryURL; got != wantRegistry {
+							return fmt.Errorf("registry_url = %q, want %q", got, wantRegistry)
+						}
 						if err := previousSaveConfig(cfg); err != nil {
 							return err
 						}

@@ -87,7 +87,7 @@ harness auth login --sso
 
 When you run `harness auth login` interactively, "Login with SSO" is also one of the options in the menu; picking it does the same thing as `--sso`.
 
-**How it works:** the CLI opens your browser at `id.harness.io`, where you sign in and, if you belong to several accounts, choose which one to log into. When the browser login completes, the CLI discovers the registry URL from `GET /gateway/har/api/v3/system/info` using the new SSO identity and saves it as that profile's `registry_url`. If discovery fails or returns no registry URL, login still saves the SSO profile and credentials with an empty `registry_url` and prints a warning; only the Docker credential helper remains unavailable until reauthentication succeeds. Your Harness account must be enabled for SSO access.
+**How it works:** the CLI opens your browser at `id.harness.io`, where you sign in and, if you belong to several accounts, choose which one to log into. When the browser login completes, the CLI discovers the registry URL from `GET /gateway/har/api/v3/system/info` using the new SSO identity and saves it as that profile's `registry_url`. If discovery fails, returns malformed data, or omits the registry URL, login prints a sanitized warning and saves the profile's application base URL (`ui_url`, derived from the authenticated account's subdomain) as the explicit `registry_url` fallback. This application URL is distinct from the MCP API gateway in `api_url`. Successful discovery always takes precedence. Your Harness account must be enabled for SSO access.
 
 **Limitations:**
 
@@ -117,14 +117,16 @@ harness auth docker-helper list   # list the configured registry and helper user
 For `get`, a matching host produces only the Docker credential JSON object on stdout:
 
 ```json
-{"Username":"_harness_sso_token","Secret":"<sso-access-token>"}
+{"ServerURL":"registry.example.com","Username":"_harness_sso_token","Secret":"<sso-access-token>"}
 ```
 
 Diagnostics and failures go to stderr with a nonzero exit status. Expiring access tokens are refreshed through the same policy and credential persistence used by other CLI commands. `store` and `erase` do not save or delete anything because the existing Harness SSO credential store remains authoritative.
 
-**Profile selection:** the helper uses normal CLI profile resolution: `--profile`, then `HARNESS_PROFILE`, then the default resolution. The selected credentials must come from a saved SSO profile with an explicitly saved `registry_url`. SSO login discovers and saves this value; the helper reads the saved value and does not call `system/info` on each request. If discovery failed, or a legacy SSO profile has no `registry_url`, the helper fails with a profile-aware reauthentication hint instead of substituting `https://pkg.harness.io` or sending credentials to a default host. PAT/SAT profiles, `HARNESS_API_KEY` environment auth, and pipeline auth are rejected; there is no PAT or service-token fallback. If login or refresh fails, use the profile named in the error, for example `harness auth login --profile <name> --sso`.
+**Profile selection:** the helper uses normal CLI profile resolution: `--profile`, then `HARNESS_PROFILE`, then the default resolution. The selected credentials must come from a saved SSO profile with an explicitly saved `registry_url`. SSO login discovers and saves this value, or explicitly saves the application-URL fallback described above; the helper reads the saved value and does not call `system/info` on each request. A legacy SSO profile with no `registry_url` fails with a profile-aware reauthentication hint instead of substituting `https://pkg.harness.io` or sending credentials to a default host. PAT/SAT profiles, `HARNESS_API_KEY` environment auth, and pipeline auth are rejected; there is no PAT or service-token fallback. If login or refresh fails, use the selected profile named in the error, for example `harness --profile <name> auth login --sso --overwrite`.
 
-**Host restrictions:** Docker may send the host with or without an `http(s)` scheme. The helper compares the normalized hostname and effective port with the active profile's `registry_url`; explicit default ports are equivalent. An explicit scheme must match the profile scheme, so plaintext HTTP cannot obtain credentials for an HTTPS profile even when it names the same host and port. Paths, user information, query strings, multiple hosts, lookalike hosts, and unexpected ports are not accepted. An unknown or rejected host returns Docker's standard `credentials not found in native keychain` error, and no token is emitted or refreshed for that request.
+**Host restrictions:** Docker may send the host with or without an `http(s)` scheme. The helper compares the normalized hostname and effective port with the active profile's `registry_url`; explicit default ports are equivalent, and URL paths do not change registry host identity. An explicit scheme must match the profile scheme, so plaintext HTTP cannot obtain credentials for an HTTPS profile even when it names the same host and port. User information, nonempty query strings, fragments, multiple hosts, lookalike hosts, and unexpected ports are not accepted. IPv6 hosts are normalized with brackets when required. An unknown or rejected host returns Docker's standard `credentials not found in native keychain` error, and no token is emitted or refreshed for that request.
+
+A missing, malformed, typed-invalid, or otherwise unusable profile fails closed with the same standard not-found error, empty stdout, and no token refresh. This narrow malformed-configuration tolerance applies only to an actual direct or copied-helper `auth docker-helper` invocation; unaffected commands retain their strict configuration errors.
 
 **Environment issuer trust:** the Artifact Registry environment must trust the issuer of the CLI's SSO access token. SSO discovery starts at the published `id.harness.io` authorization server by default. QA and other separately configured environments must establish trust for their actual issuer; when `HARNESS_SSO_AUTH_SERVER_URL` is used, its discovered issuer must match the issuer trusted by that registry. The helper does not translate tokens between issuers or environments.
 
@@ -132,7 +134,7 @@ Diagnostics and failures go to stderr with a nonzero exit status. Expiring acces
 
 - `exec: "docker-credential-harness": executable file not found`: put the CLI install directory on Docker's `PATH`, then rerun `harness install cli --core-only` to refresh the launcher.
 - `credentials not found in native keychain`: check that Docker's configured registry hostname and port exactly match the active profile's `registry_url`, and check the selected profile with `harness auth status`.
-- `has no saved registry_url`: reauthenticate with the profile-aware SSO login command in the error so registry discovery can complete; the helper never falls back to a default registry for SSO credentials.
+- `has no saved registry_url`: reauthenticate with the profile-aware SSO overwrite command in the error so an explicit discovered or application-URL fallback can be saved; the helper never uses the implicit production registry default for SSO credentials.
 - SSO-only, expired-session, or refresh errors: sign in again with the profile-aware command in the error. The helper intentionally does not use a PAT/SAT.
 - Empty or malformed protocol input: invoke `get` with exactly one registry host on stdin, not a credential JSON document. Only `store` receives Docker's credential JSON, and it intentionally ignores it.
 
@@ -245,7 +247,7 @@ Runs a bubbletea TUI wizard. If the profile already exists and `--overwrite` is 
 
 **Non-interactive flow** (all required values provided via flags, or not a TTY):
 
-If the profile already exists, `--overwrite` is required (errors otherwise). Validates the PAT format, then verifies the token (skipped with `--no-validate`): `GET /ng/api/accounts/{accountID}` for PATs, `POST /ng/api/token/validate` for SATs and scoped tokens. PAT/SAT and SSO login attempt to fetch `registry_url` from `GET /gateway/har/api/v3/system/info` — stored if successful, otherwise login continues with a warning and an empty saved value. For SSO, the Docker credential helper requires reauthentication with successful discovery before it can return credentials.
+If the profile already exists, `--overwrite` is required (errors otherwise). Validates the PAT format, then verifies the token (skipped with `--no-validate`): `GET /ng/api/accounts/{accountID}` for PATs, `POST /ng/api/token/validate` for SATs and scoped tokens. PAT/SAT and SSO login attempt to fetch `registry_url` from `GET /gateway/har/api/v3/system/info`. PAT/SAT login retains its warning-and-continue behavior with an empty value if discovery fails. SSO login instead saves its application base URL as the explicit fallback described above, and the helper consumes that saved value without rediscovery.
 
 After writing, runs `auth status` to display the result.
 

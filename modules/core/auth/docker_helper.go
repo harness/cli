@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -25,15 +23,9 @@ const (
 )
 
 type dockerCredential struct {
-	Username string
-	Secret   string
-}
-
-type dockerRegistryAuthority struct {
-	scheme         string
-	schemeExplicit bool
-	hostname       string
-	port           string
+	ServerURL string
+	Username  string
+	Secret    string
 }
 
 func DockerHelperHandler(ctx *cmdctx.Ctx) error {
@@ -48,42 +40,40 @@ func DockerHelperHandler(ctx *cmdctx.Ctx) error {
 		return fmt.Errorf("unsupported docker credential helper operation %q: expected %s", operation, dockerHelperOperation)
 	}
 
-	profileFlag := cmdctx.GetString(ctx.FlagValues, "profile")
-	resolved, err := loadDockerHelperProfile(profileFlag)
-	if err != nil {
-		return err
-	}
-	profileName := dockerHelperProfileName(resolved)
-	if !resolved.HasSavedRegistryURL {
-		return fmt.Errorf("profile %q has no saved registry_url; run '%s' to reauthenticate and retry registry discovery", profileName, dockerHelperLoginCommand(profileName))
-	}
-	registry, err := parseDockerRegistryAuthority(resolved.RegistryURL)
-	if err != nil {
-		return fmt.Errorf("profile %q has invalid registry_url %q: %w; run '%s' to reauthenticate", profileName, resolved.RegistryURL, err, dockerHelperLoginCommand(profileName))
-	}
-
 	if operation == "list" {
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{registry.url(): dockerHelperUsername})
+		_, registry, err := loadDockerHelperProfile(cmdctx.GetString(ctx.FlagValues, "profile"))
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{registry.Host(): dockerHelperUsername})
 	}
 
 	input, err := readDockerHelperHost()
 	if err != nil {
 		return err
 	}
-	requested, err := parseDockerRegistryAuthority(input)
-	if err != nil {
-		return fmt.Errorf("invalid Docker registry server address: %w", err)
+	if input == "" {
+		return errors.New("registry host is required on stdin")
 	}
-	if !requested.matches(registry) {
+	requested, err := coreauth.ParseRegistryAuthority(input)
+	if err != nil {
+		return errors.New(dockerHelperNotFound)
+	}
+	resolved, registry, err := loadDockerHelperProfile(cmdctx.GetString(ctx.FlagValues, "profile"))
+	if err != nil {
+		return err
+	}
+	if !requested.Matches(registry) {
 		return errors.New(dockerHelperNotFound)
 	}
 	if err := coreauth.CheckAndUpdateAccessToken(resolved, time.Now()); err != nil {
-		return fmt.Errorf("refreshing SSO credentials: %w; run '%s' to log in again", err, dockerHelperLoginCommand(dockerHelperProfileName(resolved)))
+		return fmt.Errorf("could not refresh the SSO token — run '%s' to log in again", dockerHelperLoginCommand(dockerHelperProfileName(resolved)))
 	}
 
 	return json.NewEncoder(os.Stdout).Encode(dockerCredential{
-		Username: dockerHelperUsername,
-		Secret:   resolved.SSOToken,
+		ServerURL: input,
+		Username:  dockerHelperUsername,
+		Secret:    resolved.SSOToken,
 	})
 }
 
@@ -95,22 +85,20 @@ func readDockerHelperHost() (string, error) {
 	return strings.TrimSpace(string(input)), nil
 }
 
-func loadDockerHelperProfile(profileFlag string) (*coreauth.ResolvedAuth, error) {
-	profileName := coreauth.EffectiveProfileSelector(profileFlag)
-	if profileName == "" || coreauth.IsReservedProfileName(profileName) {
-		profileName = "default"
-	}
+func loadDockerHelperProfile(profileFlag string) (*coreauth.ResolvedAuth, coreauth.RegistryAuthority, error) {
 	resolved, err := coreauth.Load(profileFlag)
+	if err != nil || !strings.HasPrefix(resolved.Source, "profile:") || resolved.AuthType != coreauth.AuthTypeSSO {
+		return nil, coreauth.RegistryAuthority{}, errors.New(dockerHelperNotFound)
+	}
+	if !resolved.HasSavedRegistryURL {
+		profileName := dockerHelperProfileName(resolved)
+		return nil, coreauth.RegistryAuthority{}, fmt.Errorf("profile %q has no saved registry_url; run '%s' to save an explicit registry URL", profileName, dockerHelperLoginCommand(profileName))
+	}
+	registry, err := coreauth.ParseRegistryAuthority(resolved.RegistryURL)
 	if err != nil {
-		return nil, fmt.Errorf("%w; run '%s' to authenticate an SSO profile", err, dockerHelperLoginCommand(profileName))
+		return nil, coreauth.RegistryAuthority{}, errors.New(dockerHelperNotFound)
 	}
-	if !strings.HasPrefix(resolved.Source, "profile:") {
-		return nil, fmt.Errorf("docker credential helper requires a saved SSO profile; environment and pipeline auth are not supported — run '%s'", dockerHelperLoginCommand(profileName))
-	}
-	if resolved.AuthType != coreauth.AuthTypeSSO {
-		return nil, fmt.Errorf("profile %q does not use SSO; docker credential helper supports SSO only — run '%s'", dockerHelperProfileName(resolved), dockerHelperLoginCommand(dockerHelperProfileName(resolved)))
-	}
-	return resolved, nil
+	return resolved, registry, nil
 }
 
 func dockerHelperProfileName(resolved *coreauth.ResolvedAuth) string {
@@ -121,55 +109,5 @@ func dockerHelperLoginCommand(profileName string) string {
 	if profileName == "" || coreauth.IsReservedProfileName(profileName) {
 		profileName = "default"
 	}
-	return fmt.Sprintf("harness auth login --profile %s --sso", profileName)
-}
-
-func parseDockerRegistryAuthority(raw string) (dockerRegistryAuthority, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return dockerRegistryAuthority{}, errors.New("server address is empty")
-	}
-	if strings.ContainsAny(raw, "\r\n") {
-		return dockerRegistryAuthority{}, errors.New("server address must contain exactly one host")
-	}
-	schemeExplicit := strings.Contains(raw, "://")
-	if !schemeExplicit {
-		raw = "https://" + raw
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return dockerRegistryAuthority{}, err
-	}
-	u.Scheme = strings.ToLower(u.Scheme)
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return dockerRegistryAuthority{}, fmt.Errorf("unsupported URL scheme %q", u.Scheme)
-	}
-	if u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return dockerRegistryAuthority{}, errors.New("expected only a scheme, host, and optional port")
-	}
-	hostname := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if hostname == "" {
-		return dockerRegistryAuthority{}, errors.New("host is empty")
-	}
-	port := u.Port()
-	if port == "" {
-		if u.Scheme == "https" {
-			port = "443"
-		} else {
-			port = "80"
-		}
-	}
-	return dockerRegistryAuthority{scheme: u.Scheme, schemeExplicit: schemeExplicit, hostname: hostname, port: port}, nil
-}
-
-func (a dockerRegistryAuthority) matches(other dockerRegistryAuthority) bool {
-	return a.hostname == other.hostname && a.port == other.port && (!a.schemeExplicit || a.scheme == other.scheme)
-}
-
-func (a dockerRegistryAuthority) url() string {
-	host := a.hostname
-	if (a.scheme == "https" && a.port != "443") || (a.scheme == "http" && a.port != "80") || strings.Contains(host, ":") {
-		host = net.JoinHostPort(host, a.port)
-	}
-	return a.scheme + "://" + host
+	return fmt.Sprintf("harness --profile %s auth login --sso --overwrite", profileName)
 }

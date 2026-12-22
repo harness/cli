@@ -158,7 +158,7 @@ harness install cli --core-only      # skip module updates
 | Flag                   | Description                                                          |
 | ---------------------- | -------------------------------------------------------------------- |
 | `--version <v>`        | Version to install (default: `latest`)                               |
-| `--install-dir <path>` | Directory to install the core binary into (default: `~/.local/bin`)  |
+| `--install-dir <path>` | Directory for the core binary and Docker credential helper (default: `~/.local/bin`) |
 | `--force`              | Install even if the current version is already up to date            |
 | `--check`              | Print the resolved version without installing; exits 1 if not found  |
 | `--core-only`          | Only install the core binary, skip module updates                    |
@@ -312,6 +312,8 @@ harness auth login --sso
 ```
 
 Routes straight to the browser-based OAuth2 PKCE flow instead of prompting for a PAT/SAT token. `--org` / `--project` passed on the command line are respected and won't be overwritten by the picker.
+
+Saved SSO profiles can also authenticate Docker and compatible Helm/OCI clients through `docker-credential-harness`. See [Docker credential helper (SSO)](docs/auth.md#docker-credential-helper-sso) for installation, profile selection, issuer requirements, and troubleshooting.
 
 ### Non-interactive login (CI, scripting)
 

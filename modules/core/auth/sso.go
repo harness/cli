@@ -124,6 +124,7 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 	if err != nil {
 		return err
 	}
+	uiURL := resolveUIURL(subdomain)
 
 	registryURL, err := fetchRegistryURL(&auth.ResolvedAuth{
 		AuthType:  auth.AuthTypeSSO,
@@ -135,8 +136,8 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 		err = errors.New("system/info response missing data.registryUrl")
 	}
 	if err != nil {
-		registryURL = ""
-		fmt.Fprintf(os.Stderr, "Warning: could not discover registry URL: %v; Docker credential helper requires a saved registry_url — run '%s' to reauthenticate and retry discovery\n", err, dockerHelperLoginCommand(profileName))
+		registryURL = uiURL
+		fmt.Fprintln(os.Stderr, "Warning: could not discover registry URL; using the application URL as registry_url")
 	}
 
 	// Reuse the existing set-wizard to pick org/project. Without a TTY, or when both
@@ -209,7 +210,7 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 	previousProfile, profileExisted := cfg.Profiles[profileName]
 	cfg.Profiles[profileName] = &config.Profile{
 		APIUrl:      apiURL,
-		UIUrl:       resolveUIURL(subdomain),
+		UIUrl:       uiURL,
 		AccountID:   accountID,
 		OrgID:       orgID,
 		ProjectID:   projectID,
