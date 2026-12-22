@@ -117,70 +117,51 @@ func TestDoRequest_APIErrorFields(t *testing.T) {
 	}
 }
 
-func TestAPIErrorMessageProblemJSON(t *testing.T) {
+func TestAPIErrorMessage(t *testing.T) {
 	tests := []struct {
-		name string
-		body string
-		want string
+		name   string
+		status int
+		body   string
+		want   string
 	}{
-		{name: "detail", body: `{"status":402,"title":"Payment Required","errorType":"paymentRequired","detail":"Account is read-only"}`, want: "Account is read-only"},
-		{name: "title fallback", body: `{"status":402,"title":"Payment Required","errorType":"paymentRequired"}`, want: "Payment Required"},
-		{name: "oversized detail", body: `{"status":402,"detail":"` + strings.Repeat("x", 1000) + `"}`, want: strings.Repeat("x", 200) + "..."},
+		{name: "message precedence", status: 402, body: `{"message":"legacy message","detail":"problem detail","title":"problem title"}`, want: "legacy message"},
+		{name: "trimmed detail", status: 402, body: `{"status":402,"title":"Payment Required","detail":"  Account is read-only\n"}`, want: "Account is read-only"},
+		{name: "blank detail title fallback", status: 402, body: `{"status":402,"title":"  Payment Required\n","detail":" \t"}`, want: "Payment Required"},
+		{name: "oversized detail", status: 402, body: `{"status":402,"detail":"` + strings.Repeat("x", 1000) + `"}`, want: strings.Repeat("x", 200) + "..."},
+		{name: "multibyte detail truncation", status: 402, body: `{"detail":"` + strings.Repeat("界", 201) + `"}`, want: strings.Repeat("界", 200) + "..."},
+		{name: "missing fields raw fallback", status: 402, body: `{"status":402,"errorType":"paymentRequired"}`, want: `{"status":402,"errorType":"paymentRequired"}`},
+		{name: "malformed JSON raw fallback", status: 402, body: `{"detail":`, want: `{"detail":`},
+		{name: "generic non-402", status: 400, body: `{"title":"Bad Request","detail":"Invalid identifier"}`, want: "Invalid identifier"},
+		{name: "plain text raw fallback", status: 500, body: "upstream unavailable", want: "upstream unavailable"},
+		{name: "HTML behavior", status: 500, body: `<html><body>{"detail":"not used"}</body></html>`, want: "Harness returned an HTML page (possible redirect, proxy, or WAF). Check your API URL and credentials."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := apiErrorMessage(402, fmeSDKAPIKeyPath, []byte(tt.body)); got != tt.want {
-				t.Fatalf("apiErrorMessage() = %q, want %q", got, tt.want)
+			if got := APIErrorMessage(tt.status, []byte(tt.body)); got != tt.want {
+				t.Fatalf("APIErrorMessage() = %q, want %q", got, tt.want)
 			}
 		})
 	}
 }
 
 func TestDoRequest_APIErrorProblemJSONBehindBasePath(t *testing.T) {
-	body := []byte(`{"status":402,"title":"Payment Required","detail":"Account is read-only"}`)
-	tests := []struct {
-		name   string
-		method string
-		path   string
-	}{
-		{name: "list", method: http.MethodGet, path: fmeSDKAPIKeyPath},
-		{name: "delete child", method: http.MethodDelete, path: fmeSDKAPIKeyPath + "/key-id"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if want := "/gateway" + tt.path; r.URL.Path != want {
-					t.Errorf("request path = %q, want %q", r.URL.Path, want)
-				}
-				w.WriteHeader(http.StatusPaymentRequired)
-				w.Write(body)
-			}))
-			defer srv.Close()
-
-			_, _, err := testClient(srv.URL + "/gateway").DoRequest(Request{Method: tt.method, Path: tt.path})
-			var apiErr *APIError
-			if !errors.As(err, &apiErr) {
-				t.Fatalf("want *APIError, got %T: %v", err, err)
-			}
-			if apiErr.Msg != "Account is read-only" {
-				t.Errorf("error message = %q, want %q", apiErr.Msg, "Account is read-only")
-			}
-		})
-	}
-}
-
-func TestAPIErrorMessageProblemJSONScope(t *testing.T) {
-	body := []byte(`{"status":402,"title":"Payment Required","detail":"Account is read-only"}`)
-	for _, path := range []string{
-		"/ng/api/connectors",
-		"/fme/api/v4/feature-flags",
-		"/fme/api/v4/sdk-api-keys-extra",
-		"/gateway/fme/api/v4/sdk-api-keys-extra",
-		"/gateway/fme/api/v4/sdk-api-keys-extra/key-id",
-	} {
-		if got := apiErrorMessage(402, path, body); got != string(body) {
-			t.Errorf("apiErrorMessage() for %s = %q, want unchanged body", path, got)
+	const path = "/ng/api/connectors"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if want := "/gateway" + path; r.URL.Path != want {
+			t.Errorf("request path = %q, want %q", r.URL.Path, want)
 		}
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"title":"Bad Request","detail":"Invalid identifier"}`))
+	}))
+	defer srv.Close()
+
+	_, _, err := testClient(srv.URL + "/gateway").DoRequest(Request{Method: http.MethodGet, Path: path})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("want *APIError, got %T: %v", err, err)
+	}
+	if apiErr.Msg != "Invalid identifier" {
+		t.Errorf("error message = %q, want %q", apiErr.Msg, "Invalid identifier")
 	}
 }
 
