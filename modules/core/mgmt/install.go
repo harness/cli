@@ -101,8 +101,10 @@ const (
 )
 
 var (
-	resolveCLIReleaseFn = resolveReleaseForPrefix
-	installCLIBinaryFn  = downloadAndInstallBinary
+	resolveCLIReleaseFn             = resolveReleaseForPrefix
+	installCLIBinaryFn              = downloadAndInstallBinary
+	installDockerCredentialHelperFn = installDockerCredentialHelper
+	runInstalledBinaryFn            = runInstalledBinary
 )
 
 // defaultInstallDir is where the core binary lands when --install-dir is not
@@ -259,20 +261,20 @@ func InstallCLIHandler(ctx *cmdctx.Ctx) error {
 		fmt.Printf("Installed harness %s to %s\n", version, installedBinPath)
 	}
 
-	if err := installDockerCredentialHelper(installedBinPath, installDir); err != nil {
-		return err
+	helperErr := installDockerCredentialHelperFn(installedBinPath, installDir)
+	if helperErr == nil {
+		fmt.Printf("Installed %s to %s\n", dockerCredentialBinaryName, filepath.Join(installDir, installedBinaryName(dockerCredentialBinaryName)))
 	}
-	fmt.Printf("Installed %s to %s\n", dockerCredentialBinaryName, filepath.Join(installDir, installedBinaryName(dockerCredentialBinaryName)))
 
 	if coreOnly {
-		return nil
+		return helperErr
 	}
 
 	// Bring any installed plugins up to their own latest by shelling out to the
 	// binary that was just installed, not this process's own code — a change to
 	// how plugin installs work ships with the release that carries it instead
 	// of lagging one core upgrade behind.
-	if err := runInstalledBinary(installedBinPath, "install", "plugin", "all"); err != nil {
+	if err := runInstalledBinaryFn(installedBinPath, "install", "plugin", "all"); err != nil {
 		fmt.Printf("warning: could not update plugins: %v\n", err)
 	}
 
@@ -280,11 +282,11 @@ func InstallCLIHandler(ctx *cmdctx.Ctx) error {
 	// whatever migration or cleanup work a future release needs that only its
 	// own code can know how to do. Runs after plugins so that work can assume
 	// plugins are already at their final state.
-	if err := runInstalledBinary(installedBinPath, hbase.PostUpgradeFlag); err != nil {
+	if err := runInstalledBinaryFn(installedBinPath, hbase.PostUpgradeFlag); err != nil {
 		fmt.Printf("warning: post-upgrade hook failed: %v\n", err)
 	}
 
-	return nil
+	return helperErr
 }
 
 func installDockerCredentialHelper(installedBinPath, installDir string) error {

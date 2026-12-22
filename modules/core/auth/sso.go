@@ -77,6 +77,9 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 	if registryErr != nil {
 		hlog.Debug("fetching registry URL after SSO login failed", "error", registryErr)
 	}
+	if registryErr != nil || registryURL == "" {
+		fmt.Fprintln(os.Stderr, "WARNING: registry_url could not be discovered and saved; Docker credential helper requires a successful re-login before use")
+	}
 
 	// Reuse the existing set-wizard to pick org/project. Without a TTY, or when both
 	// were passed as flags, the profile is saved with whatever scope we have.

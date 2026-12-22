@@ -87,8 +87,14 @@ func Run(opts Options) {
 		reg.MarkEmbedded(m.Name, m.Version)
 		hbase.EmbeddedPlugins[m.Name] = m.Version
 	}
-	if err := specloader.LoadSpecs(reg); err != nil {
-		console.PrintError(err.Error())
+	var loadErr error
+	if isDockerHelperInvocation(os.Args) {
+		loadErr = specloader.LoadSpecsForDockerHelper(reg)
+	} else {
+		loadErr = specloader.LoadSpecs(reg)
+	}
+	if loadErr != nil {
+		console.PrintError(loadErr.Error())
 		hbase.Exit(1)
 	}
 	aievals.ModuleInit(reg.Module("aievals"))
@@ -138,6 +144,25 @@ func dockerCredentialArgs(args []string) []string {
 	}
 	rewritten := []string{args[0], "auth", "docker-helper"}
 	return append(rewritten, args[1:]...)
+}
+
+func isDockerHelperInvocation(args []string) bool {
+	positionals := make([]string, 0, 2)
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if strings.HasPrefix(arg, "--") {
+			name := strings.TrimPrefix(strings.SplitN(arg, "=", 2)[0], "--")
+			if !strings.Contains(arg, "=") && (name == "profile" || name == "org" || name == "project" || name == "timeout") {
+				i++
+			}
+			continue
+		}
+		positionals = append(positionals, arg)
+		if len(positionals) == 2 {
+			return positionals[0] == "auth" && positionals[1] == "docker-helper"
+		}
+	}
+	return false
 }
 
 func renderModules(metas []spec.ModuleMeta) string {

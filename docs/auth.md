@@ -99,6 +99,11 @@ When you run `harness auth login` interactively, "Login with SSO" is also one of
 
 **Sessions:** tokens are short-lived and refreshed automatically. If your session eventually expires, re-run `harness auth login --sso`. Check your session with `harness auth sso_status`; force a refresh with `harness auth sso_refresh`.
 
+SSO login warns if `system/info` cannot discover and save a usable `registry_url`.
+The replacement profile is saved without a registry host, including when it replaces
+a profile for another account or environment. The Docker helper therefore fails
+closed and requires a successful re-login; it never reuses the previous host.
+
 ---
 
 ## Docker, Helm, and OCI with SSO
@@ -163,8 +168,11 @@ protocol. `store` and `erase` are intentional no-ops. `list` prints only the reg
 host and the fixed username `_harness_sso_token`, never a secret. `get` prints the
 SSO token in the required JSON `Secret` field, so do not log or share its output.
 An unauthorized host returns `credentials not found in native keychain` with exit 1.
-A missing or unusable SSO profile returns the same error, so a global credential-store
-lookup does not prevent Docker from trying anonymous access to an unrelated registry.
+A missing or unusable SSO profile returns the same error, including malformed YAML
+and invalid typed fields in the saved configuration. Stdout stays empty, no token
+refresh is attempted, and a global credential-store lookup does not prevent Docker
+from trying anonymous access to an unrelated registry. This tolerance is specific to
+the Docker helper; other CLI commands still report malformed-configuration errors.
 
 - **Docker cannot find the helper:** confirm `docker-credential-harness` is beside
   `harness`, the directory is on `PATH`, and Docker inherits that `PATH`.

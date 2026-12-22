@@ -75,11 +75,26 @@ func specParseError(name string, data []byte, parseErr error) error {
 // instead of being masked by an embedded copy. Only their noun ownership is
 // recorded (best-effort, for "plugin not installed" error messages).
 func LoadSpecs(reg *registry.Registry) error {
+	return loadSpecs(reg, false)
+}
+
+// LoadSpecsForDockerHelper lets the helper classify an unusable saved profile
+// without changing malformed-config handling for any other command.
+func LoadSpecsForDockerHelper(reg *registry.Registry) error {
+	return loadSpecs(reg, true)
+}
+
+func loadSpecs(reg *registry.Registry, tolerateConfigError bool) error {
 	cfg, err := config.LoadConfig()
+	harnessDomainMatch := false
 	if err != nil {
-		return fmt.Errorf("spec: load config: %w", err)
+		if !tolerateConfigError {
+			return fmt.Errorf("spec: load config: %w", err)
+		}
+		cfg = &config.Config{Profiles: map[string]*config.Profile{}}
+	} else {
+		harnessDomainMatch = config.AnyProfileMatchesDomain("harness.io")
 	}
-	harnessDomainMatch := config.AnyProfileMatchesDomain("harness.io")
 	for _, name := range spec.Files() {
 		data, err := spec.Read(name)
 		if err != nil {
