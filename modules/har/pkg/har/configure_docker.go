@@ -49,11 +49,14 @@ func configureDocker(ctx *cmdctx.Ctx) error {
 	}
 	host := registry.Host()
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("getting home directory: %w", err)
+	dockerDir := os.Getenv("DOCKER_CONFIG")
+	if dockerDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("getting home directory: %w", err)
+		}
+		dockerDir = filepath.Join(home, ".docker")
 	}
-	dockerDir := filepath.Join(home, ".docker")
 	configPath := filepath.Join(dockerDir, "config.json")
 	original, err := os.ReadFile(configPath)
 	exists := err == nil

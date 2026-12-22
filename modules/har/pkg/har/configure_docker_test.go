@@ -77,6 +77,81 @@ func TestConfigureDockerCreatesConfigAndParent(t *testing.T) {
 	}
 }
 
+func TestConfigureDockerHonorsDockerConfig(t *testing.T) {
+	home, defaultConfigPath := setupDockerConfigureProfiles(t, map[string]*config.Profile{
+		"default": {AuthType: config.AuthTypeSSO, RegistryURL: "https://registry.example.com"},
+	})
+	defaultOriginal := []byte("{\n  \"auths\": {\"default.example.test\": {\"auth\": \"default-must-stay\"}},\n  \"credHelpers\": {\"default.example.test\": \"default-helper\"}\n}\n")
+	writeDockerConfigureFile(t, defaultConfigPath, defaultOriginal, 0640)
+	dockerDir := filepath.Join(home, "custom docker config with spaces")
+	t.Setenv("DOCKER_CONFIG", dockerDir)
+	configPath := filepath.Join(dockerDir, "config.json")
+
+	stdout, err := invokeConfigureDocker(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, configPath) {
+		t.Fatalf("stdout = %q, want DOCKER_CONFIG path %q", stdout, configPath)
+	}
+	assertDockerHelper(t, configPath, "registry.example.com", "harness")
+	assertDockerConfigureOriginal(t, defaultConfigPath, defaultOriginal, 0640)
+	if backups := dockerConfigureBackups(t, home); len(backups) != 0 {
+		t.Fatalf("new DOCKER_CONFIG file backups = %v, want none", backups)
+	}
+
+	original := []byte("{\n  \"auths\": {\"registry.example.com\": {\"auth\": \"custom-must-stay\"}},\n  \"credHelpers\": {\"other.example.com\": \"other\", \"registry.example.com\": \"stale\"}\n}\n")
+	writeDockerConfigureFile(t, configPath, original, 0640)
+	if _, err := invokeConfigureDocker(t, ""); err != nil {
+		t.Fatal(err)
+	}
+	assertDockerHelper(t, configPath, "other.example.com", "other")
+	assertDockerHelper(t, configPath, "registry.example.com", "harness")
+	configured, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(configured, []byte("custom-must-stay")) {
+		t.Fatalf("DOCKER_CONFIG auths entry was not preserved: %s", configured)
+	}
+	backups := dockerConfigureBackups(t, home)
+	if len(backups) != 1 {
+		t.Fatalf("DOCKER_CONFIG backups = %v, want one", backups)
+	}
+	assertDockerConfigureBackup(t, backups[0], original)
+	assertDockerConfigureOriginal(t, defaultConfigPath, defaultOriginal, 0640)
+
+	oldTime := time.Unix(123456789, 0)
+	if err := os.Chtimes(configPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	stdout, err = invokeConfigureDocker(t, "")
+	if err != nil || !strings.Contains(stdout, "already configured") {
+		t.Fatalf("idempotent DOCKER_CONFIG stdout = %q, err = %v", stdout, err)
+	}
+	if got, err := os.ReadFile(configPath); err != nil || !bytes.Equal(got, configured) {
+		t.Fatalf("idempotent DOCKER_CONFIG invocation changed config: %s, %v", got, err)
+	}
+	if info, err := os.Stat(configPath); err != nil || info.Mode().Perm() != 0640 || !info.ModTime().Equal(oldTime) {
+		t.Fatalf("idempotent DOCKER_CONFIG invocation changed metadata: %v, %v", info, err)
+	}
+	if got := dockerConfigureBackups(t, home); len(got) != 1 {
+		t.Fatalf("idempotent DOCKER_CONFIG invocation created backup: %v", got)
+	}
+	assertDockerConfigureOriginal(t, defaultConfigPath, defaultOriginal, 0640)
+
+	malformed := []byte("{\n  \"credHelpers\": [\n")
+	writeDockerConfigureFile(t, configPath, malformed, 0640)
+	if _, err := invokeConfigureDocker(t, ""); err == nil || !strings.Contains(err.Error(), "parsing Docker config") {
+		t.Fatalf("malformed DOCKER_CONFIG error = %v", err)
+	}
+	assertDockerConfigureOriginal(t, configPath, malformed, 0640)
+	assertDockerConfigureOriginal(t, defaultConfigPath, defaultOriginal, 0640)
+	if got := dockerConfigureBackups(t, home); len(got) != 1 {
+		t.Fatalf("malformed DOCKER_CONFIG invocation created backup: %v", got)
+	}
+}
+
 func TestConfigureDockerPreservesUnrelatedJSONAndOtherHelpers(t *testing.T) {
 	_, configPath := setupDockerConfigureProfiles(t, map[string]*config.Profile{
 		"default": {AuthType: config.AuthTypeSSO, RegistryURL: "https://registry.example.com"},
@@ -405,6 +480,7 @@ func setupDockerConfigureProfiles(t *testing.T, profiles map[string]*config.Prof
 	t.Setenv(hbase.EnvCLIHome, filepath.Join(home, ".harness"))
 	t.Setenv(hbase.EnvProfile, "")
 	t.Setenv(hbase.EnvAPIKey, "")
+	t.Setenv("DOCKER_CONFIG", "")
 	if err := config.SaveConfig(&config.Config{Profiles: profiles}); err != nil {
 		t.Fatal(err)
 	}

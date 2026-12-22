@@ -112,16 +112,19 @@ harness configure registry:docker
 
 The command takes no registry ID. It uses the selected profile's explicitly saved
 `registry_url`, including the application-URL fallback saved if registry discovery
-failed, without calling `system/info` again. Put the helper's install directory on
+failed, without calling `system/info` again. It writes `$DOCKER_CONFIG/config.json`
+when `DOCKER_CONFIG` is nonempty and `~/.docker/config.json` otherwise, matching
+Docker's config-directory selection. Put the helper's install directory on
 Docker's `PATH` first. Existing Docker config is backed up to a new
 `~/.harness/docker-config-backup-<timestamp>` file before mutation; unrelated fields,
 `auths`, other helpers, JSON values, and the original file mode are preserved. An
 already-correct config is not rewritten and gets no new backup. Missing files and
-the `.docker` parent are created safely, while malformed or unsafe JSON is rejected
-before backup or mutation.
+the selected config parent are created safely, while malformed or unsafe JSON is
+rejected before backup or mutation.
 
 As a manual alternative, merge `"credHelpers": {"registry.example.com": "harness"}`
-into `~/.docker/config.json`, replacing the example host with the normalized host
+into `$DOCKER_CONFIG/config.json` when `DOCKER_CONFIG` is nonempty, or
+`~/.docker/config.json` otherwise, replacing the example host with the normalized host
 from the selected profile's saved URL. Exclude the URL scheme and include a
 nondefault port; preserve all existing fields. See
 [Docker credential helper (SSO)](auth.md#docker-credential-helper-sso) for profile

@@ -114,6 +114,82 @@ func TestConfigureDockerPublicPluginSmoke(t *testing.T) {
 	if got := dockerConfigureBackups(t, home); len(got) != 1 {
 		t.Fatalf("malformed public invocation created backup: %v", got)
 	}
+
+	customHome, defaultConfigPath := setupDockerConfigureProfiles(t, map[string]*config.Profile{
+		"default": {AuthType: config.AuthTypeSSO, RegistryURL: "https://Registry.Example.com.:0443/a/registry/path"},
+	})
+	customSpecDir := filepath.Join(customHome, ".harness", "spec")
+	if err := os.MkdirAll(customSpecDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(customSpecDir, "har.spec.yaml"), append([]byte(provenance), spec...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	defaultOriginal := []byte("{\n  \"auths\": {\"default.example.com\": {\"auth\": \"default-must-stay\"}},\n  \"credHelpers\": {\"default.example.com\": \"default-helper\"}\n}\n")
+	writeDockerConfigureFile(t, defaultConfigPath, defaultOriginal, 0640)
+	dockerDir := filepath.Join(customHome, "custom docker config with spaces")
+	t.Setenv("DOCKER_CONFIG", dockerDir)
+	customConfigPath := filepath.Join(dockerDir, "config.json")
+
+	code, stdout, stderr = runDockerConfigurePublic(t, harnessPath, customHome)
+	if code != 0 {
+		t.Fatalf("DOCKER_CONFIG create: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, customConfigPath) {
+		t.Fatalf("DOCKER_CONFIG stdout = %q, want custom config path %q", stdout, customConfigPath)
+	}
+	assertDockerHelper(t, customConfigPath, "registry.example.com:443", "harness")
+	assertDockerConfigureOriginal(t, defaultConfigPath, defaultOriginal, 0640)
+
+	customOriginal := []byte("{\n  \"auths\": {\"other.example.com\": {\"auth\": \"custom-must-stay\"}},\n  \"credHelpers\": {\"other.example.com\": \"other\", \"registry.example.com:443\": \"stale\"}\n}\n")
+	writeDockerConfigureFile(t, customConfigPath, customOriginal, 0640)
+	code, stdout, stderr = runDockerConfigurePublic(t, harnessPath, customHome)
+	if code != 0 {
+		t.Fatalf("DOCKER_CONFIG preserve: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	assertDockerHelper(t, customConfigPath, "other.example.com", "other")
+	assertDockerHelper(t, customConfigPath, "registry.example.com:443", "harness")
+	customBackups := dockerConfigureBackups(t, customHome)
+	if len(customBackups) != 1 {
+		t.Fatalf("DOCKER_CONFIG preserve backups = %v, want one", customBackups)
+	}
+	assertDockerConfigureBackup(t, customBackups[0], customOriginal)
+	assertDockerConfigureOriginal(t, defaultConfigPath, defaultOriginal, 0640)
+
+	customConfigured, err := os.ReadFile(customConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customOldTime := time.Unix(123456789, 0)
+	if err := os.Chtimes(customConfigPath, customOldTime, customOldTime); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = runDockerConfigurePublic(t, harnessPath, customHome)
+	if code != 0 || !strings.Contains(stdout, "already configured") {
+		t.Fatalf("DOCKER_CONFIG idempotent: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if got, err := os.ReadFile(customConfigPath); err != nil || !bytes.Equal(got, customConfigured) {
+		t.Fatalf("idempotent DOCKER_CONFIG invocation changed config: %s, %v", got, err)
+	}
+	if info, err := os.Stat(customConfigPath); err != nil || info.Mode().Perm() != 0640 || !info.ModTime().Equal(customOldTime) {
+		t.Fatalf("idempotent DOCKER_CONFIG invocation changed metadata: %v, %v", info, err)
+	}
+	if got := dockerConfigureBackups(t, customHome); len(got) != 1 {
+		t.Fatalf("idempotent DOCKER_CONFIG invocation created backup: %v", got)
+	}
+	assertDockerConfigureOriginal(t, defaultConfigPath, defaultOriginal, 0640)
+
+	customMalformed := []byte("{\n  \"credHelpers\": [\n")
+	writeDockerConfigureFile(t, customConfigPath, customMalformed, 0640)
+	code, stdout, stderr = runDockerConfigurePublic(t, harnessPath, customHome)
+	if code == 0 || !strings.Contains(stderr, "parsing Docker config") {
+		t.Fatalf("DOCKER_CONFIG malformed: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	assertDockerConfigureOriginal(t, customConfigPath, customMalformed, 0640)
+	assertDockerConfigureOriginal(t, defaultConfigPath, defaultOriginal, 0640)
+	if got := dockerConfigureBackups(t, customHome); len(got) != 1 {
+		t.Fatalf("malformed DOCKER_CONFIG invocation created backup: %v", got)
+	}
 }
 
 func runDockerConfigurePublic(t *testing.T, harnessPath, home string) (int, string, string) {
