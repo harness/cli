@@ -261,6 +261,29 @@ commands:
     workflow_id: sso_refresh
     flags: []
 
+  - command: auth docker-helper
+    verb: auth
+    noun: docker-helper
+    short: Serve Docker credential-helper protocol using the active SSO profile
+    long: |
+      Implements the Docker credential helper operations get, store, erase, and list.
+      Docker invokes this command through the docker-credential-harness launcher installed
+      next to the harness binary.
+
+      get reads one registry host from stdin and writes only a Docker credential JSON object.
+      The host must match the active saved SSO profile's registry_url, including its effective
+      port; an optional http(s) scheme is accepted. Unknown hosts return Docker's standard
+      credentials-not-found error. store and erase are no-ops, and list never emits a secret.
+
+      PAT/SAT, environment, and pipeline authentication are not supported. Select a saved SSO
+      profile with the global --profile flag or HARNESS_PROFILE.
+    no_auth: true
+    handler_type: workflow
+    workflow_id: docker_helper
+    allows_id: true
+    id_label: "<get|store|erase|list>"
+    flags: []
+
   - command: auth sso_status
     verb: auth
     noun: sso_status
@@ -304,14 +327,15 @@ commands:
 
       By default, updates the core binary and all installed Harness modules. Module
       failures print a warning but do not fail the command. Use --core-only to skip
-      module updates.
+      module updates. Every non-check install also creates or refreshes the
+      docker-credential-harness launcher next to the core binary; Docker config is not changed.
 
       --install-dir applies to the core binary only; modules and plugins always
       install into ~/.harness/bin, a directory the CLI owns.
 
       Version is optional and defaults to "latest". You may also pass "latest" explicitly.
-      If the resolved version is already installed, the command exits without installing
-      unless --force is passed.
+      If the resolved version is already installed, the binary is not replaced unless --force
+      is passed, but the Docker credential helper launcher is still created or refreshed.
 
       Examples:
         harness install cli                          # install latest (core + modules)

@@ -11,17 +11,18 @@ import (
 
 const (
 	// auth
-	loginHandlerID       = "login"
-	logoutHandlerID      = "logout"
-	statusHandlerID      = "status"
-	setHandlerID         = "set"
-	envHandlerID         = "env"
-	tokenHandlerID       = "token"
-	fieldsHandlerID      = "fields"
-	ssoRefreshHandlerID  = "sso_refresh"
-	ssoStatusHandlerID   = "sso_status"
-	debugSSOLogHandlerID = "debug_sso_log"
-	profilesFetchFnID    = "profiles_fetch"
+	loginHandlerID        = "login"
+	logoutHandlerID       = "logout"
+	statusHandlerID       = "status"
+	setHandlerID          = "set"
+	envHandlerID          = "env"
+	tokenHandlerID        = "token"
+	fieldsHandlerID       = "fields"
+	ssoRefreshHandlerID   = "sso_refresh"
+	ssoStatusHandlerID    = "sso_status"
+	debugSSOLogHandlerID  = "debug_sso_log"
+	dockerHelperHandlerID = "docker_helper"
+	profilesFetchFnID     = "profiles_fetch"
 
 	// mgmt
 	debugUpdateCheckHandlerID = "debug_update_check"
@@ -51,6 +52,7 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterWorkflow(ssoRefreshHandlerID, auth.SSORefreshHandler)
 	reg.RegisterWorkflow(ssoStatusHandlerID, auth.SSOStatusHandler)
 	reg.RegisterWorkflow(debugSSOLogHandlerID, auth.DebugSSOLogHandler)
+	reg.RegisterWorkflow(dockerHelperHandlerID, auth.DockerHelperHandler)
 	reg.RegisterFetchFn(profilesFetchFnID, auth.ProfilesFetchFn)
 	reg.RegisterWorkflow(debugUpdateCheckHandlerID, mgmt.DebugUpdateCheckHandler)
 	reg.RegisterWorkflow(versionHandlerID, mgmt.VersionHandler)

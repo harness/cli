@@ -126,6 +126,28 @@ func installedBinaryName(base string) string {
 	return base
 }
 
+func dockerCredentialHelperLauncher(goos string) (string, string) {
+	if goos == "windows" {
+		return "docker-credential-harness.cmd", "@echo off\r\n\"%~dp0harness.exe\" auth docker-helper %*\r\nexit /b %ERRORLEVEL%\r\n"
+	}
+	return "docker-credential-harness", "#!/bin/sh\nexec \"$(dirname \"$0\")/harness\" auth docker-helper \"$@\"\n"
+}
+
+func installDockerCredentialHelper(installDir string) error {
+	if err := os.MkdirAll(installDir, 0755); err != nil {
+		return fmt.Errorf("creating install directory %s: %w", installDir, err)
+	}
+	name, launcher := dockerCredentialHelperLauncher(runtime.GOOS)
+	path := filepath.Join(installDir, name)
+	if err := os.WriteFile(path, []byte(launcher), 0755); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	if err := os.Chmod(path, 0755); err != nil {
+		return fmt.Errorf("setting permissions on %s: %w", path, err)
+	}
+	return nil
+}
+
 // archiveExtensionForPlatform returns the release archive extension for a
 // platform string ("windows_amd64", "linux_arm64", …). Windows archives are zip
 // per .goreleaser.yaml's format_overrides; everything else is tar.gz.
@@ -247,6 +269,10 @@ func InstallCLIHandler(ctx *cmdctx.Ctx) error {
 			return err
 		}
 		fmt.Printf("Installed harness %s to %s\n", version, installedBinPath)
+	}
+
+	if err := installDockerCredentialHelper(installDir); err != nil {
+		return fmt.Errorf("installing Docker credential helper: %w", err)
 	}
 
 	if coreOnly {

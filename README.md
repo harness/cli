@@ -163,6 +163,8 @@ harness install cli --core-only      # skip module updates
 | `--check`              | Print the resolved version without installing; exits 1 if not found  |
 | `--core-only`          | Only install the core binary, skip module updates                    |
 
+Every non-check install or upgrade also creates or refreshes the `docker-credential-harness` launcher beside `harness`, including already-current and `--core-only` runs. Windows uses `docker-credential-harness.cmd`. This works in the default directory and a custom `--install-dir`; `--check` writes nothing. The installer never edits Docker config. See [Docker credential helper (SSO)](docs/auth.md#docker-credential-helper-sso) for helper registration, active-profile and host rules, issuer trust, troubleshooting, and OCI-client limitations.
+
 > [!NOTE]
 > If you installed with Homebrew, upgrade with Homebrew: `brew upgrade --cask harness/tap/harness-cli`.
 

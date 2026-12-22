@@ -99,6 +99,44 @@ When you run `harness auth login` interactively, "Login with SSO" is also one of
 
 **Sessions:** tokens are short-lived and refreshed automatically. If your session eventually expires, re-run `harness auth login --sso`. Check your session with `harness auth sso_status`; force a refresh with `harness auth sso_refresh`.
 
+### Docker credential helper (SSO)
+
+`harness install cli` installs or refreshes a `docker-credential-harness` launcher next to the installed `harness` binary. This happens for new installs, upgrades, already-current installs, and `--core-only`; the default directory and a custom `--install-dir` are both supported. Unix installs use a shell launcher, while Windows installs use `docker-credential-harness.cmd`. Both forward the operation, standard input, standard output, and exit status to `harness auth docker-helper`. `--check` remains read-only. Installation never edits Docker's configuration file.
+
+Register the `docker-credential-harness` helper for your registry using Docker's credential-helper configuration, and ensure its directory is on Docker's `PATH`. This core command does not register the helper automatically and does not provide a `harness configure registry:docker` command.
+
+The public protocol entry point is:
+
+```sh
+harness auth docker-helper get    # read one registry host from stdin
+harness auth docker-helper store  # no-op
+harness auth docker-helper erase  # no-op
+harness auth docker-helper list   # list the configured registry and helper username, never a secret
+```
+
+For `get`, a matching host produces only the Docker credential JSON object on stdout:
+
+```json
+{"Username":"_harness_sso_token","Secret":"<sso-access-token>"}
+```
+
+Diagnostics and failures go to stderr with a nonzero exit status. Expiring access tokens are refreshed through the same policy and credential persistence used by other CLI commands. `store` and `erase` do not save or delete anything because the existing Harness SSO credential store remains authoritative.
+
+**Profile selection:** the helper uses normal CLI profile resolution: `--profile`, then `HARNESS_PROFILE`, then the default resolution. The selected credentials must come from a saved SSO profile with a `registry_url`. PAT/SAT profiles, `HARNESS_API_KEY` environment auth, and pipeline auth are rejected; there is no PAT or service-token fallback. If login or refresh fails, use the profile named in the error, for example `harness auth login --profile <name> --sso`.
+
+**Host restrictions:** Docker may send the host with or without an `http(s)` scheme. The helper compares the normalized hostname and effective port with the active profile's `registry_url`; explicit default ports are equivalent. Paths, user information, query strings, multiple hosts, lookalike hosts, and unexpected ports are not accepted. An unknown host returns Docker's standard `credentials not found in native keychain` error, and no token is emitted or refreshed for that request.
+
+**Environment issuer trust:** the Artifact Registry environment must trust the issuer of the CLI's SSO access token. SSO discovery starts at the published `id.harness.io` authorization server by default. QA and other separately configured environments must establish trust for their actual issuer; when `HARNESS_SSO_AUTH_SERVER_URL` is used, its discovered issuer must match the issuer trusted by that registry. The helper does not translate tokens between issuers or environments.
+
+**Troubleshooting:**
+
+- `exec: "docker-credential-harness": executable file not found`: put the CLI install directory on Docker's `PATH`, then rerun `harness install cli --core-only` to refresh the launcher.
+- `credentials not found in native keychain`: check that Docker's configured registry hostname and port exactly match the active profile's `registry_url`, and check the selected profile with `harness auth status`.
+- SSO-only, expired-session, or refresh errors: sign in again with the profile-aware command in the error. The helper intentionally does not use a PAT/SAT.
+- Empty or malformed protocol input: invoke `get` with exactly one registry host on stdin, not a credential JSON document. Only `store` receives Docker's credential JSON, and it intentionally ignores it.
+
+**OCI client coverage:** this core phase verifies the helper protocol locally; it does not claim remote Docker push/pull, Windows Docker runtime, Helm OCI, or generic OCI-client verification. Helm and other OCI clients have their own credential discovery behavior and may require explicit Docker credential-helper wiring or separate registry authentication configuration. Installing this launcher alone does not establish their compatibility.
+
 ---
 
 ## Config Files
@@ -253,6 +291,10 @@ harness auth sso_refresh   # refresh your SSO session now
 ```
 
 Commands refresh your session automatically, so you rarely need `sso_refresh`.
+
+### `harness auth docker-helper`
+
+Implements Docker's `get`, `store`, `erase`, and `list` credential-helper operations for a saved SSO profile. See [Docker credential helper (SSO)](#docker-credential-helper-sso) for installation, host matching, and troubleshooting.
 
 ### `harness auth profiles`
 
