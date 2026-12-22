@@ -461,19 +461,20 @@ func TestLoadProfileRegistryURL(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name string
-		want string
+		name      string
+		want      string
+		wantSaved bool
 	}{
-		{name: "legacy", want: hbase.DefaultRegistryURL},
-		{name: "qa", want: "https://pkg.qa.harness.io"},
+		{name: "legacy", want: hbase.DefaultRegistryURL, wantSaved: false},
+		{name: "qa", want: "https://pkg.qa.harness.io", wantSaved: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolved, err := Load(tc.name)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if resolved.RegistryURL != tc.want {
-				t.Fatalf("RegistryURL = %q, want %q", resolved.RegistryURL, tc.want)
+			if resolved.RegistryURL != tc.want || resolved.HasSavedRegistryURL != tc.wantSaved {
+				t.Fatalf("RegistryURL = %q, HasSavedRegistryURL = %t; want %q, %t", resolved.RegistryURL, resolved.HasSavedRegistryURL, tc.want, tc.wantSaved)
 			}
 		})
 	}

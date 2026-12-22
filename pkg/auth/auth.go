@@ -64,11 +64,13 @@ type ResolvedAuth struct {
 	OrgID           string
 	ProjectID       string
 	RegistryURL     string
-	Email           string    // user email from profile; empty for env-var auth or legacy profiles
-	UserType        string    // config.UserTypeUser or config.UserTypeServiceAccount; empty for env-var auth, legacy profiles, or SSO
-	UserID          string    // Harness user uuid from profile; empty for env-var auth, legacy profiles, or service accounts
-	TokenKind       TokenKind // pat, sat, st, jwt, or "" (unknown)
-	TokenEnvVar     string    // name of the env var the token came from; empty when it came from the credentials file
+	// HasSavedRegistryURL distinguishes an explicitly saved profile value from a legacy default.
+	HasSavedRegistryURL bool
+	Email               string    // user email from profile; empty for env-var auth or legacy profiles
+	UserType            string    // config.UserTypeUser or config.UserTypeServiceAccount; empty for env-var auth, legacy profiles, or SSO
+	UserID              string    // Harness user uuid from profile; empty for env-var auth, legacy profiles, or service accounts
+	TokenKind           TokenKind // pat, sat, st, jwt, or "" (unknown)
+	TokenEnvVar         string    // name of the env var the token came from; empty when it came from the credentials file
 
 	// Exactly one of these is set depending on AuthType.
 	PATToken     string // set when AuthType == AuthTypePAT
@@ -399,19 +401,20 @@ func resolveProfile(name string) (*ResolvedAuth, error) {
 		registryURL = hbase.DefaultRegistryURL
 	}
 	r := &ResolvedAuth{
-		Source:      "profile:" + name,
-		AuthType:    authType,
-		APIUrl:      apiURL,
-		UIUrl:       p.UIUrl,
-		AccountID:   p.AccountID,
-		OrgID:       p.OrgID,
-		ProjectID:   p.ProjectID,
-		RegistryURL: registryURL,
-		Email:       p.Email,
-		UserType:    p.UserType,
-		UserID:      p.UserID,
-		TokenKind:   TokenType(activeToken),
-		TokenEnvVar: tokenEnvVar,
+		Source:              "profile:" + name,
+		AuthType:            authType,
+		APIUrl:              apiURL,
+		UIUrl:               p.UIUrl,
+		AccountID:           p.AccountID,
+		OrgID:               p.OrgID,
+		ProjectID:           p.ProjectID,
+		RegistryURL:         registryURL,
+		HasSavedRegistryURL: p.RegistryURL != "",
+		Email:               p.Email,
+		UserType:            p.UserType,
+		UserID:              p.UserID,
+		TokenKind:           TokenType(activeToken),
+		TokenEnvVar:         tokenEnvVar,
 	}
 	if tokenEnvVar != "" {
 		// The stored identity belongs to whoever logged in, not the env key's owner.

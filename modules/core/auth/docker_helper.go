@@ -53,9 +53,12 @@ func DockerHelperHandler(ctx *cmdctx.Ctx) error {
 	if err != nil {
 		return err
 	}
+	profileName := dockerHelperProfileName(resolved)
+	if !resolved.HasSavedRegistryURL {
+		return fmt.Errorf("profile %q has no saved registry_url; run '%s' to reauthenticate and retry registry discovery", profileName, dockerHelperLoginCommand(profileName))
+	}
 	registry, err := parseDockerRegistryAuthority(resolved.RegistryURL)
 	if err != nil {
-		profileName := dockerHelperProfileName(resolved)
 		return fmt.Errorf("profile %q has invalid registry_url %q: %w; run '%s' to reauthenticate", profileName, resolved.RegistryURL, err, dockerHelperLoginCommand(profileName))
 	}
 

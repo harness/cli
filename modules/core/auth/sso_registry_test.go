@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -147,66 +146,106 @@ func TestLoginHandlerSSODiscoversAndSavesRegistryURL(t *testing.T) {
 	}
 }
 
-func TestLoginHandlerSSORegistryDiscoveryFailureDoesNotSaveProfile(t *testing.T) {
+func invokeSSOLoginCaptureStderr(t *testing.T, ctx *cmdctx.Ctx) (string, error) {
+	t.Helper()
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStderr := os.Stderr
+	os.Stderr = stderrW
+	loginErr := LoginHandler(ctx)
+	os.Stderr = oldStderr
+	if err := stderrW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output, readErr := io.ReadAll(stderrR)
+	_ = stderrR.Close()
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return string(output), loginErr
+}
+
+func TestLoginHandlerSSORegistryDiscoveryFailureSavesProfileWithoutRegistry(t *testing.T) {
 	tests := []struct {
-		name       string
-		status     int
-		body       string
-		wantErrSub string
+		name        string
+		status      int
+		body        string
+		wantWarnSub string
 	}{
-		{name: "API failure", status: http.StatusServiceUnavailable, body: `{"message":"unavailable"}`, wantErrSub: "status 503"},
-		{name: "invalid response", status: http.StatusOK, body: `not-json`, wantErrSub: "decoding response"},
-		{name: "missing registry URL", status: http.StatusOK, body: `{"data":{}}`, wantErrSub: "missing data.registryUrl"},
+		{name: "transient API failure", status: http.StatusServiceUnavailable, body: `{"message":"unavailable"}`, wantWarnSub: "status 503"},
+		{name: "invalid response", status: http.StatusOK, body: `not-json`, wantWarnSub: "decoding response"},
+		{name: "malformed registry URL", status: http.StatusOK, body: `{"data":{"registryUrl":123}}`, wantWarnSub: "decoding response"},
+		{name: "missing registry URL", status: http.StatusOK, body: `{"data":{}}`, wantWarnSub: "missing data.registryUrl"},
 	}
 
 	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			f, ctx := newSSORegistryLoginFixture(t, tc.status, tc.body)
-			err := LoginHandler(ctx)
-			if err == nil || !strings.Contains(err.Error(), "discovering registry URL") || !strings.Contains(err.Error(), tc.wantErrSub) {
-				t.Fatalf("LoginHandler() error = %v, want discovery error containing %q", err, tc.wantErrSub)
-			}
-			cfg, loadErr := config.LoadConfig()
-			if loadErr != nil {
-				t.Fatalf("loading config: %v", loadErr)
-			}
-			if _, exists := cfg.Profiles["default"]; exists {
-				t.Fatal("failed registry discovery saved an SSO profile")
-			}
-			if f.registryRequests != 1 || f.authorization != "Bearer "+f.accessToken {
-				t.Fatalf("system/info request count = %d, Authorization = %q", f.registryRequests, f.authorization)
-			}
-		})
-	}
-}
+		for _, existing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/existing=%t", tc.name, existing), func(t *testing.T) {
+				f, ctx := newSSORegistryLoginFixture(t, tc.status, tc.body)
+				if existing {
+					ctx.FlagValues["overwrite"] = true
+					if err := config.SaveConfig(&config.Config{Profiles: map[string]*config.Profile{
+						"default": {
+							APIUrl:      "https://old.example.com",
+							AccountID:   "old-account",
+							RegistryURL: "https://old-registry.example.com",
+							AuthType:    config.AuthTypeSSO,
+						},
+					}}); err != nil {
+						t.Fatalf("saving existing profile: %v", err)
+					}
+					if err := coreauth.SetSSOCredentials("default", "old-access", "old-refresh"); err != nil {
+						t.Fatalf("saving existing credentials: %v", err)
+					}
+				}
 
-func TestLoginHandlerSSORegistryDiscoveryFailurePreservesExistingProfile(t *testing.T) {
-	f, ctx := newSSORegistryLoginFixture(t, http.StatusInternalServerError, `{"message":"failed"}`)
-	ctx.FlagValues["overwrite"] = true
-	existing := &config.Profile{
-		APIUrl:      "https://old.example.com",
-		AccountID:   "old-account",
-		OrgID:       "old-org",
-		ProjectID:   "old-project",
-		RegistryURL: "https://old-registry.example.com",
-		AuthType:    config.AuthTypeSSO,
-	}
-	if err := config.SaveConfig(&config.Config{Profiles: map[string]*config.Profile{"default": existing}}); err != nil {
-		t.Fatalf("saving existing profile: %v", err)
-	}
+				stderr, err := invokeSSOLoginCaptureStderr(t, ctx)
+				if err != nil {
+					t.Fatalf("LoginHandler() error = %v", err)
+				}
+				for _, want := range []string{"Warning: could not discover registry URL", tc.wantWarnSub, "harness auth login --profile default --sso"} {
+					if !strings.Contains(stderr, want) {
+						t.Fatalf("stderr = %q, want substring %q", stderr, want)
+					}
+				}
 
-	if err := LoginHandler(ctx); err == nil || !strings.Contains(err.Error(), "discovering registry URL") {
-		t.Fatalf("LoginHandler() error = %v, want registry discovery failure", err)
-	}
-	cfg, err := config.LoadConfig()
-	if err != nil {
-		t.Fatalf("loading config: %v", err)
-	}
-	if !reflect.DeepEqual(cfg.Profiles["default"], existing) {
-		t.Fatalf("existing profile changed after failed discovery: got %#v, want %#v", cfg.Profiles["default"], existing)
-	}
-	if f.registryRequests != 1 {
-		t.Fatalf("system/info requests = %d, want 1", f.registryRequests)
+				cfg, err := config.LoadConfig()
+				if err != nil {
+					t.Fatalf("loading config: %v", err)
+				}
+				profile := cfg.Profiles["default"]
+				if profile == nil || profile.RegistryURL != "" || profile.AccountID != "acctid" || profile.AuthType != config.AuthTypeSSO {
+					t.Fatalf("saved profile = %#v, want new SSO identity with empty registry_url", profile)
+				}
+				credentials, err := coreauth.LoadCredentials()
+				if err != nil {
+					t.Fatalf("loading credentials: %v", err)
+				}
+				if got := credentials["default"]; got == nil || got.SSOToken != f.accessToken || got.RefreshToken != f.refreshToken {
+					t.Fatal("SSO credentials were not saved after registry discovery failure")
+				}
+				resolved, err := coreauth.Load("default")
+				if err != nil {
+					t.Fatalf("loading resolved auth: %v", err)
+				}
+				if resolved.RegistryURL != hbase.DefaultRegistryURL || resolved.HasSavedRegistryURL {
+					t.Fatalf("resolved registry = %q, explicitly saved = %t; want legacy default marked unsaved", resolved.RegistryURL, resolved.HasSavedRegistryURL)
+				}
+
+				output, helperErr := invokeSSOTestDockerHelper(t, hbase.DefaultRegistryURL)
+				if helperErr == nil || !strings.Contains(helperErr.Error(), "has no saved registry_url") || !strings.Contains(helperErr.Error(), "harness auth login --profile default --sso") {
+					t.Fatalf("DockerHelperHandler() error = %v, want missing saved registry and reauthentication guidance", helperErr)
+				}
+				if len(output) != 0 || strings.Contains(string(output), f.accessToken) {
+					t.Fatalf("helper emitted output or credentials for a default fallback: %q", output)
+				}
+				if f.registryRequests != 1 || f.authorization != "Bearer "+f.accessToken {
+					t.Fatalf("system/info request count = %d, Authorization = %q", f.registryRequests, f.authorization)
+				}
+			})
+		}
 	}
 }
 
@@ -435,47 +474,58 @@ func TestLoginHandlerSSOCredentialSaveFailureIsAtomic(t *testing.T) {
 }
 
 func TestLoginHandlerSSOConfigSaveFailureRollsBackCredentials(t *testing.T) {
-	for _, existing := range []bool{false, true} {
-		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
-			f, ctx := newSSORegistryLoginFixture(t, http.StatusOK, `{"data":{"registryUrl":"https://new-registry.example.com"}}`)
-			oldAccessToken := ""
-			configState := captureSSOTestFileState(t, hbase.GetConfigFilePath())
-			credentialsState := captureSSOTestFileState(t, hbase.GetCredentialsFilePath())
-			if existing {
-				oldAccessToken, configState, credentialsState = prepareSSOAtomicityOverwrite(t, ctx)
-			}
+	for _, discovery := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "successful discovery", status: http.StatusOK, body: `{"data":{"registryUrl":"https://new-registry.example.com"}}`},
+		{name: "failed discovery", status: http.StatusServiceUnavailable, body: `{"message":"unavailable"}`},
+	} {
+		t.Run(discovery.name, func(t *testing.T) {
+			for _, existing := range []bool{false, true} {
+				t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
+					f, ctx := newSSORegistryLoginFixture(t, discovery.status, discovery.body)
+					oldAccessToken := ""
+					configState := captureSSOTestFileState(t, hbase.GetConfigFilePath())
+					credentialsState := captureSSOTestFileState(t, hbase.GetCredentialsFilePath())
+					if existing {
+						oldAccessToken, configState, credentialsState = prepareSSOAtomicityOverwrite(t, ctx)
+					}
 
-			previousSaveConfig := saveSSOConfig
-			t.Cleanup(func() { saveSSOConfig = previousSaveConfig })
-			injectedErr := errors.New("injected config failure after write")
-			credentialWriteObserved := false
-			saveSSOConfig = func(cfg *config.Config) error {
-				credentials, err := coreauth.LoadCredentials()
-				if err != nil {
-					return err
-				}
-				credential := credentials["default"]
-				if credential == nil || credential.SSOToken != f.accessToken || credential.RefreshToken != f.refreshToken {
-					return errors.New("new SSO credentials were not written before config")
-				}
-				credentialWriteObserved = true
-				if err := previousSaveConfig(cfg); err != nil {
-					return err
-				}
-				return injectedErr
-			}
+					previousSaveConfig := saveSSOConfig
+					t.Cleanup(func() { saveSSOConfig = previousSaveConfig })
+					injectedErr := errors.New("injected config failure after write")
+					credentialWriteObserved := false
+					saveSSOConfig = func(cfg *config.Config) error {
+						credentials, err := coreauth.LoadCredentials()
+						if err != nil {
+							return err
+						}
+						credential := credentials["default"]
+						if credential == nil || credential.SSOToken != f.accessToken || credential.RefreshToken != f.refreshToken {
+							return errors.New("new SSO credentials were not written before config")
+						}
+						credentialWriteObserved = true
+						if err := previousSaveConfig(cfg); err != nil {
+							return err
+						}
+						return injectedErr
+					}
 
-			err := LoginHandler(ctx)
-			if !errors.Is(err, injectedErr) || !strings.Contains(err.Error(), "saving profile") {
-				t.Fatalf("LoginHandler() error = %v, want injected config failure", err)
-			}
-			if !credentialWriteObserved {
-				t.Fatal("config save was not attempted after the credential write")
-			}
-			requireSSOTestFileState(t, hbase.GetConfigFilePath(), configState)
-			requireSSOTestFileState(t, hbase.GetCredentialsFilePath(), credentialsState)
-			if existing {
-				requireSSOOverwritePairPreserved(t, oldAccessToken)
+					_, err := invokeSSOLoginCaptureStderr(t, ctx)
+					if !errors.Is(err, injectedErr) || !strings.Contains(err.Error(), "saving profile") {
+						t.Fatalf("LoginHandler() error = %v, want injected config failure", err)
+					}
+					if !credentialWriteObserved {
+						t.Fatal("config save was not attempted after the credential write")
+					}
+					requireSSOTestFileState(t, hbase.GetConfigFilePath(), configState)
+					requireSSOTestFileState(t, hbase.GetCredentialsFilePath(), credentialsState)
+					if existing {
+						requireSSOOverwritePairPreserved(t, oldAccessToken)
+					}
+				})
 			}
 		})
 	}

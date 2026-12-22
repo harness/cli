@@ -131,11 +131,12 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 		AccountID: accountID,
 		SSOToken:  token,
 	})
-	if err != nil {
-		return fmt.Errorf("discovering registry URL: %w", err)
+	if err == nil && registryURL == "" {
+		err = errors.New("system/info response missing data.registryUrl")
 	}
-	if registryURL == "" {
-		return fmt.Errorf("discovering registry URL: system/info response missing data.registryUrl")
+	if err != nil {
+		registryURL = ""
+		fmt.Fprintf(os.Stderr, "Warning: could not discover registry URL: %v; Docker credential helper requires a saved registry_url — run '%s' to reauthenticate and retry discovery\n", err, dockerHelperLoginCommand(profileName))
 	}
 
 	// Reuse the existing set-wizard to pick org/project. Without a TTY, or when both

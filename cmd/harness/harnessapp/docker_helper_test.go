@@ -57,6 +57,7 @@ func TestDockerCredentialHelperMulticall(t *testing.T) {
 		{name: "HTTP profile", argv0: "docker-credential-harness", registryURL: "http://registry.example.com", operation: "get", input: "http://registry.example.com:80", wantSecret: true},
 		{name: "HTTPS upgrade", argv0: "docker-credential-harness", registryURL: "http://registry.example.com:8080", operation: "get", input: "https://registry.example.com:8080", wantExit: 1, wantStderr: "credentials not found in native keychain\n"},
 		{name: "unknown host", argv0: "docker-credential-harness", registryURL: "https://registry.example.com", operation: "get", input: "other.example.com", wantExit: 1, wantStderr: "credentials not found in native keychain\n"},
+		{name: "missing saved registry URL", argv0: "docker-credential-harness", operation: "get", input: "pkg.harness.io", wantExit: 1, wantStderr: "profile \"default\" has no saved registry_url; run 'harness auth login --profile default --sso' to reauthenticate and retry registry discovery\n"},
 		{name: "store argument", argv0: "docker-credential-harness.exe", operation: "store", input: `{"ServerURL":"https://registry.example.com"}`},
 		{name: "erase argument", argv0: "docker-credential-harness", operation: "erase"},
 	}

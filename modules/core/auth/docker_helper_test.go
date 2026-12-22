@@ -226,6 +226,14 @@ func TestDockerHelperHandlerRejectsUnsupportedProfiles(t *testing.T) {
 			wantHint: "harness auth login --profile default --sso",
 		},
 		{
+			name: "SSO profile without saved registry URL",
+			setup: func(t *testing.T) {
+				setupDockerHelperProfile(t, "default", config.AuthTypeSSO, "", validToken, validToken)
+			},
+			wantErr:  "has no saved registry_url",
+			wantHint: "harness auth login --profile default --sso",
+		},
+		{
 			name: "environment auth",
 			setup: func(t *testing.T) {
 				clearDockerHelperAuthEnv(t)
