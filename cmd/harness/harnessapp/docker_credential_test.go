@@ -87,6 +87,29 @@ func TestDockerHelperPublicUnusableConfigReturnsNotFound(t *testing.T) {
 	if err := os.WriteFile(helperPath, binary, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	linkedDir := filepath.Join(t.TempDir(), "hard link path with spaces")
+	if err := os.MkdirAll(linkedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkedHarnessPath := filepath.Join(linkedDir, "harness"+suffix)
+	linkedHelperPath := filepath.Join(linkedDir, "docker-credential-harness"+suffix)
+	if err := os.Link(harnessPath, linkedHarnessPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(linkedHarnessPath, linkedHelperPath); err != nil {
+		t.Fatal(err)
+	}
+	harnessInfo, err := os.Stat(linkedHarnessPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helperInfo, err := os.Stat(linkedHelperPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(harnessInfo, helperInfo) {
+		t.Fatal("hard-linked helper and harness are independent physical files")
+	}
 
 	var oauthRequests atomic.Int32
 	oauthServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -109,6 +132,7 @@ func TestDockerHelperPublicUnusableConfigReturnsNotFound(t *testing.T) {
 	}{
 		{name: "direct", path: harnessPath, getArgs: []string{"auth", "docker-helper", "get"}},
 		{name: "copied helper", path: helperPath, getArgs: []string{"get"}},
+		{name: "hard-linked helper", path: linkedHelperPath, getArgs: []string{"get"}},
 	}
 	for _, config := range configs {
 		t.Run(config.name, func(t *testing.T) {

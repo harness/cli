@@ -85,6 +85,7 @@ func TestLoginHandlerSSODiscoversAndSavesRegistryURL(t *testing.T) {
 	tests := []struct {
 		name        string
 		registryURL string
+		requestURL  string
 		existing    bool
 	}{
 		{name: "production", registryURL: "https://pkg.harness.io"},
@@ -99,6 +100,12 @@ func TestLoginHandlerSSODiscoversAndSavesRegistryURL(t *testing.T) {
 		{name: "HTTP with maximum port", registryURL: "http://127.0.0.1:65535/v2/"},
 		{name: "IPv6 with minimum port", registryURL: "http://[2001:db8::1]:1/v2/"},
 		{name: "IPv6 with maximum port", registryURL: "https://[2001:db8::1]:65535/v2/"},
+		{name: "HTTPS leading zero port", registryURL: "https://registry.example.com:0443/v2/", requestURL: "https://registry.example.com:443"},
+		{name: "HTTPS reverse leading zero port", registryURL: "https://registry.example.com:443/v2/", requestURL: "https://registry.example.com:0443"},
+		{name: "HTTP leading zero port", registryURL: "http://127.0.0.1:00080/v2/", requestURL: "http://127.0.0.1:80"},
+		{name: "HTTP reverse leading zero port", registryURL: "http://127.0.0.1:80/v2/", requestURL: "http://127.0.0.1:00080"},
+		{name: "IPv6 leading zero port", registryURL: "https://[2001:db8::1]:065535/v2/", requestURL: "https://[2001:db8::1]:65535"},
+		{name: "IPv6 reverse leading zero port", registryURL: "https://[2001:db8::1]:65535/v2/", requestURL: "https://[2001:db8::1]:065535"},
 		{name: "overwrite replaces saved registry URL", registryURL: "https://pkg.eu.harness.io", existing: true},
 	}
 
@@ -153,13 +160,17 @@ func TestLoginHandlerSSODiscoversAndSavesRegistryURL(t *testing.T) {
 			}
 
 			f.server.Close()
-			output, helperErr := invokeSSOTestDockerHelper(t, tc.registryURL)
+			requestURL := tc.requestURL
+			if requestURL == "" {
+				requestURL = tc.registryURL
+			}
+			output, helperErr := invokeSSOTestDockerHelper(t, requestURL)
 			if helperErr != nil {
 				t.Fatalf("DockerHelperHandler() rejected discovered registry URL: %v", helperErr)
 			}
 			var credential dockerCredential
-			if err := json.Unmarshal(output, &credential); err != nil || credential.Secret != f.accessToken {
-				t.Fatalf("discovered registry helper output = %q, error = %v", output, err)
+			if err := json.Unmarshal(output, &credential); err != nil || credential.Secret != f.accessToken || credential.ServerURL != requestURL {
+				t.Fatalf("discovered registry helper output = %q, error = %v; want original ServerURL %q", output, err, requestURL)
 			}
 			if f.registryRequests != 1 {
 				t.Fatalf("system/info requests = %d after helper request, want only the login request", f.registryRequests)

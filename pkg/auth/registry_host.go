@@ -57,6 +57,7 @@ func ParseRegistryAuthority(raw string) (RegistryAuthority, error) {
 		if err != nil || portNumber == 0 {
 			return RegistryAuthority{}, errors.New("port must be an integer between 1 and 65535")
 		}
+		port = strconv.FormatUint(portNumber, 10)
 	} else if strings.HasSuffix(u.Host, ":") {
 		return RegistryAuthority{}, errors.New("port must be an integer between 1 and 65535")
 	} else if u.Scheme == "https" {

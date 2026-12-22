@@ -101,6 +101,7 @@ const (
 
 var (
 	installDockerCredentialHelperFn = installDockerCredentialHelper
+	linkFileFn                      = os.Link
 	runInstalledBinaryFn            = runInstalledBinary
 )
 
@@ -149,18 +150,11 @@ func installDockerCredentialHelperForOS(installDir, goos string) error {
 	path := filepath.Join(installDir, dockerCredentialHelperName(goos))
 	if goos == "windows" {
 		source := filepath.Join(installDir, "harness.exe")
-		staging := path + ".new"
-		if err := copyFile(source, staging, 0755); err != nil {
-			os.Remove(staging)
-			return fmt.Errorf("copying %s to %s: %w", source, staging, err)
-		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			os.Remove(staging)
-			return fmt.Errorf("replacing %s: %w", path, err)
+			return fmt.Errorf("removing old Docker credential helper hard link %s: %w", path, err)
 		}
-		if err := os.Rename(staging, path); err != nil {
-			os.Remove(staging)
-			return fmt.Errorf("installing %s: %w", path, err)
+		if err := linkFileFn(source, path); err != nil {
+			return fmt.Errorf("creating Docker credential helper hard link %s to %s (the adjacent files require a filesystem with hard-link support): %w", path, source, err)
 		}
 		return nil
 	}

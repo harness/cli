@@ -70,31 +70,41 @@ mv /tmp/harness-install/harness ~/.local/bin/harness
 chmod +x ~/.local/bin/harness
 
 # optional: Docker/Helm/OCI SSO credential helper
-cp ~/.local/bin/harness ~/.local/bin/docker-credential-harness
+cat > ~/.local/bin/docker-credential-harness <<'EOF'
+#!/bin/sh
+exec "$(dirname "$0")/harness" auth docker-helper "$@"
+EOF
 chmod +x ~/.local/bin/docker-credential-harness
 
 # register the bundled har plugin (skip if using harness-core)
 ~/.local/bin/harness install plugin /tmp/harness-install/harness-har
 ```
 
-**Windows (Command Prompt or PowerShell):**
+**Windows (PowerShell):**
 
 ```powershell
+$installDir = "$env:LOCALAPPDATA\Programs\harness"
 Expand-Archive harness-bundle_<version>_windows_amd64.zip -DestinationPath $env:TEMP\harness-install
-New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\Programs\harness"
-Copy-Item "$env:TEMP\harness-install\harness.exe" "$env:LOCALAPPDATA\Programs\harness\"
+New-Item -ItemType Directory -Force -Path $installDir
+Copy-Item "$env:TEMP\harness-install\harness.exe" "$installDir\"
 
 # optional: Docker/Helm/OCI SSO credential helper
-Copy-Item "$env:LOCALAPPDATA\Programs\harness\harness.exe" "$env:LOCALAPPDATA\Programs\harness\docker-credential-harness.exe"
+$helper = "$installDir\docker-credential-harness.exe"
+if (Test-Path $helper) { Remove-Item $helper -Force }
+New-Item -ItemType HardLink -Path $helper -Target "$installDir\harness.exe"
 
 # register the bundled har plugin (skip if using harness-core)
-& "$env:LOCALAPPDATA\Programs\harness\harness.exe" install plugin "$env:TEMP\harness-install\harness-har.exe"
+& "$installDir\harness.exe" install plugin "$env:TEMP\harness-install\harness-har.exe"
 ```
 
-The optional helper copy enables [Docker SSO](auth.md#docker-credential-helper-sso).
-It uses its executable name to dispatch to the credential protocol and must be refreshed
-whenever `harness` is replaced manually. Neither this copy nor installation edits Docker
-config.
+The optional helper enables [Docker SSO](auth.md#docker-credential-helper-sso) and uses
+its executable name to dispatch to the credential protocol. On Windows, the two
+filenames are hard links to one underlying binary, not two independent physical copies;
+the adjacent files must be on a filesystem that supports hard links. After manually
+replacing `harness.exe`, remove and recreate `docker-credential-harness.exe` with the
+commands above so it does not retain the old binary. Running `harness install cli`
+refreshes this link automatically. Neither helper installation nor CLI installation
+edits Docker config.
 
 `~/.local/bin` (Unix) and `%LOCALAPPDATA%\Programs\harness` (Windows) match the default
 installer locations for the **core** binary, and any directory on your `PATH` works. The
@@ -138,7 +148,7 @@ On Windows Command Prompt, use `harness.exe version` if the install directory is
 
 ## Upgrading later
 
-Once installed, `harness install cli` can upgrade both `harness` and an installed
-`docker-credential-harness` in place — see the
+Once installed, `harness install cli` upgrades `harness` and refreshes the installed
+`docker-credential-harness` launcher or hard link in place — see the
 [Upgrade section in the README](../README.md#-upgrade). If `harness install cli` also can't
 reach GitHub in your environment, repeat steps 1–3 above with the new version.
