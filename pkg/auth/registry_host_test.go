@@ -44,6 +44,40 @@ func TestRegistryHost(t *testing.T) {
 	}
 }
 
+func TestParseRegistryAuthorityPortValidation(t *testing.T) {
+	tests := []struct {
+		name     string
+		raw      string
+		wantPort string
+		wantErr  bool
+	}{
+		{name: "omitted HTTPS port", raw: "https://registry.example.test/v2/", wantPort: "443"},
+		{name: "omitted HTTP port", raw: "http://127.0.0.1/v2/", wantPort: "80"},
+		{name: "minimum port", raw: "https://registry.example.test:1", wantPort: "1"},
+		{name: "maximum port", raw: "http://127.0.0.1:65535/v2/", wantPort: "65535"},
+		{name: "IPv6 minimum port", raw: "http://[2001:db8::1]:1/v2/", wantPort: "1"},
+		{name: "IPv6 maximum port", raw: "https://[2001:db8::1]:65535/v2/", wantPort: "65535"},
+		{name: "zero port", raw: "https://registry.example.test:0", wantErr: true},
+		{name: "negative port", raw: "https://registry.example.test:-1", wantErr: true},
+		{name: "above maximum", raw: "https://registry.example.test:65536", wantErr: true},
+		{name: "large out-of-range port", raw: "http://127.0.0.1:99999/v2/", wantErr: true},
+		{name: "integer overflow", raw: "https://registry.example.test:999999999999999999999999999999999999", wantErr: true},
+		{name: "malformed port", raw: "https://registry.example.test:12bad", wantErr: true},
+		{name: "empty explicit port", raw: "https://registry.example.test:", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			authority, err := ParseRegistryAuthority(tt.raw)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ParseRegistryAuthority() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && authority.port != tt.wantPort {
+				t.Errorf("ParseRegistryAuthority() port = %q, want %q", authority.port, tt.wantPort)
+			}
+		})
+	}
+}
+
 func TestRegistryAuthorityMatchesSchemeAndEffectivePort(t *testing.T) {
 	tests := []struct {
 		name    string

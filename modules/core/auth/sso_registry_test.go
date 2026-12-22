@@ -95,6 +95,10 @@ func TestLoginHandlerSSODiscoversAndSavesRegistryURL(t *testing.T) {
 		{name: "HTTPS with nondefault port", registryURL: "https://registry.example.com:5443/v2/"},
 		{name: "IPv6 with default port and path", registryURL: "https://[2001:db8::1]/v2/"},
 		{name: "IPv6 with nondefault port", registryURL: "https://[2001:db8::1]:5443/v2/"},
+		{name: "HTTPS with minimum port", registryURL: "https://registry.example.com:1/v2/"},
+		{name: "HTTP with maximum port", registryURL: "http://127.0.0.1:65535/v2/"},
+		{name: "IPv6 with minimum port", registryURL: "http://[2001:db8::1]:1/v2/"},
+		{name: "IPv6 with maximum port", registryURL: "https://[2001:db8::1]:65535/v2/"},
 		{name: "overwrite replaces saved registry URL", registryURL: "https://pkg.eu.harness.io", existing: true},
 	}
 
@@ -201,6 +205,10 @@ func TestLoginHandlerSSORegistryDiscoveryFailureSavesApplicationURLFallback(t *t
 		{name: "registry URL with userinfo", status: http.StatusOK, body: `{"data":{"registryUrl":"https://user:discovery-response-secret@registry.example.com"}}`},
 		{name: "registry URL with missing host", status: http.StatusOK, body: `{"data":{"registryUrl":"https:///v2/"}}`},
 		{name: "registry URL with query", status: http.StatusOK, body: `{"data":{"registryUrl":"https://registry.example.com/?secret=discovery-response-secret"}}`},
+		{name: "registry URL with zero port", status: http.StatusOK, body: `{"data":{"registryUrl":"http://127.0.0.1:0/v2/"}}`},
+		{name: "registry URL with port above maximum", status: http.StatusOK, body: `{"data":{"registryUrl":"https://registry.example.test:65536"}}`},
+		{name: "registry URL with large out-of-range port", status: http.StatusOK, body: `{"data":{"registryUrl":"http://127.0.0.1:99999/v2/"}}`},
+		{name: "registry URL with overflowing port", status: http.StatusOK, body: `{"data":{"registryUrl":"https://registry.example.test:999999999999999999999999999999999999/v2/"}}`},
 	}
 
 	for _, tc := range tests {

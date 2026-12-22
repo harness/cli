@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -51,12 +52,17 @@ func ParseRegistryAuthority(raw string) (RegistryAuthority, error) {
 	}
 	port := u.Port()
 	portExplicit := port != ""
-	if port == "" {
-		if u.Scheme == "https" {
-			port = "443"
-		} else {
-			port = "80"
+	if portExplicit {
+		portNumber, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || portNumber == 0 {
+			return RegistryAuthority{}, errors.New("port must be an integer between 1 and 65535")
 		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return RegistryAuthority{}, errors.New("port must be an integer between 1 and 65535")
+	} else if u.Scheme == "https" {
+		port = "443"
+	} else {
+		port = "80"
 	}
 	return RegistryAuthority{
 		scheme:         u.Scheme,
