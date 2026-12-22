@@ -8,12 +8,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -33,7 +35,56 @@ const (
 	ssoCallbackTimeout = 5 * time.Minute
 )
 
-var ssoPKCEFlow = runPKCEFlow
+var (
+	ssoPKCEFlow        = runPKCEFlow
+	saveSSOConfig      = config.SaveConfig
+	saveSSOCredentials = auth.SetSSOCredentials
+)
+
+type ssoFileSnapshot struct {
+	path   string
+	data   []byte
+	mode   os.FileMode
+	exists bool
+}
+
+func snapshotSSOFile(path string) (ssoFileSnapshot, error) {
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return ssoFileSnapshot{path: path}, nil
+	}
+	if err != nil {
+		return ssoFileSnapshot{}, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ssoFileSnapshot{}, err
+	}
+	return ssoFileSnapshot{path: path, data: data, mode: info.Mode(), exists: true}, nil
+}
+
+func (s ssoFileSnapshot) restore() error {
+	if !s.exists {
+		if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(s.path, s.data, s.mode.Perm()); err != nil {
+		return err
+	}
+	return os.Chmod(s.path, s.mode)
+}
+
+func wrapSSORollbackError(store string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", store, err)
+}
 
 // runSSOLogin implements the SSO half of `harness auth login --sso`, reached either
 // from the flag or from the "Login with SSO" row of the login wizard's URL picker.
@@ -139,6 +190,22 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 		userID = uuid
 	}
 
+	configSnapshot, err := snapshotSSOFile(hbase.GetConfigFilePath())
+	if err != nil {
+		return fmt.Errorf("saving profile: %w", err)
+	}
+	credentialsSnapshot, err := snapshotSSOFile(hbase.GetCredentialsFilePath())
+	if err != nil {
+		return fmt.Errorf("saving credentials: %w", err)
+	}
+	if err := saveSSOCredentials(profileName, token, refreshToken); err != nil {
+		if rollbackErr := credentialsSnapshot.restore(); rollbackErr != nil {
+			return fmt.Errorf("saving credentials: %w; restoring previous credentials failed: %v", err, rollbackErr)
+		}
+		return fmt.Errorf("saving credentials: %w", err)
+	}
+
+	previousProfile, profileExisted := cfg.Profiles[profileName]
 	cfg.Profiles[profileName] = &config.Profile{
 		APIUrl:      apiURL,
 		UIUrl:       resolveUIURL(subdomain),
@@ -151,11 +218,20 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 		UserType:    userType,
 		UserID:      userID,
 	}
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := saveSSOConfig(cfg); err != nil {
+		if profileExisted {
+			cfg.Profiles[profileName] = previousProfile
+		} else {
+			delete(cfg.Profiles, profileName)
+		}
+		rollbackErr := errors.Join(
+			wrapSSORollbackError("credentials", credentialsSnapshot.restore()),
+			wrapSSORollbackError("profile", configSnapshot.restore()),
+		)
+		if rollbackErr != nil {
+			return fmt.Errorf("saving profile: %w; restoring previous SSO state failed: %v", err, rollbackErr)
+		}
 		return fmt.Errorf("saving profile: %w", err)
-	}
-	if err := auth.SetSSOCredentials(profileName, token, refreshToken); err != nil {
-		return fmt.Errorf("saving credentials: %w", err)
 	}
 
 	if orgID == "" || projectID == "" {

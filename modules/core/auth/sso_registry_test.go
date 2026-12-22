@@ -4,13 +4,16 @@
 package auth
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -254,6 +257,259 @@ func TestDockerHelperUsesRegistryURLSavedBySSOLogin(t *testing.T) {
 	if f.registryRequests != 1 {
 		t.Fatalf("system/info requests = %d after helper request, want only the login request", f.registryRequests)
 	}
+}
+
+type ssoTestFileState struct {
+	data   []byte
+	mode   os.FileMode
+	exists bool
+}
+
+func captureSSOTestFileState(t *testing.T, path string) ssoTestFileState {
+	t.Helper()
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return ssoTestFileState{}
+	}
+	if err != nil {
+		t.Fatalf("statting %s: %v", path, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading %s: %v", path, err)
+	}
+	return ssoTestFileState{data: data, mode: info.Mode(), exists: true}
+}
+
+func requireSSOTestFileState(t *testing.T, path string, want ssoTestFileState) {
+	t.Helper()
+	got := captureSSOTestFileState(t, path)
+	if got.exists != want.exists {
+		t.Fatalf("%s existence = %t, want %t", path, got.exists, want.exists)
+	}
+	if !want.exists {
+		return
+	}
+	if !bytes.Equal(got.data, want.data) {
+		t.Fatalf("%s contents changed after failed SSO login", path)
+	}
+	if got.mode.Perm() != want.mode.Perm() {
+		t.Fatalf("%s permissions = %04o, want %04o", path, got.mode.Perm(), want.mode.Perm())
+	}
+}
+
+func prepareSSOAtomicityOverwrite(t *testing.T, ctx *cmdctx.Ctx) (string, ssoTestFileState, ssoTestFileState) {
+	t.Helper()
+	ctx.FlagValues["overwrite"] = true
+	cfg := &config.Config{Profiles: map[string]*config.Profile{
+		"default": {
+			APIUrl:      "https://old.example.com",
+			AccountID:   "old-account",
+			OrgID:       "old-org",
+			ProjectID:   "old-project",
+			RegistryURL: "https://old-registry.example.com",
+			AuthType:    config.AuthTypeSSO,
+			Email:       "old@example.com",
+		},
+		"unrelated": {
+			APIUrl:      "https://unrelated.example.com",
+			AccountID:   "unrelated-account",
+			RegistryURL: "https://unrelated-registry.example.com",
+			AuthType:    config.AuthTypeSSO,
+		},
+	}}
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatalf("saving existing config: %v", err)
+	}
+	oldAccessToken := ssoRegistryTestJWT(time.Now().Add(2 * time.Hour))
+	if err := coreauth.SetSSOCredentials("default", oldAccessToken, ssoRegistryTestJWT(time.Now().Add(48*time.Hour))); err != nil {
+		t.Fatalf("saving existing credentials: %v", err)
+	}
+	if err := coreauth.SetSSOCredentials("unrelated", "unrelated-access", "unrelated-refresh"); err != nil {
+		t.Fatalf("saving unrelated credentials: %v", err)
+	}
+
+	for _, path := range []string{hbase.GetConfigFilePath(), hbase.GetCredentialsFilePath()} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		data = append([]byte("# non-canonical bytes must survive rollback\n"), data...)
+		if err := os.WriteFile(path, data, 0o640); err != nil {
+			t.Fatalf("writing non-canonical %s: %v", path, err)
+		}
+		if err := os.Chmod(path, 0o640); err != nil {
+			t.Fatalf("setting %s permissions: %v", path, err)
+		}
+	}
+	return oldAccessToken,
+		captureSSOTestFileState(t, hbase.GetConfigFilePath()),
+		captureSSOTestFileState(t, hbase.GetCredentialsFilePath())
+}
+
+func invokeSSOTestDockerHelper(t *testing.T, registryURL string) ([]byte, error) {
+	t.Helper()
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		stdinR.Close()
+		stdinW.Close()
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(stdinW, registryURL+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	stdinW.Close()
+
+	oldStdin, oldStdout := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = stdinR, stdoutW
+	defer func() {
+		os.Stdin, os.Stdout = oldStdin, oldStdout
+		stdinR.Close()
+		stdoutR.Close()
+		stdoutW.Close()
+	}()
+	helperCtx := testCtx(map[string]any{"profile": "default"})
+	helperCtx.Id = "get"
+	helperErr := DockerHelperHandler(helperCtx)
+	os.Stdin, os.Stdout = oldStdin, oldStdout
+	if err := stdoutW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output, err := io.ReadAll(stdoutR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return output, helperErr
+}
+
+func requireSSOOverwritePairPreserved(t *testing.T, oldAccessToken string) {
+	t.Helper()
+	output, err := invokeSSOTestDockerHelper(t, "https://new-registry.example.com")
+	if err == nil || err.Error() != dockerHelperNotFound || len(output) != 0 {
+		t.Fatalf("helper accepted the new registry after failed overwrite: output %q, error %v", output, err)
+	}
+	output, err = invokeSSOTestDockerHelper(t, "https://old-registry.example.com")
+	if err != nil {
+		t.Fatalf("helper rejected the preserved old registry: %v", err)
+	}
+	var credential dockerCredential
+	if err := json.Unmarshal(output, &credential); err != nil {
+		t.Fatalf("decoding old-registry helper output: %v", err)
+	}
+	if credential.Username != dockerHelperUsername || credential.Secret != oldAccessToken {
+		t.Fatal("helper did not preserve the old profile/credential pair")
+	}
+}
+
+func TestLoginHandlerSSOCredentialSaveFailureIsAtomic(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
+			_, ctx := newSSORegistryLoginFixture(t, http.StatusOK, `{"data":{"registryUrl":"https://new-registry.example.com"}}`)
+			oldAccessToken := ""
+			configState := captureSSOTestFileState(t, hbase.GetConfigFilePath())
+			credentialsState := captureSSOTestFileState(t, hbase.GetCredentialsFilePath())
+			if existing {
+				oldAccessToken, configState, credentialsState = prepareSSOAtomicityOverwrite(t, ctx)
+			}
+
+			previousSaveCredentials := saveSSOCredentials
+			t.Cleanup(func() { saveSSOCredentials = previousSaveCredentials })
+			injectedErr := errors.New("injected credential write failure")
+			saveSSOCredentials = func(string, string, string) error { return injectedErr }
+
+			err := LoginHandler(ctx)
+			if !errors.Is(err, injectedErr) || !strings.Contains(err.Error(), "saving credentials") {
+				t.Fatalf("LoginHandler() error = %v, want injected credential failure", err)
+			}
+			requireSSOTestFileState(t, hbase.GetConfigFilePath(), configState)
+			requireSSOTestFileState(t, hbase.GetCredentialsFilePath(), credentialsState)
+			if existing {
+				requireSSOOverwritePairPreserved(t, oldAccessToken)
+			}
+		})
+	}
+}
+
+func TestLoginHandlerSSOConfigSaveFailureRollsBackCredentials(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
+			f, ctx := newSSORegistryLoginFixture(t, http.StatusOK, `{"data":{"registryUrl":"https://new-registry.example.com"}}`)
+			oldAccessToken := ""
+			configState := captureSSOTestFileState(t, hbase.GetConfigFilePath())
+			credentialsState := captureSSOTestFileState(t, hbase.GetCredentialsFilePath())
+			if existing {
+				oldAccessToken, configState, credentialsState = prepareSSOAtomicityOverwrite(t, ctx)
+			}
+
+			previousSaveConfig := saveSSOConfig
+			t.Cleanup(func() { saveSSOConfig = previousSaveConfig })
+			injectedErr := errors.New("injected config failure after write")
+			credentialWriteObserved := false
+			saveSSOConfig = func(cfg *config.Config) error {
+				credentials, err := coreauth.LoadCredentials()
+				if err != nil {
+					return err
+				}
+				credential := credentials["default"]
+				if credential == nil || credential.SSOToken != f.accessToken || credential.RefreshToken != f.refreshToken {
+					return errors.New("new SSO credentials were not written before config")
+				}
+				credentialWriteObserved = true
+				if err := previousSaveConfig(cfg); err != nil {
+					return err
+				}
+				return injectedErr
+			}
+
+			err := LoginHandler(ctx)
+			if !errors.Is(err, injectedErr) || !strings.Contains(err.Error(), "saving profile") {
+				t.Fatalf("LoginHandler() error = %v, want injected config failure", err)
+			}
+			if !credentialWriteObserved {
+				t.Fatal("config save was not attempted after the credential write")
+			}
+			requireSSOTestFileState(t, hbase.GetConfigFilePath(), configState)
+			requireSSOTestFileState(t, hbase.GetCredentialsFilePath(), credentialsState)
+			if existing {
+				requireSSOOverwritePairPreserved(t, oldAccessToken)
+			}
+		})
+	}
+}
+
+func TestLoginHandlerSSOConfigSaveFailureReportsCredentialRollbackFailure(t *testing.T) {
+	_, ctx := newSSORegistryLoginFixture(t, http.StatusOK, `{"data":{"registryUrl":"https://new-registry.example.com"}}`)
+	_, configState, _ := prepareSSOAtomicityOverwrite(t, ctx)
+	previousSaveConfig := saveSSOConfig
+	t.Cleanup(func() { saveSSOConfig = previousSaveConfig })
+	injectedErr := errors.New("injected config failure requiring rollback")
+	saveSSOConfig = func(cfg *config.Config) error {
+		if err := previousSaveConfig(cfg); err != nil {
+			return err
+		}
+		path := hbase.GetCredentialsFilePath()
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		if err := os.Mkdir(path, 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(path, "blocks-rollback"), []byte("x"), 0o600); err != nil {
+			return err
+		}
+		return injectedErr
+	}
+
+	err := LoginHandler(ctx)
+	if !errors.Is(err, injectedErr) || !strings.Contains(err.Error(), "saving profile") ||
+		!strings.Contains(err.Error(), "restoring previous SSO state failed") || !strings.Contains(err.Error(), "credentials") {
+		t.Fatalf("LoginHandler() error = %v, want config and credential rollback failures", err)
+	}
+	requireSSOTestFileState(t, hbase.GetConfigFilePath(), configState)
 }
 
 func ssoRegistryTestJWT(expiry time.Time) string {
