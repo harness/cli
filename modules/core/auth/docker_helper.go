@@ -60,7 +60,7 @@ func runDockerHelper(ctx *cmdctx.Ctx, in io.Reader, out io.Writer) error {
 			return fmt.Errorf("%s", dockerCredentialsNotFound)
 		}
 		if err := auth.CheckAndUpdateAccessToken(resolved, time.Now()); err != nil {
-			return fmt.Errorf("could not refresh the SSO token — run '%s' to log in again", resolved.LoginHint("login --sso"))
+			return fmt.Errorf("could not refresh the SSO token — run '%s' to log in again", dockerHelperLoginHint(resolved))
 		}
 		return json.NewEncoder(out).Encode(dockerCredential{
 			ServerURL: serverURL,
@@ -82,14 +82,21 @@ func dockerHelperProfile(ctx *cmdctx.Ctx) (*auth.ResolvedAuth, string, error) {
 		return nil, "", err
 	}
 	if resolved.AuthType != auth.AuthTypeSSO || !strings.HasPrefix(resolved.Source, "profile:") {
-		return nil, "", fmt.Errorf("docker credentials require a saved SSO profile — run '%s' to log in", resolved.LoginHint("login --sso"))
+		return nil, "", fmt.Errorf("docker credentials require a saved SSO profile — run '%s' to log in", dockerHelperLoginHint(resolved))
 	}
 	if resolved.RegistryURLImplicit {
-		return nil, "", fmt.Errorf("the active SSO profile is missing registry_url — run '%s' to log in again", resolved.LoginHint("login --sso"))
+		return nil, "", fmt.Errorf("the active SSO profile is missing registry_url — run '%s' to log in again", dockerHelperLoginHint(resolved))
 	}
 	registryHost, err := auth.RegistryHost(resolved.RegistryURL)
 	if err != nil {
-		return nil, "", fmt.Errorf("the active SSO profile has an invalid registry_url — run '%s' to log in again", resolved.LoginHint("login --sso"))
+		return nil, "", fmt.Errorf("the active SSO profile has an invalid registry_url — run '%s' to log in again", dockerHelperLoginHint(resolved))
 	}
 	return resolved, registryHost, nil
+}
+
+func dockerHelperLoginHint(resolved *auth.ResolvedAuth) string {
+	if profileName, ok := strings.CutPrefix(resolved.Source, "profile:"); ok {
+		return "harness --profile " + profileName + " auth login --sso --overwrite"
+	}
+	return "harness auth login --sso"
 }
