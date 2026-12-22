@@ -51,11 +51,11 @@ func runDockerHelper(ctx *cmdctx.Ctx, in io.Reader, out io.Writer) error {
 		if serverURL == "" {
 			return fmt.Errorf("registry host is required on stdin")
 		}
-		resolved, registryHost, err := dockerHelperProfile(ctx)
-		if err != nil {
-			return err
-		}
 		requestedHost, err := auth.RegistryHost(serverURL)
+		if err != nil {
+			return fmt.Errorf("%s", dockerCredentialsNotFound)
+		}
+		resolved, registryHost, err := dockerHelperProfile(ctx)
 		if err != nil || requestedHost != registryHost {
 			return fmt.Errorf("%s", dockerCredentialsNotFound)
 		}

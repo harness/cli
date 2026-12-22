@@ -4,9 +4,12 @@
 package mgmt
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/cmdctx"
@@ -111,4 +114,100 @@ func TestInstallCLICustomDirectoryRefreshesDockerHelper(t *testing.T) {
 	if runtime.GOOS == "windows" && filepath.Ext(installedBinaryName(dockerCredentialBinaryName)) != ".exe" {
 		t.Errorf("Windows helper name = %q, want .exe", installedBinaryName(dockerCredentialBinaryName))
 	}
+}
+
+func TestInstallCLIHelperFailureContinuation(t *testing.T) {
+	for _, coreOnly := range []bool{false, true} {
+		name := "full upgrade"
+		if coreOnly {
+			name = "core only"
+		}
+		t.Run(name, func(t *testing.T) {
+			installDir := t.TempDir()
+			content := "replacement-harness-binary"
+			stubCLIInstall(t, &content)
+
+			oldHelperInstall := installDockerCredentialHelperFn
+			oldRunInstalled := runInstalledBinaryFn
+			t.Cleanup(func() {
+				installDockerCredentialHelperFn = oldHelperInstall
+				runInstalledBinaryFn = oldRunInstalled
+			})
+			helperErr := errors.New("synthetic helper copy failure")
+			installDockerCredentialHelperFn = func(_, _ string) error {
+				return helperErr
+			}
+			var calls []string
+			runInstalledBinaryFn = func(_ string, args ...string) error {
+				calls = append(calls, strings.Join(args, " "))
+				if len(args) > 0 && args[0] == hbase.PostUpgradeFlag {
+					return errors.New("synthetic post-upgrade failure")
+				}
+				return errors.New("synthetic plugin failure")
+			}
+
+			stdout, err := captureInstallStdout(t, func() error {
+				return InstallCLIHandler(&cmdctx.Ctx{FlagValues: map[string]any{
+					"install-dir": installDir,
+					"force":       true,
+					"core-only":   coreOnly,
+				}})
+			})
+			if !errors.Is(err, helperErr) {
+				t.Fatalf("InstallCLIHandler error = %v, want helper failure", err)
+			}
+			coreBinary, readErr := os.ReadFile(filepath.Join(installDir, installedBinaryName(installBinaryName)))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if string(coreBinary) != content {
+				t.Fatalf("core binary content = %q, want replacement", coreBinary)
+			}
+
+			if coreOnly {
+				if len(calls) != 0 {
+					t.Fatalf("core-only invoked remaining upgrade steps: %v", calls)
+				}
+				if strings.Contains(stdout, "post-upgrade") || strings.Contains(stdout, "update plugins") {
+					t.Fatalf("core-only emitted full-upgrade warnings: %q", stdout)
+				}
+				return
+			}
+			wantCalls := []string{"install plugin all", hbase.PostUpgradeFlag}
+			if strings.Join(calls, "|") != strings.Join(wantCalls, "|") {
+				t.Fatalf("remaining upgrade calls = %v, want %v", calls, wantCalls)
+			}
+			for _, warning := range []string{
+				"warning: could not update plugins: synthetic plugin failure",
+				"warning: post-upgrade hook failed: synthetic post-upgrade failure",
+			} {
+				if !strings.Contains(stdout, warning) {
+					t.Errorf("stdout %q does not contain %q", stdout, warning)
+				}
+			}
+		})
+	}
+}
+
+func captureInstallStdout(t *testing.T, fn func() error) (string, error) {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStdout := os.Stdout
+	os.Stdout = writer
+	callErr := fn()
+	os.Stdout = oldStdout
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return string(output), callErr
 }
