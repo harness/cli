@@ -345,16 +345,17 @@ func TestReplaceVibeWorkloadConfigRetriesStaleVersion(t *testing.T) {
 
 func TestUpdateVibeappConfigApply(t *testing.T) {
 	for _, test := range []struct {
-		name         string
-		live         bool
-		apply        bool
-		preview      bool
-		wantErr      string
-		wantOutput   []string
-		wantPuts     int
-		wantVersions int
-		wantDeploys  int
-		wantFollows  int
+		name           string
+		live           bool
+		apply          bool
+		preview        bool
+		deployConflict string
+		wantErr        string
+		wantOutput     []string
+		wantPuts       int
+		wantVersions   int
+		wantDeploys    int
+		wantFollows    int
 	}{
 		{
 			name: "message names the live version", live: true, wantPuts: 1, wantVersions: 1,
@@ -367,6 +368,14 @@ func TestUpdateVibeappConfigApply(t *testing.T) {
 		{
 			name: "apply deploys the live version and follows", live: true, apply: true,
 			wantPuts: 1, wantVersions: 1, wantDeploys: 1, wantFollows: 1, wantOutput: []string{"revision 2"},
+		},
+		{
+			name: "apply deploy_in_progress fails after saving without retry", live: true, apply: true, deployConflict: "deploy_in_progress",
+			wantErr: "deploy_in_progress", wantPuts: 1, wantVersions: 1, wantDeploys: 1, wantOutput: []string{"revision 2"},
+		},
+		{
+			name: "apply generic conflict fails after saving without retry", live: true, apply: true, deployConflict: "conflict",
+			wantErr: "conflict", wantPuts: 1, wantVersions: 1, wantDeploys: 1, wantOutput: []string{"revision 2"},
 		},
 		{
 			name: "apply without a live version errors after saving", apply: true,
@@ -402,6 +411,10 @@ func TestUpdateVibeappConfigApply(t *testing.T) {
 					var body map[string]any
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["workloadVersionId"] != "live-version" {
 						t.Errorf("deployment body=%v err=%v", body, err)
+					}
+					if test.deployConflict != "" {
+						writeDeployTestError(t, w, http.StatusConflict, test.deployConflict, "request rejected")
+						return
 					}
 					writeDeployTestJSON(t, w, http.StatusAccepted, map[string]any{"id": "new-deployment"})
 				case r.Method == http.MethodGet && r.URL.Path == base+"/deployments/new-deployment/status":

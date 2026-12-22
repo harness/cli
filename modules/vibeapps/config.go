@@ -615,15 +615,11 @@ type vibeappConfigUpdateResult struct {
 func applySavedVibeConfig(ctx *cmdctx.Ctx, out io.Writer, spaceID, appID, liveVersionID string, resultFn func(*vibeRunStartResult) error) error {
 	path := spacePath(spaceID) + "/apps/" + appID + "/deployments"
 	jsonOutput := ctx.FormatFlags.Format == "json"
-	retryOut := out
 	errOut := io.Writer(os.Stderr)
 	if jsonOutput {
-		retryOut = io.Discard
 		errOut = io.Discard
 	}
-	raw, err := retryVibeTransientConflict(ctx.Context, retryOut, func() (any, error) {
-		return postVibeJSON(ctx, path, map[string]any{"workloadVersionId": liveVersionID})
-	}, vibeLatestRunFinished(ctx, spaceID, appID))
+	raw, err := postVibeJSON(ctx, path, map[string]any{"workloadVersionId": liveVersionID})
 	if err != nil {
 		return fmt.Errorf("applying saved config: %w", err)
 	}
