@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/harness/cli/v3/pkg/auth"
 	"github.com/harness/cli/v3/pkg/cmdctx"
+	"github.com/harness/cli/v3/pkg/hbase"
 )
 
 const (
@@ -89,6 +91,9 @@ func configureDocker(ctx *cmdctx.Ctx) error {
 		if _, err := decodeDockerCredentialHelper(raw); err != nil {
 			return fmt.Errorf("Docker config credHelpers entry %q must be a string", name)
 		}
+	}
+	if _, err := exec.LookPath("docker-credential-" + dockerCredentialHelperName); err != nil {
+		return fmt.Errorf("docker-credential-%s is not on PATH, so Docker cannot run it; run 'harness install cli --core-only' (Homebrew: 'brew upgrade --cask %s') or see docs/manual-install.md, then retry", dockerCredentialHelperName, hbase.BrewCaskRef)
 	}
 	if raw, ok := helpers[host]; ok {
 		helper, _ := decodeDockerCredentialHelper(raw)

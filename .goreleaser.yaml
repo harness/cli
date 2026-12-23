@@ -86,11 +86,14 @@ nfpms:
     bindir: /usr/bin
 
 homebrew_casks:
-  # Installs the core `harness` binary only — modules/plugins are pulled in
-  # afterwards with `harness install module <name>`.
+  # Installs the core `harness` binary only (also linked as the Docker credential
+  # helper) — modules/plugins are pulled in afterwards with `harness install module <name>`.
   - name: harness-cli
     ids: [harness-core]
     binaries: [harness]
+    # The binary acts as the helper when invoked by this name.
+    custom_block: |
+      binary "harness", target: "docker-credential-harness"
     # "auto" publishes on stable tags and skips prerelease tags (v1.2.3-rc1),
     # so an rc never becomes what `brew install` hands out.
     skip_upload: auto

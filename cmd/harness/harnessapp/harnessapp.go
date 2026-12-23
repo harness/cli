@@ -64,6 +64,7 @@ type EmbeddedModule struct {
 func Run(opts Options) {
 	os.Args = dockerCredentialArgs(os.Args)
 	rootcmd.MaybeRunBackgroundUpdateCheck()
+	mgmt.MaybeRefreshDockerCredentialHelper(os.Args)
 	rootcmd.MaybeRunPostInstall()
 	rootcmd.MaybeRunPostUpgrade()
 

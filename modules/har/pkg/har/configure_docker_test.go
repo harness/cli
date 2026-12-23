@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -509,6 +510,19 @@ func TestConfigureDockerWarnsWhenHelperUsesAnotherProfile(t *testing.T) {
 	}
 }
 
+func TestConfigureDockerRequiresHelperOnPath(t *testing.T) {
+	_, configPath := setupDockerConfigureProfiles(t, map[string]*config.Profile{
+		"default": {AuthType: config.AuthTypeSSO, RegistryURL: "https://registry.example.com"},
+	})
+	t.Setenv("PATH", t.TempDir())
+	if _, err := invokeConfigureDocker(t, ""); err == nil || !strings.Contains(err.Error(), "docker-credential-harness is not on PATH") {
+		t.Fatalf("error = %v, want missing helper", err)
+	}
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("Docker config written without the helper: %v", err)
+	}
+}
+
 func setupDockerConfigureProfiles(t *testing.T, profiles map[string]*config.Profile) (string, string) {
 	t.Helper()
 	home := t.TempDir()
@@ -518,6 +532,18 @@ func setupDockerConfigureProfiles(t *testing.T, profiles map[string]*config.Prof
 	t.Setenv(hbase.EnvProfile, "")
 	t.Setenv(hbase.EnvAPIKey, "")
 	t.Setenv("DOCKER_CONFIG", "")
+	bin := filepath.Join(home, "bin")
+	helper := "docker-credential-harness"
+	if runtime.GOOS == "windows" {
+		helper += ".exe"
+	}
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, helper), []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if err := config.SaveConfig(&config.Config{Profiles: profiles}); err != nil {
 		t.Fatal(err)
 	}

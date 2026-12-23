@@ -245,6 +245,42 @@ func TestInstallDockerCredentialHelperStagingFailurePreservesHelper(t *testing.T
 	}
 }
 
+func TestMaybeRefreshDockerCredentialHelper(t *testing.T) {
+	previousExecutable, previousInstall := executableFn, installDockerCredentialHelperFn
+	t.Cleanup(func() { executableFn, installDockerCredentialHelperFn = previousExecutable, previousInstall })
+	installDir := t.TempDir()
+	harness := filepath.Join(installDir, installedBinaryName(installBinaryName))
+
+	for _, tc := range []struct {
+		name, exe string
+		args      []string
+		want      bool
+	}{
+		{name: "post install", exe: harness, args: []string{"harness", hbase.PostInstallFlag}, want: true},
+		{name: "post upgrade", exe: harness, args: []string{"harness", hbase.PostUpgradeFlag}, want: true},
+		{name: "ordinary command", exe: harness, args: []string{"harness", "version"}},
+		{name: "no arguments", exe: harness, args: []string{"harness"}},
+		{name: "renamed binary", exe: filepath.Join(installDir, "other"), args: []string{"other", hbase.PostUpgradeFlag}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var installedInto string
+			executableFn = func() (string, error) { return tc.exe, nil }
+			installDockerCredentialHelperFn = func(dir string) error {
+				installedInto = dir
+				return nil
+			}
+			MaybeRefreshDockerCredentialHelper(tc.args)
+			want := ""
+			if tc.want {
+				want = installDir
+			}
+			if installedInto != want {
+				t.Fatalf("installed into %q, want %q", installedInto, want)
+			}
+		})
+	}
+}
+
 func assertSameFile(t *testing.T, source, helper string) os.FileInfo {
 	t.Helper()
 	sourceInfo, err := os.Stat(source)

@@ -101,6 +101,7 @@ const (
 
 var (
 	installDockerCredentialHelperFn = installDockerCredentialHelper
+	executableFn                    = os.Executable
 	linkFileFn                      = os.Link
 	renameFileFn                    = os.Rename
 	runInstalledBinaryFn            = runInstalledBinary
@@ -140,6 +141,21 @@ func dockerCredentialHelperName(goos string) string {
 	return "docker-credential-harness"
 }
 
+// MaybeRefreshDockerCredentialHelper covers the installs InstallCLIHandler does
+// not run: install.sh, install.ps1, and upgrades driven by an older release.
+func MaybeRefreshDockerCredentialHelper(args []string) {
+	if len(args) < 2 || (args[1] != hbase.PostInstallFlag && args[1] != hbase.PostUpgradeFlag) {
+		return
+	}
+	exe, err := executableFn()
+	if err != nil || !strings.EqualFold(filepath.Base(exe), installedBinaryName(installBinaryName)) {
+		return
+	}
+	if err := installDockerCredentialHelperFn(filepath.Dir(exe)); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not install the Docker credential helper: %v\n", err)
+	}
+}
+
 func installDockerCredentialHelper(installDir string) error {
 	return installDockerCredentialHelperForOS(installDir, runtime.GOOS)
 }
@@ -156,6 +172,12 @@ func installDockerCredentialHelperForOS(installDir, goos string) error {
 			return fmt.Errorf("removing stale staged Docker credential helper hard link %s: %w", staging, err)
 		}
 		defer func() { _ = os.Remove(staging) }()
+		// Windows may refuse to replace a link to the running binary, so leave a current one alone.
+		if sourceInfo, err := os.Stat(source); err == nil {
+			if helperInfo, err := os.Stat(path); err == nil && os.SameFile(sourceInfo, helperInfo) {
+				return nil
+			}
+		}
 		if err := linkFileFn(source, staging); err != nil {
 			return fmt.Errorf("creating staged Docker credential helper hard link %s to %s (the adjacent files require a filesystem with hard-link support): %w", staging, source, err)
 		}
