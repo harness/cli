@@ -844,6 +844,10 @@ commands:
       - name: resource-group
         description: Resource group identifier for the role binding
         default: _all_resources_including_child_scopes
+      - name: role-name
+        description: Display name of the role, sent as roleName (defaults to the role identifier)
+      - name: resource-group-name
+        description: Display name of the resource group, sent as resourceGroupName (defaults to the resource group identifier)
       - name: user-groups
         description: Comma-separated user group identifiers to add the invitee to
         is_array: true
@@ -856,7 +860,7 @@ commands:
       body_params:
         emails: flags.emails
         userGroups: 'len(flags["user-groups"]) > 0 ? flags["user-groups"] : nil'
-        roleBindings: 'flags.role != "" ? [{"roleIdentifier": flags.role, "resourceGroupIdentifier": flags["resource-group"]}] : nil'
+        roleBindings: 'flags.role != "" ? [{"roleIdentifier": flags.role, "roleName": coalesce(flags["role-name"], flags.role), "resourceGroupIdentifier": flags["resource-group"], "resourceGroupName": coalesce(flags["resource-group-name"], flags["resource-group"]), "managedRole": flags.role startsWith "_"}] : nil'
 
   - command: list user_group
     verb: list
