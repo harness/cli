@@ -94,6 +94,7 @@ func configureDocker(ctx *cmdctx.Ctx) error {
 		helper, _ := decodeDockerCredentialHelper(raw)
 		if helper == dockerCredentialHelperName {
 			fmt.Printf("Docker credential helper already configured for %s (%s)\n", host, configPath)
+			warnIfHelperUsesOtherProfile(resolved.Source, profileName)
 			return nil
 		}
 	}
@@ -127,7 +128,16 @@ func configureDocker(ctx *cmdctx.Ctx) error {
 		fmt.Printf("Backed up existing Docker config → %s\n", backupPath)
 	}
 	fmt.Printf("Configured Docker credential helper %q for %s (%s)\n", dockerCredentialHelperName, host, configPath)
+	warnIfHelperUsesOtherProfile(resolved.Source, profileName)
 	return nil
+}
+
+// Docker runs the helper without --profile, so it resolves the profile from its environment alone.
+func warnIfHelperUsesOtherProfile(source, profileName string) {
+	if helper, err := auth.Load(""); err == nil && helper.Source == source {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "Warning: Docker runs the credential helper without --profile, so it will not use profile %q. Set HARNESS_PROFILE=%s where Docker runs.\n", profileName, profileName)
 }
 
 func decodeDockerCredentialHelper(raw json.RawMessage) (string, error) {

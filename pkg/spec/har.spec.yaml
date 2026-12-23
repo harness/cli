@@ -1626,8 +1626,10 @@ commands:
       Configure the selected SSO profile's saved registry host to use the
       docker-credential-harness helper in $DOCKER_CONFIG/config.json when
       DOCKER_CONFIG is nonempty, otherwise in ~/.docker/config.json. The helper
-      must be installed and available on Docker's PATH. Existing configuration
-      is backed up before mutation; an already-correct configuration is unchanged.
+      must be installed and available on Docker's PATH. Docker runs the helper
+      without --profile: set HARNESS_PROFILE where Docker runs to use a
+      non-default profile. Existing configuration is backed up before mutation;
+      an already-correct configuration is unchanged.
     handler_type: workflow
     workflow_id: configure_registry_docker
 

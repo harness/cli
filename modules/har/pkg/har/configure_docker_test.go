@@ -472,6 +472,43 @@ func TestConfigureDockerWriteFailureLeavesOriginalAndBackupUntouched(t *testing.
 	assertDockerConfigureBackup(t, backups[0], original)
 }
 
+func TestConfigureDockerWarnsWhenHelperUsesAnotherProfile(t *testing.T) {
+	setupDockerConfigureProfiles(t, map[string]*config.Profile{
+		"default": {AuthType: config.AuthTypePAT},
+		"work":    {AuthType: config.AuthTypeSSO, RegistryURL: "https://registry.example.com"},
+	})
+	for _, tc := range []struct {
+		name, flag, env string
+		wantWarning     bool
+	}{
+		{name: "flag only", flag: "work", wantWarning: true},
+		{name: "already configured", flag: "work", wantWarning: true},
+		{name: "HARNESS_PROFILE", env: "work"},
+		{name: "flag overrides HARNESS_PROFILE", flag: "work", env: "default", wantWarning: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(hbase.EnvProfile, tc.env)
+			stderrR, stderrW, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldStderr := os.Stderr
+			os.Stderr = stderrW
+			_, configureErr := invokeConfigureDocker(t, tc.flag)
+			os.Stderr = oldStderr
+			_ = stderrW.Close()
+			stderr, err := io.ReadAll(stderrR)
+			_ = stderrR.Close()
+			if configureErr != nil || err != nil {
+				t.Fatal(configureErr, err)
+			}
+			if got := strings.Contains(string(stderr), "Set HARNESS_PROFILE=work"); got != tc.wantWarning {
+				t.Fatalf("stderr = %q, want warning %v", stderr, tc.wantWarning)
+			}
+		})
+	}
+}
+
 func setupDockerConfigureProfiles(t *testing.T, profiles map[string]*config.Profile) (string, string) {
 	t.Helper()
 	home := t.TempDir()
