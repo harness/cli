@@ -24,11 +24,17 @@ func newJacocoParser() *jacocoParser {
 
 func (p *jacocoParser) Err() error { return p.err }
 
-type pathResolution struct {
-	path       string
-	candidates []string
+func (p *jacocoParser) PathRules() PathRules { return PathRules{} }
+
+// jacocoFile is the current <sourcefile>: its package path and where it may
+// sit in the repository.
+type jacocoFile struct {
+	path string
+	hint PathHint
 }
 
+// sourceRootLayouts are the Maven and Gradle source roots, production before
+// test. "" is the package path itself.
 var sourceRootLayouts = []string{
 	"",
 	"src/main/java",
@@ -39,24 +45,6 @@ var sourceRootLayouts = []string{
 	"src/test/kotlin",
 	"src/test/scala",
 	"src/test/groovy",
-}
-
-// sourceRootSuffixes returns filePath joined under each of the common
-// Maven/Gradle source-root layouts, so callers have candidate repo-relative
-// paths to try even without a module qualifier.
-func sourceRootSuffixes(filePath string) []string {
-	if filePath == "" {
-		return nil
-	}
-	suffixes := make([]string, 0, len(sourceRootLayouts))
-	for _, layout := range sourceRootLayouts {
-		if layout == "" {
-			suffixes = append(suffixes, filePath)
-			continue
-		}
-		suffixes = append(suffixes, path.Join(layout, filePath))
-	}
-	return suffixes
 }
 
 // normalizeProject sanitizes a JaCoCo <report>/<group> name attribute
@@ -84,25 +72,6 @@ func currentQualifier(project string, groupStack []string) string {
 	return path.Join(nonEmpty...)
 }
 
-// exactCandidates lists the repo-relative paths filePath could
-// resolve to: the bare source-root suffixes, plus the same suffixes prefixed
-// by qualifier when qualifier is a usable (non-empty, non-"..") path.
-func exactCandidates(qualifier, filePath string) []string {
-	suffixes := sourceRootSuffixes(filePath)
-	if len(suffixes) == 0 {
-		return nil
-	}
-	if qualifier == "" || hasParentTraversal(qualifier) {
-		return suffixes
-	}
-	candidates := make([]string, 0, len(suffixes)*2)
-	candidates = append(candidates, suffixes...)
-	for _, suffix := range suffixes {
-		candidates = append(candidates, path.Join(qualifier, suffix))
-	}
-	return candidates
-}
-
 func jacocoAttr(se xml.StartElement, name string) string {
 	for _, a := range se.Attr {
 		if a.Name.Local == name {
@@ -127,9 +96,8 @@ func (p *jacocoParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 		decoder := xml.NewDecoder(reader)
 		var pkgName string
 		var groupStack []string
-		var current pathResolution
+		var current jacocoFile
 		insideSourceFile := false
-		resolved := make(map[string]pathResolution)
 
 		for {
 			tok, err := decoder.Token()
@@ -151,21 +119,16 @@ func (p *jacocoParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 					pkgName = jacocoAttr(se, "name")
 				case "sourcefile":
 					insideSourceFile = true
-					filePath := repoRelativePath(path.Join(pkgName, jacocoAttr(se, "name")))
-					qualifier := currentQualifier(p.project, groupStack)
-					cacheKey := qualifier + "\x00" + filePath
-					if cached, ok := resolved[cacheKey]; ok {
-						current = cached
-					} else {
-						current = pathResolution{path: filePath, candidates: exactCandidates(qualifier, filePath)}
-						resolved[cacheKey] = current
+					current = jacocoFile{
+						path: repoRelativePath(path.Join(pkgName, jacocoAttr(se, "name"))),
+						hint: PathHint{Module: currentQualifier(p.project, groupStack), SourceRoots: sourceRootLayouts},
 					}
 				case "line":
 					if !insideSourceFile || current.path == "" {
 						continue
 					}
-					ln := jacocoAtoi(jacocoAttr(se, "nr"))
-					if ln <= 0 {
+					ln, ok := parseLineNumber(jacocoAttr(se, "nr"))
+					if !ok {
 						continue
 					}
 					mi := jacocoAtoi(jacocoAttr(se, "mi"))
@@ -194,10 +157,10 @@ func (p *jacocoParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 						lineType = LinePartial
 					}
 					if !yield(LineRecord{
-						FilePath:       current.path,
-						LineNumber:     uint32(ln),
-						LineType:       lineType,
-						PathCandidates: current.candidates,
+						FilePath:   current.path,
+						LineNumber: ln,
+						LineType:   lineType,
+						PathHint:   current.hint,
 					}) {
 						return
 					}
@@ -206,7 +169,7 @@ func (p *jacocoParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 				switch se.Name.Local {
 				case "sourcefile":
 					insideSourceFile = false
-					current = pathResolution{}
+					current = jacocoFile{}
 				case "group":
 					if len(groupStack) > 0 {
 						groupStack = groupStack[:len(groupStack)-1]

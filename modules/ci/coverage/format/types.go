@@ -3,11 +3,7 @@
 
 package format
 
-import (
-	"fmt"
-	"io"
-	"iter"
-)
+import "strconv"
 
 // LineType orders uncovered < partial < covered so merging two
 // records for the same line can take the max.
@@ -29,9 +25,19 @@ type LineRecord struct {
 	LineType   LineType
 	// FileOnly marks a listed file with no lines; it still gets an empty row.
 	FileOnly bool
-	// PathCandidates are exact repository paths the parser can infer (e.g. a
-	// JaCoCo module plus source root). Not every parser populates this.
-	PathCandidates []string
+	// PathHint is what the parser knows about the file's repository path.
+	// Not every parser sets it.
+	PathHint PathHint
+}
+
+// parseLineNumber reads a 1-based line number. ok is false when s is not a
+// number, is 0, or does not fit in uint32.
+func parseLineNumber(s string) (n uint32, ok bool) {
+	v, err := strconv.ParseUint(s, 10, 32)
+	if err != nil || v == 0 {
+		return 0, false
+	}
+	return uint32(v), true
 }
 
 // UnitCoverageRecord is one row of coverage for one source file: per test
@@ -45,51 +51,4 @@ type UnitCoverageRecord struct {
 	HitLines        []uint32 `parquet:"hit_lines,list"`
 	PartialLines    []uint32 `parquet:"partial_lines,list"`
 	ExecutableLines []uint32 `parquet:"executable_lines,list"`
-}
-
-// Parser reads one report; use a new Parser for each. Parse returns only setup
-// errors; a malformed report is reported by Err once the sequence is consumed.
-type Parser interface {
-	Parse(reader io.Reader) (iter.Seq[LineRecord], error)
-	Err() error
-}
-
-// skippedKeyReporter is implemented by parsers whose report lists coverage keys
-// it skipped; SkippedCoverageKeys is valid once Parse returns.
-type skippedKeyReporter interface {
-	SkippedCoverageKeys() []string
-}
-
-const (
-	FormatGo        = "go"
-	FormatLCOV      = "lcov"
-	FormatJacoco    = "jacoco"
-	FormatClover    = "clover"
-	FormatCobertura = "cobertura"
-	FormatCoveralls = "coveralls"
-
-	FormatTIRunner = "ti-runner"
-)
-
-// NewParser returns the Parser for format, one of the
-// format* constants.
-func NewParser(format string) (Parser, error) {
-	switch format {
-	case FormatGo:
-		return newGotxtParser(), nil
-	case FormatLCOV:
-		return newLcovParser(), nil
-	case FormatJacoco:
-		return newJacocoParser(), nil
-	case FormatClover:
-		return newCloverParser(), nil
-	case FormatCobertura:
-		return newCoberturaParser(), nil
-	case FormatCoveralls:
-		return newCoverallsParser(), nil
-	case FormatTIRunner:
-		return newTIParser(), nil
-	default:
-		return nil, fmt.Errorf("unsupported coverage format: %s", format)
-	}
 }

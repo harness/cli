@@ -20,6 +20,8 @@ func newCoverallsParser() *coverallsParser {
 
 func (p *coverallsParser) Err() error { return p.err }
 
+func (p *coverallsParser) PathRules() PathRules { return PathRules{} }
+
 type coverallsJSONSourceFile struct {
 	Name     string          `json:"name"`
 	Coverage json.RawMessage `json:"coverage"`

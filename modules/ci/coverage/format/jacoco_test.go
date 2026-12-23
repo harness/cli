@@ -4,6 +4,7 @@
 package format
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -96,16 +97,11 @@ func TestCoverageJacocoParser_ResolvesAggregatedGroupPaths(t *testing.T) {
 	if records[0].FilePath != records[1].FilePath {
 		t.Fatalf("expected both groups to normalize to the same package-relative path, got %q and %q", records[0].FilePath, records[1].FilePath)
 	}
-	candidatesA := strings.Join(records[0].PathCandidates, ",")
-	candidatesB := strings.Join(records[1].PathCandidates, ",")
-	if candidatesA == candidatesB {
-		t.Fatalf("expected different PathCandidates per group, both got %q", candidatesA)
+	if got := records[0].PathHint.Module; got != "apps/module-a" {
+		t.Errorf("records[0].PathHint.Module = %q, want apps/module-a", got)
 	}
-	if !strings.Contains(candidatesA, "apps/module-a") {
-		t.Errorf("records[0].PathCandidates = %v, want a candidate under apps/module-a", records[0].PathCandidates)
-	}
-	if !strings.Contains(candidatesB, "apps/module-b") {
-		t.Errorf("records[1].PathCandidates = %v, want a candidate under apps/module-b", records[1].PathCandidates)
+	if got := records[1].PathHint.Module; got != "apps/module-b" {
+		t.Errorf("records[1].PathHint.Module = %q, want apps/module-b", got)
 	}
 }
 
@@ -123,10 +119,8 @@ func TestCoverageJacocoParser_BackslashTraversalInGroupNameRejected(t *testing.T
 	if len(records) != 1 {
 		t.Fatalf("got %d records, want 1", len(records))
 	}
-	for _, c := range records[0].PathCandidates {
-		if strings.Contains(c, "..") {
-			t.Errorf("PathCandidates = %v, want no \"..\" traversal segment from the backslash-separated group name", records[0].PathCandidates)
-		}
+	if got := records[0].PathHint.Module; strings.Contains(got, "..") {
+		t.Errorf("PathHint.Module = %q, want no \"..\" traversal segment from the backslash-separated group name", got)
 	}
 }
 
@@ -146,13 +140,21 @@ func TestCoverageJacocoNormalizeProject(t *testing.T) {
 	}
 }
 
-func TestCoverageJacocoExactCandidates(t *testing.T) {
-	if got := exactCandidates("mod", ""); got != nil {
-		t.Errorf("exactCandidates with empty path = %v, want nil", got)
+func TestCoverageJacocoParser_HintCarriesSourceRoots(t *testing.T) {
+	input := `<report name="mod">
+  <package name="com/example">
+    <sourcefile name="Foo.java">
+      <line nr="1" mi="0" ci="1" mb="0" cb="0"/>
+    </sourcefile>
+  </package>
+</report>`
+	records := collectCoverageJacoco(t, input)
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want 1", len(records))
 	}
-	got := exactCandidates("mod", "com/Foo.java")
-	if len(got) != 2*len(sourceRootLayouts) || got[0] != "com/Foo.java" || got[len(sourceRootLayouts)] != "mod/com/Foo.java" {
-		t.Errorf("exactCandidates = %v, want bare suffixes followed by module-qualified ones", got)
+	hint := records[0].PathHint
+	if hint.Module != "mod" || !slices.Equal(hint.SourceRoots, sourceRootLayouts) || hint.Candidates != nil {
+		t.Errorf("PathHint = %+v, want module mod, sourceRootLayouts and no candidates", hint)
 	}
 }
 

@@ -25,6 +25,8 @@ func newCoberturaParser() *coberturaParser {
 
 func (p *coberturaParser) Err() error { return p.err }
 
+func (p *coberturaParser) PathRules() PathRules { return PathRules{} }
+
 var conditionCoverageRe = regexp.MustCompile(`\((\d+)/(\d+)\)`)
 
 type coberturaXMLLine struct {
@@ -80,20 +82,20 @@ func coberturaProcessClass(class coberturaXMLClass, sources []string, yield func
 		return true
 	}
 	filename := strings.ReplaceAll(class.Filename, `\`, "/")
-	candidates := coberturaSourceCandidates(sources, filename)
+	hint := PathHint{Candidates: coberturaSourceCandidates(sources, filename)}
 	for _, line := range class.Lines {
 		if line.Number == "undefined" || line.Number == "" {
 			continue
 		}
-		ln, err := strconv.Atoi(line.Number)
-		if err != nil || ln <= 0 {
+		ln, ok := parseLineNumber(line.Number)
+		if !ok {
 			continue
 		}
 		if !yield(LineRecord{
-			FilePath:       filename,
-			LineNumber:     uint32(ln),
-			LineType:       coberturaLineType(line),
-			PathCandidates: candidates,
+			FilePath:   filename,
+			LineNumber: ln,
+			LineType:   coberturaLineType(line),
+			PathHint:   hint,
 		}) {
 			return false
 		}
@@ -102,8 +104,8 @@ func coberturaProcessClass(class coberturaXMLClass, sources []string, yield func
 		if stmt.Ignored == "true" {
 			continue
 		}
-		ln, err := strconv.Atoi(stmt.Line)
-		if err != nil || ln <= 0 {
+		ln, ok := parseLineNumber(stmt.Line)
+		if !ok {
 			continue
 		}
 		count, _ := strconv.Atoi(stmt.InvocationCount)
@@ -112,10 +114,10 @@ func coberturaProcessClass(class coberturaXMLClass, sources []string, yield func
 			lineType = LineCovered
 		}
 		if !yield(LineRecord{
-			FilePath:       filename,
-			LineNumber:     uint32(ln),
-			LineType:       lineType,
-			PathCandidates: candidates,
+			FilePath:   filename,
+			LineNumber: ln,
+			LineType:   lineType,
+			PathHint:   hint,
 		}) {
 			return false
 		}

@@ -99,3 +99,38 @@ func pathCount(n int, singular, plural string) string {
 	}
 	return fmt.Sprintf("%d %s", n, plural)
 }
+
+func (s *pathResolutionStats) noteExact() {
+	s.exact++
+}
+
+func (s *pathResolutionStats) noteSuffix(raw, resolved string) {
+	s.suffix++
+	hlog.Debug("coverage path matched by unique suffix", "path", raw, "matched", resolved)
+	s.noteExample(raw)
+}
+
+func (s *pathResolutionStats) noteNotFound(raw, stored string) {
+	s.notFound++
+	hlog.Debug("coverage path was not found in the repository", "path", raw, "stored", stored)
+	s.noteExample(raw)
+}
+
+func (s *pathResolutionStats) noteBasename(raw, matched, stored string) {
+	s.basename++
+	hlog.Debug("coverage path matched by basename only; refusing unique-suffix match",
+		"path", raw, "matched", matched, "stored", stored)
+	s.noteExample(raw)
+}
+
+func (s *pathResolutionStats) noteDropped(raw string) {
+	s.dropped++
+	s.noteExample(raw)
+}
+
+func (s *pathResolutionStats) noteExample(raw string) {
+	if len(s.examples) >= pathResolutionExampleLimit {
+		return
+	}
+	s.examples = append(s.examples, raw)
+}

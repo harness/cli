@@ -67,6 +67,9 @@ func (p *tiParser) Err() error { return p.err }
 
 func (p *tiParser) SkippedCoverageKeys() []string { return p.skippedKeys }
 
+// PathRules accepts a basename match: TI agents report bare file names.
+func (p *tiParser) PathRules() PathRules { return PathRules{AllowBasenameMatch: true} }
+
 func (p *tiParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	p.err, p.skippedKeys = nil, nil
 	var report tiReport

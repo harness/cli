@@ -47,7 +47,7 @@ func readTIReport(t *testing.T, report string, tree *env.Tree) ([]UnitCoverageRe
 	t.Helper()
 	p := newTIParser()
 	coverage := NewCoverage()
-	paths := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, Format: FormatTIRunner})
+	paths := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, PathRules: p.PathRules()})
 	parseErr, pathErr := coverage.ReadReport(p, strings.NewReader(report), paths, NewExclusions(nil))
 	if parseErr != nil {
 		return nil, nil, parseErr

@@ -22,6 +22,8 @@ func newCloverParser() *cloverParser {
 
 func (p *cloverParser) Err() error { return p.err }
 
+func (p *cloverParser) PathRules() PathRules { return PathRules{} }
+
 type cloverXMLLine struct {
 	Num        string `xml:"num,attr"`
 	Type       string `xml:"type,attr"`
@@ -98,8 +100,8 @@ func cloverProcessFile(file cloverXMLFile, yield func(LineRecord) bool) bool {
 	}
 	eof := cloverEndOfFile(filename, file.Metrics)
 	for _, line := range file.Lines {
-		ln, err := strconv.Atoi(line.Num)
-		if err != nil || ln < 1 {
+		ln, ok := parseLineNumber(line.Num)
+		if !ok {
 			continue
 		}
 		if eof > 0 && ln > eof {
@@ -107,7 +109,7 @@ func cloverProcessFile(file cloverXMLFile, yield func(LineRecord) bool) bool {
 		}
 		if !yield(LineRecord{
 			FilePath:   filename,
-			LineNumber: uint32(ln),
+			LineNumber: ln,
 			LineType:   cloverLineType(line),
 		}) {
 			return false
@@ -130,12 +132,12 @@ func cloverIsPHPVendorFile(filename string) bool {
 	return strings.Contains(normalized, "/vendor/")
 }
 
-func cloverEndOfFile(filename string, metrics []cloverXMLMetrics) int {
+func cloverEndOfFile(filename string, metrics []cloverXMLMetrics) uint32 {
 	if !strings.HasSuffix(filename, ".php") {
 		return 0
 	}
 	for _, m := range metrics {
-		if loc, err := strconv.Atoi(m.Loc); err == nil && loc > 0 {
+		if loc, ok := parseLineNumber(m.Loc); ok {
 			return loc
 		}
 	}

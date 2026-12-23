@@ -24,6 +24,8 @@ func newLcovParser() *lcovParser {
 
 func (p *lcovParser) Err() error { return p.err }
 
+func (p *lcovParser) PathRules() PathRules { return PathRules{} }
+
 func (p *lcovParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	return func(yield func(LineRecord) bool) {
 		scanner := bufio.NewScanner(reader)

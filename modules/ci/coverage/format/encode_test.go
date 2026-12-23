@@ -182,6 +182,15 @@ func TestCoverageWriteLineBitmap_PatchFailsForUnresolvedPath(t *testing.T) {
 	}
 }
 
+func TestCoverageWrite_UsesParserPathRules(t *testing.T) {
+	report := tiReportOf([2]string{"calc.py", `{"line_numbers":[1],"covered_line_numbers":[1]}`})
+	_, records := writeLines(t, FormatTIRunner, report,
+		WithPathResolver(env.NewTree([]string{"billing/src/calc.py"})))
+	if len(records) != 1 || records[0].FilePath != "billing/src/calc.py" {
+		t.Fatalf("records = %+v, want one row for billing/src/calc.py", records)
+	}
+}
+
 func TestCoverageWrite_UnsupportedFormatErrors(t *testing.T) {
 	var buf bytes.Buffer
 	if _, err := Write("repo-ref", "bogus-format", strings.NewReader(""), &buf); err == nil {

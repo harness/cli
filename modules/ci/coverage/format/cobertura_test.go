@@ -45,8 +45,8 @@ func TestCoverageCoberturaParser_Parse(t *testing.T) {
 		if lt, ok := want[r.LineNumber]; !ok || lt != r.LineType {
 			t.Errorf("line %d LineType = %v, want %v", r.LineNumber, r.LineType, want[r.LineNumber])
 		}
-		if len(r.PathCandidates) != 1 || r.PathCandidates[0] != "src/main/pkg/Foo.go" {
-			t.Errorf("line %d PathCandidates = %v, want [src/main/pkg/Foo.go]", r.LineNumber, r.PathCandidates)
+		if got := r.PathHint.Candidates; len(got) != 1 || got[0] != "src/main/pkg/Foo.go" {
+			t.Errorf("line %d PathHint.Candidates = %v, want [src/main/pkg/Foo.go]", r.LineNumber, got)
 		}
 	}
 }
@@ -162,8 +162,8 @@ func TestCoverageCoberturaParser_AbsolutePathClassGetsNoCandidates(t *testing.T)
   </packages>
 </coverage>`
 	records := collectCoverageCobertura(t, input)
-	if len(records) != 1 || records[0].PathCandidates != nil {
-		t.Fatalf("records = %+v, want 1 record with nil PathCandidates for an absolute filename", records)
+	if len(records) != 1 || records[0].PathHint.Candidates != nil {
+		t.Fatalf("records = %+v, want 1 record with no candidates for an absolute filename", records)
 	}
 }
 
@@ -191,8 +191,8 @@ func TestCoverageCoberturaParser_WindowsStyleSourceAndFilename(t *testing.T) {
 	if records[0].FilePath != "pkg/Foo.cs" {
 		t.Errorf("FilePath = %q, want pkg/Foo.cs (backslashes normalized)", records[0].FilePath)
 	}
-	if len(records[0].PathCandidates) != 1 || records[0].PathCandidates[0] != "src/main/pkg/Foo.cs" {
-		t.Errorf("PathCandidates = %v, want [src/main/pkg/Foo.cs]", records[0].PathCandidates)
+	if got := records[0].PathHint.Candidates; len(got) != 1 || got[0] != "src/main/pkg/Foo.cs" {
+		t.Errorf("PathHint.Candidates = %v, want [src/main/pkg/Foo.cs]", got)
 	}
 }
 
@@ -214,8 +214,8 @@ func TestCoverageCoberturaParser_WindowsAbsolutePathClassGetsNoCandidates(t *tes
   </packages>
 </coverage>`
 	records := collectCoverageCobertura(t, input)
-	if len(records) != 1 || records[0].PathCandidates != nil {
-		t.Fatalf("records = %+v, want 1 record with nil PathCandidates for a Windows absolute filename", records)
+	if len(records) != 1 || records[0].PathHint.Candidates != nil {
+		t.Fatalf("records = %+v, want 1 record with no candidates for a Windows absolute filename", records)
 	}
 }
 
@@ -256,8 +256,8 @@ func TestCoverageCoberturaParser_SourcesBecomeOrderedDedupedCandidates(t *testin
 		t.Fatalf("got %d records, want 1", len(records))
 	}
 	want := []string{"/repo/a/pkg/Foo.py", "/repo/b/pkg/Foo.py"}
-	if got := records[0].PathCandidates; strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("PathCandidates = %v, want %v", got, want)
+	if got := records[0].PathHint.Candidates; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("PathHint.Candidates = %v, want %v", got, want)
 	}
 }
 

@@ -24,11 +24,11 @@ type coverageUnitFile struct {
 }
 
 type resolvedFile struct {
-	raw        string
-	candidates []string
-	path       string
-	skip       bool
-	err        error
+	raw  string
+	hint PathHint
+	path string
+	skip bool
+	err  error
 }
 
 // NewCoverage returns an empty Coverage.
@@ -136,8 +136,8 @@ func (c *Coverage) unitRecords(repoRef string) []UnitCoverageRecord {
 }
 
 func resolveFile(line LineRecord, paths *RepositoryPathResolver, exclusions *Exclusions) resolvedFile {
-	file := resolvedFile{raw: line.FilePath, candidates: line.PathCandidates}
-	choice, err := paths.Select(line.FilePath, line.PathCandidates...)
+	file := resolvedFile{raw: line.FilePath, hint: line.PathHint}
+	choice, err := paths.Select(line.FilePath, line.PathHint)
 	switch {
 	case err != nil && exclusions.IsAmbiguityExcluded(err):
 		file.skip = true
@@ -152,7 +152,7 @@ func resolveFile(line LineRecord, paths *RepositoryPathResolver, exclusions *Exc
 
 // The zero resolvedFile matches no line.
 func (f resolvedFile) isFor(line LineRecord) bool {
-	return f.raw != "" && f.raw == line.FilePath && slices.Equal(f.candidates, line.PathCandidates)
+	return f.raw != "" && f.raw == line.FilePath && f.hint.isEqual(line.PathHint)
 }
 
 func (f resolvedFile) isDropped() bool {

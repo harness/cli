@@ -28,6 +28,10 @@ func newGotxtParser() *gotxtParser {
 
 func (p *gotxtParser) Err() error { return p.err }
 
+// PathRules stops at a Go module directory: an import path under it names
+// the file exactly, so a suffix match elsewhere would be a different file.
+func (p *gotxtParser) PathRules() PathRules { return PathRules{StopOnManifestMiss: true} }
+
 var goProfileLineRe = regexp.MustCompile(`^(.+):(\d+)\.(\d+),(\d+)\.(\d+) (\d+) (\d+)$`)
 
 type goBlock struct {

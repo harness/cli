@@ -128,6 +128,20 @@ func TestCoverageReadCoverageFile_MergesSameLineAcrossReports(t *testing.T) {
 	}
 }
 
+func TestCoverageReadCoverageFile_UsesParserPathRules(t *testing.T) {
+	coverage := format.NewCoverage()
+	paths := format.RepositoryPathOptions{Tree: env.NewTree([]string{"billing/src/calc.py"})}
+	file := covfile.File{Path: "coverage_tiRunner.json", Format: format.FormatTIRunner}
+	report := `{"tests":[{"test":"a","coverage_key":"k1","coverage":{"files":{"calc.py":
+		{"line_numbers":[1],"covered_line_numbers":[1]}}}}]}`
+	if _, err := readCoverageFile(coverage, file, strings.NewReader(report), paths, nil); err != nil {
+		t.Fatalf("readCoverageFile() error = %v", err)
+	}
+	if _, ok := coverage.Files()["billing/src/calc.py"]; !ok {
+		t.Fatalf("files = %v, want billing/src/calc.py", coverage.Files())
+	}
+}
+
 func TestCoverageReadCoverageFile_PatchAmbiguousPath(t *testing.T) {
 	tests := []struct {
 		name     string

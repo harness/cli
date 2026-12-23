@@ -101,11 +101,12 @@ func TestCoverageCloverParser_PHPEndOfFileTruncation(t *testing.T) {
     <line num="1" type="stmt" count="1"/>
     <line num="2" type="stmt" count="1"/>
     <line num="3" type="stmt" count="1"/>
+    <line num="4294967295" type="stmt" count="1"/>
   </file>
 </coverage>`
 	records := collectCoverageClover(t, input)
 	if len(records) != 2 {
-		t.Fatalf("got %d records, want 2 (line 3 is beyond eof=2 and must be truncated)", len(records))
+		t.Fatalf("got %d records, want 2 (lines 3 and 4294967295 are beyond eof=2 and must be truncated)", len(records))
 	}
 	for _, r := range records {
 		if r.LineNumber > 2 {

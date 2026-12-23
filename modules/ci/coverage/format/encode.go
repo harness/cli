@@ -47,17 +47,17 @@ type writeOptions struct {
 
 // loadRepositoryPathOptions runs git; patch mode needs it too, so paths join
 // diff_by_file.
-func (o *writeOptions) loadRepositoryPathOptions(format string) RepositoryPathOptions {
+func (o *writeOptions) loadRepositoryPathOptions(rules PathRules) RepositoryPathOptions {
 	gitRoot, err := env.RepositoryRoot()
 	if err != nil {
 		gitRoot = ""
 	}
 	return RepositoryPathOptions{
-		Tree:     o.pathResolver,
-		HintDirs: o.hintDirs,
-		GitRoot:  gitRoot,
-		Patch:    o.patch,
-		Format:   format,
+		Tree:      o.pathResolver,
+		HintDirs:  o.hintDirs,
+		GitRoot:   gitRoot,
+		Patch:     o.patch,
+		PathRules: rules,
 	}
 }
 
@@ -125,7 +125,7 @@ func Write(
 		return EncodeResult{}, err
 	}
 
-	paths := NewRepositoryPathResolver(options.loadRepositoryPathOptions(format))
+	paths := NewRepositoryPathResolver(options.loadRepositoryPathOptions(parser.PathRules()))
 	defer func() { result.Paths = paths.PathResolution() }()
 	coverage := NewCoverage()
 	parseErr, pathErr := coverage.ReadReport(parser, r, paths, nil)

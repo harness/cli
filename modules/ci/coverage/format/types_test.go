@@ -5,19 +5,24 @@ package format
 
 import "testing"
 
-func TestNewCoverageParser(t *testing.T) {
-	for _, format := range []string{
-		FormatGo, FormatLCOV, FormatJacoco,
-		FormatClover, FormatCobertura, FormatCoveralls,
-	} {
-		if _, err := NewParser(format); err != nil {
-			t.Errorf("NewParser(%q) = %v, want nil error", format, err)
-		}
+func TestParseLineNumber(t *testing.T) {
+	tests := []struct {
+		in     string
+		want   uint32
+		wantOK bool
+	}{
+		{in: "1", want: 1, wantOK: true},
+		{in: "4294967295", want: 4294967295, wantOK: true},
+		{in: "4294967296"},
+		{in: "0"},
+		{in: "-1"},
+		{in: ""},
+		{in: "undefined"},
 	}
-
-	for _, format := range []string{"unknown", ""} {
-		if _, err := NewParser(format); err == nil {
-			t.Errorf("NewParser(%q) = nil error, want error", format)
+	for _, tt := range tests {
+		got, ok := parseLineNumber(tt.in)
+		if got != tt.want || ok != tt.wantOK {
+			t.Errorf("parseLineNumber(%q) = %d, %v; want %d, %v", tt.in, got, ok, tt.want, tt.wantOK)
 		}
 	}
 }

@@ -166,7 +166,7 @@ func readCoverageFile(
 		return format.PathResolution{}, err
 	}
 	paths.HintDirs = []string{filepath.Dir(file.Path)}
-	paths.Format = file.Format
+	paths.PathRules = parser.PathRules()
 	resolver := format.NewRepositoryPathResolver(paths)
 	parseErr, pathErr := coverage.ReadReport(parser, reader, resolver, exclusions)
 	if parseErr != nil {
