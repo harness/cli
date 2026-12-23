@@ -187,11 +187,20 @@ func installDockerCredentialHelperForOS(installDir, goos string) error {
 		return nil
 	}
 	launcher := "#!/bin/sh\nexec \"$(dirname \"$0\")/harness\" auth docker-helper \"$@\"\n"
-	if err := os.WriteFile(path, []byte(launcher), 0755); err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
+	// Writing in place would follow a symlinked helper into the harness binary.
+	staging := path + ".new"
+	if err := os.Remove(staging); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("removing stale %s: %w", staging, err)
 	}
-	if err := os.Chmod(path, 0755); err != nil {
-		return fmt.Errorf("setting permissions on %s: %w", path, err)
+	defer func() { _ = os.Remove(staging) }()
+	if err := os.WriteFile(staging, []byte(launcher), 0755); err != nil {
+		return fmt.Errorf("writing %s: %w", staging, err)
+	}
+	if err := os.Chmod(staging, 0755); err != nil {
+		return fmt.Errorf("setting permissions on %s: %w", staging, err)
+	}
+	if err := renameFileFn(staging, path); err != nil {
+		return fmt.Errorf("replacing %s: %w", path, err)
 	}
 	return nil
 }

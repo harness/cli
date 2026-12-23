@@ -281,6 +281,28 @@ func TestMaybeRefreshDockerCredentialHelper(t *testing.T) {
 	}
 }
 
+func TestInstallDockerCredentialHelperReplacesSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs elevated rights on Windows")
+	}
+	installDir := t.TempDir()
+	harness := filepath.Join(installDir, "harness")
+	if err := os.WriteFile(harness, []byte("harness binary"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(installDir, dockerCredentialHelperName("linux"))
+	if err := os.Symlink("harness", helper); err != nil {
+		t.Fatal(err)
+	}
+	if err := installDockerCredentialHelperForOS(installDir, "linux"); err != nil {
+		t.Fatal(err)
+	}
+	assertFileContents(t, harness, "harness binary")
+	if info, err := os.Lstat(helper); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("helper is still a link: %v, %v", info, err)
+	}
+}
+
 func assertSameFile(t *testing.T, source, helper string) os.FileInfo {
 	t.Helper()
 	sourceInfo, err := os.Stat(source)
