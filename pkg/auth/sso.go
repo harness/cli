@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -138,6 +139,25 @@ func CheckAndUpdateAccessToken(r *ResolvedAuth, now time.Time) error {
 		return nil
 	}
 
+	profileName := strings.TrimPrefix(r.Source, "profile:")
+	// Docker runs helpers in parallel and refresh tokens can be single-use, so only one process may refresh.
+	if unlock, err := lockCredentials(); err != nil {
+		hlog.Debug("locking credentials for token refresh failed", "error", err)
+	} else {
+		defer unlock()
+	}
+	// Another process may have refreshed while this one waited for the lock.
+	creds, err := LoadCredentials()
+	if err != nil {
+		return err
+	}
+	if saved := creds[profileName]; saved != nil && saved.SSOToken != "" {
+		r.SSOToken, r.RefreshToken = saved.SSOToken, saved.RefreshToken
+		if !IsAccessTokenExpiringSoon(r.SSOToken, now) {
+			return nil
+		}
+	}
+
 	// Check refresh token expiry before attempting the network round-trip.
 	if IsAccessTokenExpiringSoon(r.RefreshToken, now) {
 		return fmt.Errorf("%w — run '%s' to log in again", ErrSSOSessionExpired, r.LoginHint("login --sso"))
@@ -148,7 +168,6 @@ func CheckAndUpdateAccessToken(r *ResolvedAuth, now time.Time) error {
 		return fmt.Errorf("SSO access token is expired and token refresh failed: %w", err)
 	}
 
-	profileName := strings.TrimPrefix(r.Source, "profile:")
 	if err := SetSSOCredentials(profileName, newAccess, newRefresh); err != nil {
 		return fmt.Errorf("saving refreshed credentials: %w", err)
 	}
@@ -156,6 +175,26 @@ func CheckAndUpdateAccessToken(r *ResolvedAuth, now time.Time) error {
 	r.SSOToken = newAccess
 	r.RefreshToken = newRefresh
 	return nil
+}
+
+// lockCredentials takes a cross-process lock beside the credentials file.
+func lockCredentials() (unlock func(), err error) {
+	path := hbase.GetCredentialsFilePath() + ".lock"
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f.Fd()); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = unlockFile(f.Fd())
+		_ = f.Close()
+	}, nil
 }
 
 // AccessTokenExpiry returns the expiration time embedded in the JWT's "exp" claim.
