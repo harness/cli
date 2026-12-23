@@ -47,7 +47,7 @@ func isHTML(body []byte) bool {
 	return body[0] == '<' || strings.Contains(prefix, "<!doctype") || strings.Contains(prefix, "<html")
 }
 
-const maxAPIErrorDetailChars = 200
+const maxAPIErrorDisplayLen = 200
 
 func APIErrorMessage(status int, body []byte) string {
 	if isHTML(body) {
@@ -76,14 +76,14 @@ func APIErrorMessage(status int, body []byte) string {
 				continue
 			}
 			runes := []rune(candidate)
-			if len(runes) > maxAPIErrorDetailChars {
-				return string(runes[:maxAPIErrorDetailChars]) + "..."
+			if len(runes) > maxAPIErrorDisplayLen {
+				return string(runes[:maxAPIErrorDisplayLen]) + "..."
 			}
 			return candidate
 		}
 	}
-	if len(body) > 200 {
-		return string(body[:200]) + "..."
+	if len(body) > maxAPIErrorDisplayLen {
+		return string(body[:maxAPIErrorDisplayLen]) + "..."
 	}
 	return string(body)
 }
