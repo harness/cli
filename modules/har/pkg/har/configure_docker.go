@@ -74,9 +74,12 @@ func configureDocker(ctx *cmdctx.Ctx) error {
 			return fmt.Errorf("reading Docker config metadata: %w", err)
 		}
 		perm = info.Mode().Perm()
-		config, err = decodeDockerJSONObject(original, "Docker config")
-		if err != nil {
-			return err
+		// Docker accepts an empty config file.
+		if len(bytes.TrimSpace(original)) > 0 {
+			config, err = decodeDockerJSONObject(original, "Docker config")
+			if err != nil {
+				return err
+			}
 		}
 	}
 
@@ -126,7 +129,12 @@ func configureDocker(ctx *cmdctx.Ctx) error {
 	if err != nil {
 		return fmt.Errorf("backing up Docker config: %w", err)
 	}
-	if err := dockerConfigAtomicWrite(configPath, content, perm); err != nil {
+	// Like Docker, write through a symlinked config instead of replacing the link.
+	writePath := configPath
+	if target, err := filepath.EvalSymlinks(configPath); err == nil {
+		writePath = target
+	}
+	if err := dockerConfigAtomicWrite(writePath, content, perm); err != nil {
 		return fmt.Errorf("writing Docker config: %w", err)
 	}
 	if backupPath != "" {

@@ -523,6 +523,27 @@ func TestConfigureDockerRequiresHelperOnPath(t *testing.T) {
 	}
 }
 
+func TestConfigureDockerKeepsSymlinkAndAcceptsEmptyConfig(t *testing.T) {
+	home, configPath := setupDockerConfigureProfiles(t, map[string]*config.Profile{
+		"default": {AuthType: config.AuthTypeSSO, RegistryURL: "https://registry.example.com"},
+	})
+	target := filepath.Join(home, "dotfiles", "docker.json")
+	writeDockerConfigureFile(t, target, nil, 0640)
+	if err := os.MkdirAll(filepath.Dir(configPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, configPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := invokeConfigureDocker(t, ""); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(configPath); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("config.json is no longer a symlink: %v, %v", info, err)
+	}
+	assertDockerHelper(t, target, "registry.example.com", "harness")
+}
+
 func setupDockerConfigureProfiles(t *testing.T, profiles map[string]*config.Profile) (string, string) {
 	t.Helper()
 	home := t.TempDir()
