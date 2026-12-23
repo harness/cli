@@ -135,16 +135,6 @@ func TestCoverageWriteTIRunner_PatchFailsForUnresolvedPath(t *testing.T) {
 	}
 }
 
-func TestCoverageWriteTIRunner_ExcludesFiles(t *testing.T) {
-	_, records, err := writeTI(t, tiBitmapReportJSON, WithExclude([]string{"vendor/**"}))
-	if err != nil {
-		t.Fatalf("Write: %v", err)
-	}
-	if len(records) != 1 || records[0].FilePath != "src/calculator.py" {
-		t.Fatalf("records = %+v, want only src/calculator.py", records)
-	}
-}
-
 // A report with no coverage must still produce a readable stream, since it is
 // uploaded like any other.
 func TestCoverageWriteTIRunner_Empty(t *testing.T) {
@@ -189,18 +179,13 @@ func TestCoverageBuildDiffByFile(t *testing.T) {
 	diff := &changedLineIndex{lines: map[string]map[uint32]bool{
 		"src/a.go":    {9: true, 3: true, 5: false},
 		"src/none.go": {1: false},
-		"vendor/x.go": {1: true},
 	}}
-	patterns, err := compileExcludePatterns([]string{"vendor/**"})
-	if err != nil {
-		t.Fatalf("compileExcludePatterns: %v", err)
-	}
 
-	got := buildDiffByFile(diff, NewExclusions(patterns))
+	got := buildDiffByFile(diff)
 	if len(got) != 1 || !slices.Equal(got["src/a.go"], []uint32{3, 9}) {
 		t.Errorf("diffByFile = %v, want only src/a.go: [3 9]", got)
 	}
-	if got := buildDiffByFile(&changedLineIndex{lines: map[string]map[uint32]bool{"a": {1: false}}}, nil); got != nil {
+	if got := buildDiffByFile(&changedLineIndex{lines: map[string]map[uint32]bool{"a": {1: false}}}); got != nil {
 		t.Errorf("diffByFile = %v, want nil when nothing changed", got)
 	}
 }

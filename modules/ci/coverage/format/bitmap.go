@@ -14,16 +14,13 @@ import (
 	"github.com/harness/cli/v3/pkg/hlog"
 )
 
-func buildDiffByFile(diff *changedLineIndex, exclusions *Exclusions) map[string][]uint32 {
+func buildDiffByFile(diff *changedLineIndex) map[string][]uint32 {
 	if diff == nil || len(diff.lines) == 0 {
 		return nil
 	}
 
 	paths := make([]string, 0, len(diff.lines))
 	for path := range diff.lines {
-		if exclusions.IsPathExcluded(path) {
-			continue
-		}
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)

@@ -73,6 +73,27 @@ func TestCoverageCloverParser_SkipsTemplateAndVendorAndEmpty(t *testing.T) {
 	}
 }
 
+func TestCoverageCloverIsPHPVendorFile(t *testing.T) {
+	tests := []struct {
+		name     string
+		filename string
+		want     bool
+	}{
+		{"absolute vendor php", "/app/vendor/pkg/foo.php", true},
+		{"relative vendor php", "vendor/pkg/foo.php", true},
+		{"vendor directory for another language", "vendor/pkg/foo.go", false},
+		{"vendor only as a name prefix", "src/vendors/foo.php", false},
+		{"app php", "src/foo.php", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cloverIsPHPVendorFile(tt.filename); got != tt.want {
+				t.Errorf("cloverIsPHPVendorFile(%q) = %v, want %v", tt.filename, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCoverageCloverParser_PHPEndOfFileTruncation(t *testing.T) {
 	input := `<coverage>
   <file name="foo.php">

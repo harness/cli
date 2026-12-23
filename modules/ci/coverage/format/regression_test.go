@@ -27,10 +27,6 @@ var updateRegression = flag.Bool("update", false, "rewrite testdata/regression g
 
 const regressionDir = "testdata/regression"
 
-// regressionExcludes are representative repository settings: a glob that
-// drops whole files and a regex that breaks a JaCoCo path tie.
-var regressionExcludes = []string{"generated/**", "regex:^svc/"}
-
 // regressionBaseFiles are tracked in the base commit. Each holds 20 lines.
 var regressionBaseFiles = []string{
 	"app/calc.go",
@@ -75,14 +71,11 @@ var regressionSamples = []struct {
 }
 
 var regressionModes = []struct {
-	name     string
-	patch    bool
-	excludes []string
+	name  string
+	patch bool
 }{
-	{"full", false, nil},
-	{"full_excluded", false, regressionExcludes},
-	{"patch", true, nil},
-	{"patch_excluded", true, regressionExcludes},
+	{"full", false},
+	{"patch", true},
 }
 
 // regressionSnapshot is one Write call, decoded. Columns comes from the file schema, not
@@ -143,7 +136,6 @@ func TestCoverageRegression(t *testing.T) {
 					WithHintDirs(repo),
 					WithPathResolver(env.NewLazyTreeFromGit()),
 					WithPatch(mode.patch),
-					WithExclude(mode.excludes),
 				}
 				got[mode.name] = encodeRegressionSnapshot(t, sample.format, report, opts)
 			}

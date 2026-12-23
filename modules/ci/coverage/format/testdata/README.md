@@ -21,8 +21,7 @@ harness-code in the same change.
 
 `regression/<format>/` holds one sample report per case and its
 `<sample>.golden.json`. `TestCoverageRegression` builds a small two-commit git
-repository, runs `Write` on each sample in four modes (full and patch, each with
-and without representative excludes), and compares the decoded output with the
+repository, runs `Write` on each sample in two modes (full and patch), and compares the decoded output with the
 golden file. These record today's upload, so a refactor that changes one shows
 up as a diff. When a change is intended, regenerate and review the diff:
 

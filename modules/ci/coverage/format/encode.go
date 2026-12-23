@@ -39,19 +39,10 @@ type WriteOption func(*writeOptions)
 
 // writeOptions contains configuration for Write.
 type writeOptions struct {
-	changedLines    *changedLineIndex
-	patch           bool
-	hintDirs        []string // report directories walked upward to a project manifest
-	excludePatterns []string
-	pathResolver    *env.Tree
-}
-
-func (o *writeOptions) exclusions() (*Exclusions, error) {
-	patterns, err := compileExcludePatterns(o.excludePatterns)
-	if err != nil {
-		return nil, err
-	}
-	return NewExclusions(patterns), nil
+	changedLines *changedLineIndex
+	patch        bool
+	hintDirs     []string // report directories walked upward to a project manifest
+	pathResolver *env.Tree
 }
 
 // loadRepositoryPathOptions runs git; patch mode needs it too, so paths join
@@ -98,15 +89,6 @@ func WithHintDirs(dirs ...string) WriteOption {
 	}
 }
 
-// WithExclude excludes source files whose paths match any of the
-// given patterns. Patterns prefixed with "regex:" are compiled as regular
-// expressions; all others are treated as doublestar glob patterns.
-func WithExclude(patterns []string) WriteOption {
-	return func(o *writeOptions) {
-		o.excludePatterns = patterns
-	}
-}
-
 // WithPathResolver supplies a shared git path inventory for
 // repository path resolution and patch matching at write time.
 func WithPathResolver(resolver *env.Tree) WriteOption {
@@ -138,10 +120,6 @@ func Write(
 	if err != nil {
 		return EncodeResult{}, err
 	}
-	exclusions, err := options.exclusions()
-	if err != nil {
-		return EncodeResult{}, err
-	}
 	diff, err := loadWriteDiff(options)
 	if err != nil {
 		return EncodeResult{}, err
@@ -150,7 +128,7 @@ func Write(
 	paths := NewRepositoryPathResolver(options.loadRepositoryPathOptions(format))
 	defer func() { result.Paths = paths.PathResolution() }()
 	coverage := NewCoverage()
-	parseErr, pathErr := coverage.ReadReport(parser, r, paths, exclusions)
+	parseErr, pathErr := coverage.ReadReport(parser, r, paths, nil)
 	if parseErr != nil {
 		return EncodeResult{}, fmt.Errorf("failed to parse %s coverage report: %w", format, parseErr)
 	}
@@ -160,7 +138,7 @@ func Write(
 
 	records := coverage.unitRecords(repoRef)
 	// Includes changed files no test ran, so TI-skipped files count in the patch.
-	diffByFile := buildDiffByFile(diff, exclusions)
+	diffByFile := buildDiffByFile(diff)
 	if err := writeUnitCoverageRecords(w, records); err != nil {
 		return EncodeResult{}, err
 	}

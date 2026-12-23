@@ -59,40 +59,16 @@ func sourceRootSuffixes(filePath string) []string {
 	return suffixes
 }
 
-func containsParent(p string) bool {
-	for _, seg := range strings.Split(strings.ReplaceAll(p, `\`, "/"), "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
-}
-
 // normalizeProject sanitizes a JaCoCo <report>/<group> name attribute
 // into a path-safe qualifier, mapping Gradle's ":app:module" convention onto
 // "app/module".
 func normalizeProject(name string) string {
-	if strings.Contains(name, " ") || containsParent(name) {
+	if strings.Contains(name, " ") || hasParentTraversal(name) {
 		return ""
 	}
 	name = strings.Trim(name, "/")
 	name = strings.TrimPrefix(name, ":")
 	return strings.ReplaceAll(name, ":", "/")
-}
-
-func normalizePath(p string) string {
-	p = strings.ReplaceAll(p, "\\", "/")
-	if containsParent(p) {
-		return ""
-	}
-	for strings.HasPrefix(p, "./") {
-		p = strings.TrimPrefix(p, "./")
-	}
-	p = strings.TrimLeft(p, "/")
-	if p == "" {
-		return ""
-	}
-	return path.Clean(p)
 }
 
 func currentQualifier(project string, groupStack []string) string {
@@ -116,7 +92,7 @@ func exactCandidates(qualifier, filePath string) []string {
 	if len(suffixes) == 0 {
 		return nil
 	}
-	if qualifier == "" || containsParent(qualifier) {
+	if qualifier == "" || hasParentTraversal(qualifier) {
 		return suffixes
 	}
 	candidates := make([]string, 0, len(suffixes)*2)
@@ -175,7 +151,7 @@ func (p *jacocoParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 					pkgName = jacocoAttr(se, "name")
 				case "sourcefile":
 					insideSourceFile = true
-					filePath := normalizePath(path.Join(pkgName, jacocoAttr(se, "name")))
+					filePath := repoRelativePath(path.Join(pkgName, jacocoAttr(se, "name")))
 					qualifier := currentQualifier(p.project, groupStack)
 					cacheKey := qualifier + "\x00" + filePath
 					if cached, ok := resolved[cacheKey]; ok {

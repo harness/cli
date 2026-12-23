@@ -197,11 +197,12 @@ func TestCoverageLookup_CoberturaAndCoverallsPatterns(t *testing.T) {
 	tests := []struct {
 		filename string
 		format   string
+		language string
 	}{
-		{"coverage.xml", format.FormatCobertura},
-		{"cobertura.xml", format.FormatCobertura},
-		{"scoverage.xml", format.FormatCobertura},
-		{"coveralls.json", format.FormatCoveralls},
+		{"coverage.xml", format.FormatCobertura, "Python/C#/C++/JavaScript"},
+		{"cobertura.xml", format.FormatCobertura, "Java/Python/C++"},
+		{"scoverage.xml", format.FormatCobertura, "Scala"},
+		{"coveralls.json", format.FormatCoveralls, "JavaScript/TypeScript/Ruby/Python"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.filename, func(t *testing.T) {
@@ -214,8 +215,8 @@ func TestCoverageLookup_CoberturaAndCoverallsPatterns(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Lookup() error = %v", err)
 			}
-			if len(found) != 1 || found[0].Format != tt.format {
-				t.Errorf("found = %+v, want a single %q entry", found, tt.format)
+			if len(found) != 1 || found[0].Format != tt.format || found[0].Language != tt.language {
+				t.Errorf("found = %+v, want a single %q entry for %s", found, tt.format, tt.language)
 			}
 		})
 	}

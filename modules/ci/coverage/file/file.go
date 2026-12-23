@@ -22,25 +22,28 @@ type File struct {
 	Format   string
 }
 
-var filePatterns = map[string]struct {
+// filePatterns is checked in order and the first match wins, so a name comes
+// before any shorter pattern it ends with (scoverage.xml before coverage.xml).
+var filePatterns = []struct {
+	Pattern  string
 	Language string
 	Format   string
 }{
-	"coverage.out":         {"Golang", format.FormatGo},
-	"cover.out":            {"Golang", format.FormatGo},
-	".cov":                 {"Golang", format.FormatGo},
-	".out":                 {"Golang", format.FormatGo},
-	"lcov.info":            {"JavaScript/TypeScript", format.FormatLCOV},
-	"coverage.info":        {"C/C++", format.FormatLCOV},
-	"jacoco.xml":           {"Java/Kotlin", format.FormatJacoco},
-	"jacocoTestReport.xml": {"Java/Kotlin", format.FormatJacoco},
-	"jacocoReport.xml":     {"Java/Kotlin", format.FormatJacoco},
-	"clover.xml":           {"PHP/Java/JavaScript", format.FormatClover},
-	"coverage.xml":         {"Python/C#/C++/JavaScript", format.FormatCobertura},
-	"cobertura.xml":        {"Java/Python/C++", format.FormatCobertura},
-	"scoverage.xml":        {"Scala", format.FormatCobertura},
-	"coveralls.json":       {"JavaScript/TypeScript/Ruby/Python", format.FormatCoveralls},
-	"_tiRunner.json":       {"TI Runner", format.FormatTIRunner},
+	{"coverage.out", "Golang", format.FormatGo},
+	{"cover.out", "Golang", format.FormatGo},
+	{".cov", "Golang", format.FormatGo},
+	{".out", "Golang", format.FormatGo},
+	{"lcov.info", "JavaScript/TypeScript", format.FormatLCOV},
+	{"coverage.info", "C/C++", format.FormatLCOV},
+	{"jacoco.xml", "Java/Kotlin", format.FormatJacoco},
+	{"jacocoTestReport.xml", "Java/Kotlin", format.FormatJacoco},
+	{"jacocoReport.xml", "Java/Kotlin", format.FormatJacoco},
+	{"clover.xml", "PHP/Java/JavaScript", format.FormatClover},
+	{"scoverage.xml", "Scala", format.FormatCobertura},
+	{"coverage.xml", "Python/C#/C++/JavaScript", format.FormatCobertura},
+	{"cobertura.xml", "Java/Python/C++", format.FormatCobertura},
+	{"coveralls.json", "JavaScript/TypeScript/Ruby/Python", format.FormatCoveralls},
+	{"_tiRunner.json", "TI Runner", format.FormatTIRunner},
 }
 
 var searchDirs = []string{
@@ -105,8 +108,8 @@ func Lookup(files ...string) ([]File, error) {
 	var found []File
 
 	checkFile := func(path string) {
-		for pattern, meta := range filePatterns {
-			if strings.HasSuffix(path, pattern) || filepath.Base(path) == pattern {
+		for _, meta := range filePatterns {
+			if strings.HasSuffix(path, meta.Pattern) || filepath.Base(path) == meta.Pattern {
 				found = append(found, File{
 					Path:     path,
 					Language: meta.Language,

@@ -116,6 +116,9 @@ func cloverProcessFile(file cloverXMLFile, yield func(LineRecord) bool) bool {
 	return true
 }
 
+// cloverIsPHPVendorFile reports a PHP file under a vendor/ directory. That is
+// Composer's third-party code, so the parser drops it for every repository; it
+// is a parser rule, not a user exclusion.
 func cloverIsPHPVendorFile(filename string) bool {
 	if !strings.HasSuffix(filename, ".php") {
 		return false

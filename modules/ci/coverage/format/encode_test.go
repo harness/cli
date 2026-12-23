@@ -189,26 +189,6 @@ func TestCoverageWrite_UnsupportedFormatErrors(t *testing.T) {
 	}
 }
 
-func TestCoverageWrite_WithExcludeDropsMatchingFile(t *testing.T) {
-	report := `mode: set
-pkg/kept.go:1.1,1.10 1 1
-pkg/excluded.go:1.1,1.10 1 1
-`
-	changed := map[string]map[uint32]bool{"pkg/kept.go": {1: true}, "pkg/excluded.go": {1: true}}
-	result, records := writeLines(t, FormatGo, report,
-		WithExclude([]string{"pkg/excluded.go"}), WithChangedLines(changed))
-	assertUnitRecords(t, records, []UnitCoverageRecord{{
-		RepoRef:         "repo-ref",
-		FilePath:        "pkg/kept.go",
-		HitLines:        []uint32{1},
-		ExecutableLines: []uint32{1},
-	}})
-	want := map[string][]uint32{"pkg/kept.go": {1}}
-	if !reflect.DeepEqual(result.DiffByFile, want) {
-		t.Errorf("DiffByFile = %v, want %v (the excluded file must be dropped)", result.DiffByFile, want)
-	}
-}
-
 func TestCoverageWrite_WithChangedLines(t *testing.T) {
 	changed := map[string]map[uint32]bool{"example.com/pkg/file.go": {4: true}}
 	tests := []struct {

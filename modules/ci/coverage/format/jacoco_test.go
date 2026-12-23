@@ -146,22 +146,6 @@ func TestCoverageJacocoNormalizeProject(t *testing.T) {
 	}
 }
 
-func TestCoverageJacocoNormalizePath(t *testing.T) {
-	tests := map[string]string{
-		`com\example\Foo.java`: "com/example/Foo.java",
-		"././com/Foo.java":     "com/Foo.java",
-		"//com/Foo.java":       "com/Foo.java",
-		"../Foo.java":          "",
-		"":                     "",
-		"./":                   "",
-	}
-	for in, want := range tests {
-		if got := normalizePath(in); got != want {
-			t.Errorf("normalizePath(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestCoverageJacocoExactCandidates(t *testing.T) {
 	if got := exactCandidates("mod", ""); got != nil {
 		t.Errorf("exactCandidates with empty path = %v, want nil", got)
