@@ -188,7 +188,11 @@ commands:
   - command: pull artifact
     verb: pull
     noun: artifact
-    short: Pull a generic artifact from a Harness registry
+    short: Download an artifact file from Harness Artifact Registry
+    long: |
+      With an SSO profile, download one file from the specified version through
+      the API gateway. The registry must provide a unique file and a SHA-256
+      checksum. Use an existing destination directory. Existing files are preserved.
     has_args: true
     id_allow_slash: true
     id_label: "<registry/name>"
@@ -207,7 +211,7 @@ commands:
         description: "Filename to download from the registry (required)"
       - name: package-type
         short: t
-        description: "Package type (docker, helm, generic, maven, npm, python, nuget, rpm, cargo, go, conda, dart, composer, swift). Inferred from file extension if not set."
+        description: "SSO file type, e.g. generic, maven, npm, python, nuget, rpm or go. Use a package client for OCI. API key pulls support generic."
 
   - command: push artifact
     verb: push
