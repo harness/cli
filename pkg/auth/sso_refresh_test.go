@@ -6,6 +6,7 @@ package auth
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -73,5 +74,34 @@ func TestCheckAndUpdateAccessTokenRefreshesOnceAcrossCallers(t *testing.T) {
 	wg.Wait()
 	if got := refreshes.Load(); got != 1 {
 		t.Fatalf("token refreshes = %d, want 1", got)
+	}
+}
+
+func TestCheckAndUpdateAccessTokenGivesUpOnAHeldLock(t *testing.T) {
+	t.Setenv(hbase.EnvCLIHome, t.TempDir())
+	// Any refresh attempt would fail differently: the auth server URL is unusable.
+	t.Setenv(hbase.EnvSSOAuthServerURL, "://no-refresh")
+	previous := credentialsLockTimeout
+	credentialsLockTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { credentialsLockTimeout = previous })
+	unlock, err := lockCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	r := &ResolvedAuth{Source: "profile:work", AuthType: AuthTypeSSO}
+	if err := CheckAndUpdateAccessToken(r, time.Now()); !errors.Is(err, ErrCredentialsLockBusy) {
+		t.Fatalf("error = %v, want a busy lock", err)
+	}
+
+	// Tokens the holder has already saved are used even though the lock is still held.
+	claims := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"exp":%d}`, time.Now().Add(time.Hour).Unix()))
+	saved := "e30." + claims + ".sig"
+	if err := SetSSOCredentials("work", saved, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckAndUpdateAccessToken(r, time.Now()); err != nil || r.SSOToken != saved {
+		t.Fatalf("error = %v, want the saved token", err)
 	}
 }

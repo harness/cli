@@ -79,6 +79,9 @@ func serveDockerHelper(ctx *cmdctx.Ctx) error {
 		return errDockerHelperNotFound
 	}
 	if err := coreauth.CheckAndUpdateAccessToken(resolved, time.Now()); err != nil {
+		if errors.Is(err, coreauth.ErrCredentialsLockBusy) {
+			return err
+		}
 		return fmt.Errorf("could not refresh the SSO token — run '%s' to log in again", dockerHelperLoginCommand(dockerHelperProfileName(resolved)))
 	}
 

@@ -5,11 +5,20 @@
 
 package auth
 
-import "golang.org/x/sys/windows"
+import (
+	"errors"
 
-func lockFile(fd uintptr) error {
+	"golang.org/x/sys/windows"
+)
+
+// tryLockFile does not block: it returns ErrCredentialsLockBusy while another holder has the lock.
+func tryLockFile(fd uintptr) error {
 	ol := new(windows.Overlapped)
-	return windows.LockFileEx(windows.Handle(fd), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, ol)
+	err := windows.LockFileEx(windows.Handle(fd), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, ol)
+	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+		return ErrCredentialsLockBusy
+	}
+	return err
 }
 
 func unlockFile(fd uintptr) error {

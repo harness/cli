@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,6 +26,12 @@ import (
 // ErrSSOSessionExpired is the sentinel for an expired SSO refresh token.
 // Use SSOSessionExpiredError to build the user-facing error with the correct login hint.
 var ErrSSOSessionExpired = fmt.Errorf("SSO session expired")
+
+// ErrCredentialsLockBusy means another process held the refresh lock for too long.
+var ErrCredentialsLockBusy = errors.New("another harness process is still refreshing the SSO token — try again")
+
+// Longer than a healthy holder can take: one discovery request plus one token request.
+var credentialsLockTimeout = ssoDiscoverTimeout + ssoTokenTimeout + 5*time.Second
 
 const (
 	SSOAuthServerBase      = "https://id.harness.io"
@@ -141,9 +148,8 @@ func CheckAndUpdateAccessToken(r *ResolvedAuth, now time.Time) error {
 
 	profileName := strings.TrimPrefix(r.Source, "profile:")
 	// Docker runs helpers in parallel and refresh tokens can be single-use, so only one process may refresh.
-	if unlock, err := lockCredentials(); err != nil {
-		hlog.Debug("locking credentials for token refresh failed", "error", err)
-	} else {
+	unlock, lockErr := lockCredentials()
+	if lockErr == nil {
 		defer unlock()
 	}
 	// Another process may have refreshed while this one waited for the lock.
@@ -156,6 +162,13 @@ func CheckAndUpdateAccessToken(r *ResolvedAuth, now time.Time) error {
 		if !IsAccessTokenExpiringSoon(r.SSOToken, now) {
 			return nil
 		}
+	}
+
+	// Spending a refresh token that is being spent elsewhere could revoke the session.
+	if errors.Is(lockErr, ErrCredentialsLockBusy) {
+		return lockErr
+	} else if lockErr != nil {
+		hlog.Warn("refreshing the SSO token without a credentials lock", "error", lockErr)
 	}
 
 	// Check refresh token expiry before attempting the network round-trip.
@@ -187,9 +200,17 @@ func lockCredentials() (unlock func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := lockFile(f.Fd()); err != nil {
-		_ = f.Close()
-		return nil, err
+	deadline := time.Now().Add(credentialsLockTimeout)
+	for {
+		err := tryLockFile(f.Fd())
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrCredentialsLockBusy) || time.Now().After(deadline) {
+			_ = f.Close()
+			return nil, err
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	return func() {
 		_ = unlockFile(f.Fd())
