@@ -57,12 +57,7 @@ func TestDockerHelperHandlerGetHostMatching(t *testing.T) {
 			t.Setenv(hbase.EnvSSOAuthServerURL, "://refresh-must-not-be-called")
 			stdout, err := invokeDockerHelperHandler(t, "get", "", tc.input)
 			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("error = %v, want substring %q", err, tc.wantErr)
-				}
-				if stdout != "" {
-					t.Fatalf("stdout = %q, want empty on failure", stdout)
-				}
+				assertDockerHelperFailure(t, stdout, err, tc.wantErr)
 				return
 			}
 			if err != nil {
@@ -264,11 +259,9 @@ func TestDockerHelperHandlerRejectsUnsupportedProfiles(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.setup(t)
 			stdout, err := invokeDockerHelperHandler(t, "get", tc.profileFlag, "registry.example.com")
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), tc.wantHint) {
-				t.Fatalf("error = %v, want %q and %q", err, tc.wantErr, tc.wantHint)
-			}
-			if stdout != "" {
-				t.Fatalf("stdout = %q, want empty on profile failure", stdout)
+			assertDockerHelperFailure(t, stdout, err, tc.wantErr)
+			if err != nil && !strings.Contains(err.Error(), tc.wantHint) {
+				t.Fatalf("error = %v, want hint %q", err, tc.wantHint)
 			}
 		})
 	}
@@ -367,6 +360,20 @@ func TestDockerHelperProfileSelectionPrecedence(t *testing.T) {
 				t.Fatalf("selected wrong profile: output %q, error %v", stdout, err)
 			}
 		})
+	}
+}
+
+// Not-found goes to stdout with a silent error; every other failure leaves stdout empty.
+func assertDockerHelperFailure(t *testing.T, stdout string, err error, want string) {
+	t.Helper()
+	if want == dockerHelperNotFound {
+		if err == nil || err.Error() != "" || stdout != want+"\n" {
+			t.Fatalf("stdout = %q, error = %v; want %q on stdout and a silent error", stdout, err, want)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), want) || stdout != "" {
+		t.Fatalf("stdout = %q, error = %v; want error %q and empty stdout", stdout, err, want)
 	}
 }
 

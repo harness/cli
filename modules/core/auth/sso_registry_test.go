@@ -289,7 +289,7 @@ func TestLoginHandlerSSORegistryDiscoveryFailureSavesApplicationURLFallback(t *t
 				}
 				for _, rejected := range []string{hbase.DefaultRegistryURL, "https://old-registry.example.com"} {
 					output, helperErr = invokeSSOTestDockerHelper(t, rejected)
-					if helperErr == nil || helperErr.Error() != dockerHelperNotFound || len(output) != 0 {
+					if helperErr == nil || helperErr.Error() != "" || string(output) != dockerHelperNotFound+"\n" {
 						t.Fatalf("helper accepted default/old host %q: output %q, error %v", rejected, output, helperErr)
 					}
 				}
@@ -480,7 +480,7 @@ func invokeSSOTestDockerHelper(t *testing.T, registryURL string) ([]byte, error)
 func requireSSOOverwritePairPreserved(t *testing.T, oldAccessToken string) {
 	t.Helper()
 	output, err := invokeSSOTestDockerHelper(t, "https://new-registry.example.com")
-	if err == nil || err.Error() != dockerHelperNotFound || len(output) != 0 {
+	if err == nil || err.Error() != "" || string(output) != dockerHelperNotFound+"\n" {
 		t.Fatalf("helper accepted the new registry after failed overwrite: output %q, error %v", output, err)
 	}
 	output, err = invokeSSOTestDockerHelper(t, "https://old-registry.example.com")

@@ -151,7 +151,7 @@ func TestDockerHelperPublicUnusableConfigReturnsNotFound(t *testing.T) {
 			for _, entry := range entries {
 				t.Run(entry.name, func(t *testing.T) {
 					code, stdout, stderr := runPublicCLI(t, entry.path, entry.getArgs, env, "other.example.test\n")
-					if code != 1 || stdout != "" || stderr != "credentials not found in native keychain\n" {
+					if code != 1 || stdout != "credentials not found in native keychain\n" || stderr != "" {
 						t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 					}
 					if strings.Contains(stdout+stderr, "synthetic-config-secret") {
@@ -170,7 +170,7 @@ func TestDockerHelperPublicUnusableConfigReturnsNotFound(t *testing.T) {
 				if code != 1 || stdout != "" || !strings.Contains(stderr, "spec: load config: parsing config:") {
 					t.Fatalf("unaffected command %v: exit=%d stdout=%q stderr=%q", args, code, stdout, stderr)
 				}
-				if strings.Contains(stderr, "credentials not found in native keychain") {
+				if strings.Contains(stdout+stderr, "credentials not found in native keychain") {
 					t.Fatalf("unaffected command used helper error classification: %q", stderr)
 				}
 			}

@@ -22,6 +22,8 @@ const (
 	dockerHelperOperation = "get, store, erase, or list"
 )
 
+var errDockerHelperNotFound = errors.New(dockerHelperNotFound)
+
 type dockerCredential struct {
 	ServerURL string
 	Username  string
@@ -29,6 +31,16 @@ type dockerCredential struct {
 }
 
 func DockerHelperHandler(ctx *cmdctx.Ctx) error {
+	err := serveDockerHelper(ctx)
+	if errors.Is(err, errDockerHelperNotFound) {
+		// Docker reads this message from stdout; the empty error keeps stderr silent.
+		fmt.Println(dockerHelperNotFound)
+		return errors.New("")
+	}
+	return err
+}
+
+func serveDockerHelper(ctx *cmdctx.Ctx) error {
 	operation := ctx.Id
 	switch operation {
 	case "store", "erase":
@@ -57,14 +69,14 @@ func DockerHelperHandler(ctx *cmdctx.Ctx) error {
 	}
 	requested, err := coreauth.ParseRegistryAuthority(input)
 	if err != nil {
-		return errors.New(dockerHelperNotFound)
+		return errDockerHelperNotFound
 	}
 	resolved, registry, err := loadDockerHelperProfile(cmdctx.GetString(ctx.FlagValues, "profile"))
 	if err != nil {
 		return err
 	}
 	if !requested.Matches(registry) {
-		return errors.New(dockerHelperNotFound)
+		return errDockerHelperNotFound
 	}
 	if err := coreauth.CheckAndUpdateAccessToken(resolved, time.Now()); err != nil {
 		return fmt.Errorf("could not refresh the SSO token — run '%s' to log in again", dockerHelperLoginCommand(dockerHelperProfileName(resolved)))
@@ -88,7 +100,7 @@ func readDockerHelperHost() (string, error) {
 func loadDockerHelperProfile(profileFlag string) (*coreauth.ResolvedAuth, coreauth.RegistryAuthority, error) {
 	resolved, err := coreauth.Load(profileFlag)
 	if err != nil || !strings.HasPrefix(resolved.Source, "profile:") || resolved.AuthType != coreauth.AuthTypeSSO {
-		return nil, coreauth.RegistryAuthority{}, errors.New(dockerHelperNotFound)
+		return nil, coreauth.RegistryAuthority{}, errDockerHelperNotFound
 	}
 	if !resolved.HasSavedRegistryURL {
 		profileName := dockerHelperProfileName(resolved)
@@ -96,7 +108,7 @@ func loadDockerHelperProfile(profileFlag string) (*coreauth.ResolvedAuth, coreau
 	}
 	registry, err := coreauth.ParseRegistryAuthority(resolved.RegistryURL)
 	if err != nil {
-		return nil, coreauth.RegistryAuthority{}, errors.New(dockerHelperNotFound)
+		return nil, coreauth.RegistryAuthority{}, errDockerHelperNotFound
 	}
 	return resolved, registry, nil
 }
