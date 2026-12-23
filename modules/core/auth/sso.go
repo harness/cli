@@ -140,8 +140,17 @@ func runSSOLogin(ctx *cmdctx.Ctx, cfg *config.Config, profileName string) error 
 		}
 	}
 	if err != nil {
-		registryURL = uiURL
-		fmt.Fprintln(os.Stderr, "Warning: could not discover registry URL; using the application URL as registry_url")
+		hlog.Debug("discovering registry URL for SSO login failed", "error", err)
+		// HAR commands look the host up at runtime only when none is saved, so never save a guess.
+		registryURL = ""
+		if prev := cfg.Profiles[profileName]; prev != nil && prev.AuthType == auth.AuthTypeSSO && prev.AccountID == accountID && prev.UIUrl == uiURL {
+			registryURL = prev.RegistryURL
+		}
+		if registryURL != "" {
+			fmt.Fprintln(os.Stderr, "Warning: could not discover registry URL; keeping the saved registry_url")
+		} else {
+			fmt.Fprintf(os.Stderr, "Warning: could not discover registry URL; registry_url not saved, and the Docker credential helper needs it. Retry with 'harness auth login --sso --overwrite%s'\n", profileArgSuffix(profileName))
+		}
 	}
 
 	// Reuse the existing set-wizard to pick org/project. Without a TTY, or when both

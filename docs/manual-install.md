@@ -111,8 +111,7 @@ harness configure registry:docker
 ```
 
 The command takes no registry ID. It uses the selected profile's explicitly saved
-`registry_url`, including the application-URL fallback saved if registry discovery
-failed, without calling `system/info` again. It writes `$DOCKER_CONFIG/config.json`
+`registry_url`, without calling `system/info` again. It writes `$DOCKER_CONFIG/config.json`
 when `DOCKER_CONFIG` is nonempty and `~/.docker/config.json` otherwise, matching
 Docker's config-directory selection. Put the helper's install directory on
 Docker's `PATH` first. Existing Docker config is backed up to a new

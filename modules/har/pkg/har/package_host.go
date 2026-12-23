@@ -62,8 +62,8 @@ func resolvePackageHost(ctx *cmdctx.Ctx) error {
 	return fmt.Errorf("could not get the package registry URL from %s: %w", a.APIUrl, err)
 }
 
-// packageHostHint is empty for SSO profiles: SSO login does not save a package
-// host and profile mode ignores the env override, so no command would fix it.
+// packageHostHint is empty for SSO profiles: login saves the host from this same
+// lookup, so logging in again would not help, and profile mode ignores the env override.
 func packageHostHint(a *auth.ResolvedAuth) string {
 	switch {
 	case a.Source == auth.SourceEnv:

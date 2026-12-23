@@ -41,7 +41,7 @@ func configureDocker(ctx *cmdctx.Ctx) error {
 		return fmt.Errorf("Docker credential helper configuration requires a saved SSO profile; run '%s' to select and save one", loginCommand)
 	}
 	if !resolved.HasSavedRegistryURL {
-		return fmt.Errorf("profile %q has no saved registry_url; run '%s' to save the discovered registry URL or application-URL fallback", profileName, loginCommand)
+		return fmt.Errorf("profile %q has no saved registry_url; run '%s' to save the discovered registry URL", profileName, loginCommand)
 	}
 	registry, err := auth.ParseRegistryAuthority(resolved.RegistryURL)
 	if err != nil {
