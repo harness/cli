@@ -177,7 +177,7 @@ confirm_mode: prompt
 confirm_scope: '"environment " + flags.env'
 ```
 
-Expressions use the same `ctx`/`auth`/`flags` environment as endpoint expressions, with `auth` scoped by `--level`. Evaluation failures stop before prompting or sending the request. `--force` skips both confirmation and scope evaluation.
+Expressions use the same `ctx`/`auth`/`flags` environment as endpoint expressions, with fully resolved `auth` scoped by `--level`. Flags are raw values evaluated before `flag_resolve_fn`, so `confirm_scope` cannot depend on resolver output. Evaluation failures stop before resolvers, prompting, or endpoint requests. `--force` skips both confirmation and scope evaluation.
 
 ### id_parts vs requires_parentid
 
