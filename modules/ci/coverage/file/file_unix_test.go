@@ -27,7 +27,7 @@ func TestCoverageLookup_FIFORejectedWithoutBlocking(t *testing.T) {
 	}
 }
 
-func TestCoverageLookup_UnreadableDiscoveredFileFails(t *testing.T) {
+func TestCoverageLookup_UnreadableDiscoveredFileIsSkipped(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can read files regardless of mode")
 	}
@@ -37,8 +37,9 @@ func TestCoverageLookup_UnreadableDiscoveredFileFails(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tempDir, "coverage.out"), []byte("mode: set\n"), 0o000); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	if found, err := Lookup(); !errors.Is(err, fs.ErrPermission) {
-		t.Fatalf("Lookup() = %+v, %v; want permission error", found, err)
+	found, err := Lookup()
+	if err != nil || len(found) != 1 || found[0].Format != format.FormatLCOV {
+		t.Fatalf("Lookup() = %+v, %v; want only lcov.info", found, err)
 	}
 }
 

@@ -65,6 +65,9 @@ func detect(br *bufio.Reader) (string, bool) {
 	}
 }
 
+// detectXML mirrors Codecov's root-element rules: Clover is
+// <coverage generated=...> and must be checked before the Cobertura fallback
+// (any other <coverage>, or <scoverage>); JaCoCo is <report>.
 func detectXML(r io.Reader) (string, bool) {
 	dec := newXMLDecoder(r)
 	for {
@@ -109,8 +112,8 @@ func newXMLDecoder(r io.Reader) *xml.Decoder {
 	return dec
 }
 
-// hasTopLevelSourceFiles walks the token stream so nested values are never
-// decoded.
+// hasTopLevelSourceFiles matches Coveralls only on a top-level source_files
+// key, never a nested one; it walks the token stream to avoid decoding values.
 func hasTopLevelSourceFiles(r io.Reader) bool {
 	dec := json.NewDecoder(r)
 	dec.UseNumber()

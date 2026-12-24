@@ -47,8 +47,6 @@ var filePatterns = []struct {
 	{"_tiRunner.json", "TI Runner", format.FormatTIRunner},
 }
 
-var errNotRegularFile = errors.New("not a regular file")
-
 var formatLanguage = map[string]string{
 	format.FormatGo:        "Golang",
 	format.FormatLCOV:      "JavaScript/TypeScript/C/C++",
@@ -122,21 +120,17 @@ func Lookup(files ...string) ([]File, error) {
 	var found []File
 	var skipped []string
 
-	checkCandidate := func(path string) error {
+	checkCandidate := func(path string) {
 		if !isDiscoveryCandidate(path) {
-			return nil
+			return
 		}
 		coverageFile, err := resolveCoverageFile(path)
-		switch {
-		case errors.Is(err, format.ErrUnrecognizedFormat), errors.Is(err, errNotRegularFile), errors.Is(err, fs.ErrNotExist):
+		if err != nil {
 			hlog.Warn("skipping coverage candidate", "path", path, "err", err)
 			skipped = append(skipped, path)
-			return nil
-		case err != nil:
-			return fmt.Errorf("reading coverage file %s: %w", path, err)
+			return
 		}
 		found = append(found, coverageFile)
-		return nil
 	}
 
 	if len(files) > 0 {
@@ -184,9 +178,7 @@ func Lookup(files ...string) ([]File, error) {
 			if slices.Contains(ignoreFileNames, name) {
 				continue
 			}
-			if err := checkCandidate(filepath.Join(dir, name)); err != nil {
-				return nil, err
-			}
+			checkCandidate(filepath.Join(dir, name))
 		}
 	}
 
@@ -214,9 +206,7 @@ func Lookup(files ...string) ([]File, error) {
 						if slices.Contains(ignoreFileNames, name) {
 							continue
 						}
-						if err := checkCandidate(filepath.Join(moduleDir, entry.Name())); err != nil {
-							return nil, err
-						}
+						checkCandidate(filepath.Join(moduleDir, entry.Name()))
 					}
 				}
 			}
@@ -253,7 +243,8 @@ func Lookup(files ...string) ([]File, error) {
 			return nil
 		}
 
-		return checkCandidate(path)
+		checkCandidate(path)
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("walking directory tree: %w", err)
@@ -273,7 +264,7 @@ func resolveCoverageFile(path string) (File, error) {
 		return File{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return File{}, errNotRegularFile
+		return File{}, errors.New("not a regular file")
 	}
 	f, err := os.Open(path)
 	if err != nil {
