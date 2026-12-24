@@ -108,6 +108,8 @@ func TestCoverageLookup_Phase2point5MultiModule(t *testing.T) {
 	tempDir := t.TempDir()
 	chdir(t, tempDir)
 
+	// Not in searchDirs at the top level, but "module/coverage" is a
+	// nested common dir inside a top-level subdirectory.
 	nested := filepath.Join(tempDir, "module", "coverage")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
@@ -149,6 +151,25 @@ func TestCoverageLookup_UnrecognizedCandidateDoesNotStopSearch(t *testing.T) {
 				t.Errorf("found = %+v, want only the nested jacoco.xml", found)
 			}
 		})
+	}
+}
+
+func TestCoverageLookup_UnrecognizedCommonCandidateSkipsRecursiveWalk(t *testing.T) {
+	tempDir := t.TempDir()
+	chdir(t, tempDir)
+
+	if err := os.WriteFile(filepath.Join(tempDir, "coverage.out"), []byte("not a report"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	fixtureDir := filepath.Join(tempDir, "pkg", "x", "testdata")
+	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+	writeSample(t, filepath.Join(fixtureDir, "lcov.info"), format.FormatLCOV)
+
+	found, err := Lookup()
+	if err == nil || !strings.Contains(err.Error(), "coverage.out") {
+		t.Fatalf("Lookup() = %+v, %v; want an error naming the skipped coverage.out", found, err)
 	}
 }
 

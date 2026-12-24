@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"golang.org/x/text/encoding/ianaindex"
 )
 
 const detectChunkSize = 64 << 10
@@ -26,19 +28,11 @@ var (
 	lcovEndOfRecord = lcovRecordEnd[1:]
 )
 
-// Detect picks the parser for a report from its contents, following the
-// Codecov worker's matching rules with two differences: a Go profile needs
-// a leading mode: line (Codecov also accepts ".go:" in the first line), and
-// a JSON report is matched by streaming its top-level keys instead of
-// decoding it whole. Detect only chooses a parser and does not validate the
-// report; a malformed report fails when it is parsed. The filename is never
-// used. Memory does not grow with the report's size, except that the XML
-// decoder and the JSON tokenizer each buffer one token whole, so a single
-// huge comment before the XML root, or a huge JSON string before
-// source_files, is held in memory (Codecov reads the whole report).
+// Detect picks the parser for a report from its contents. It does not
+// validate the report; a malformed one fails when parsed.
 func Detect(r io.Reader) (string, error) {
 	src := &readErrRecorder{r: r}
-	format, ok := detect(bufio.NewReaderSize(skipBOM(src), detectChunkSize))
+	format, ok := detect(skipBOM(src))
 	if src.err != nil {
 		return "", fmt.Errorf("reading coverage report: %w", src.err)
 	}
@@ -71,11 +65,8 @@ func detect(br *bufio.Reader) (string, bool) {
 	}
 }
 
-// detectXML applies Codecov's root-element rules, in its order: Clover is
-// <coverage generated=...>, JaCoCo is <report>, Cobertura is any other
-// <coverage> or <scoverage>.
 func detectXML(r io.Reader) (string, bool) {
-	dec := xml.NewDecoder(r)
+	dec := newXMLDecoder(r)
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -101,8 +92,25 @@ func detectXML(r io.Reader) (string, bool) {
 	}
 }
 
-// hasTopLevelSourceFiles is Codecov's `"source_files" in content` check on a
-// JSON object, done on the token stream so nested values are never decoded.
+// newXMLDecoder must back Detect and every XML parser, so a report whose
+// declared encoding Detect accepts is also readable by its parser.
+func newXMLDecoder(r io.Reader) *xml.Decoder {
+	dec := xml.NewDecoder(r)
+	dec.CharsetReader = func(label string, in io.Reader) (io.Reader, error) {
+		enc, err := ianaindex.IANA.Encoding(label)
+		if err != nil {
+			return nil, err
+		}
+		if enc == nil {
+			return nil, fmt.Errorf("unsupported XML encoding %q", label)
+		}
+		return enc.NewDecoder().Reader(in), nil
+	}
+	return dec
+}
+
+// hasTopLevelSourceFiles walks the token stream so nested values are never
+// decoded.
 func hasTopLevelSourceFiles(r io.Reader) bool {
 	dec := json.NewDecoder(r)
 	dec.UseNumber()
@@ -154,9 +162,8 @@ func xmlAttr(start xml.StartElement, name string) string {
 	return ""
 }
 
-// containsLCOVRecord scans the rest of the report for "\nend_of_record",
-// carrying the tail of each chunk so a marker split across reads matches.
-// afterNewline reports whether the skipped leading space ended in '\n'.
+// containsLCOVRecord carries each chunk's tail so a marker split across reads
+// matches. afterNewline reports whether the skipped leading space ended in '\n'.
 func containsLCOVRecord(br *bufio.Reader, afterNewline bool) bool {
 	if head, _ := br.Peek(len(lcovEndOfRecord)); afterNewline && bytes.Equal(head, lcovEndOfRecord) {
 		return true
@@ -198,29 +205,15 @@ func skipLeadingSpace(br *bufio.Reader) (bool, error) {
 	}
 }
 
-// skipBOM drops a leading UTF-8 BOM. Detect and NewParser both use it so
-// they always see the same bytes. It reads the first bytes itself because
-// bufio.Reader.Peek clears a read error it returns, and io.ReadFull drops an
-// error that arrives with the last byte it needs.
-func skipBOM(r io.Reader) io.Reader {
-	head := make([]byte, len(utf8BOM))
-	n := 0
-	var err error
-	for n < len(head) && err == nil {
-		var m int
-		m, err = r.Read(head[n:])
-		n += m
+// skipBOM drops a leading UTF-8 BOM so Detect and NewParser see the same
+// bytes. Peek can swallow a read error, so r must be a readErrRecorder.
+func skipBOM(r *readErrRecorder) *bufio.Reader {
+	br := bufio.NewReaderSize(r, detectChunkSize)
+	if head, _ := br.Peek(len(utf8BOM)); bytes.Equal(head, utf8BOM) {
+		_, _ = br.Discard(len(utf8BOM))
 	}
-	head = bytes.TrimPrefix(head[:n], utf8BOM)
-	if err != nil && !errors.Is(err, io.EOF) {
-		r = stickyErrReader{err}
-	}
-	return io.MultiReader(bytes.NewReader(head), r)
+	return br
 }
-
-type stickyErrReader struct{ err error }
-
-func (e stickyErrReader) Read([]byte) (int, error) { return 0, e.err }
 
 // readErrRecorder keeps the first non-EOF read error, because the XML
 // decoder and the LCOV scan report read failures as non-matches.

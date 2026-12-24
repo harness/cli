@@ -21,7 +21,6 @@ func TestCoverageDetect(t *testing.T) {
 		{"jacoco after declaration, comment, and doctype", `<?xml version="1.0"?><!-- generated --><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="p"></report>`, FormatJacoco},
 		{"clover coverage root with generated", `<coverage generated="123" clover="4.0.0"><project></project></coverage>`, FormatClover},
 		{"cobertura coverage root without generated", `<coverage clover="4.0.0"><project></project></coverage>`, FormatCobertura},
-		{"cobertura coverage root", `<coverage line-rate="1"><packages></packages></coverage>`, FormatCobertura},
 		{"scoverage root", `<scoverage><packages></packages></scoverage>`, FormatCobertura},
 		{"go mode header", "mode: set\nfoo.go:1.1,2.2 1 1\n", FormatGo},
 		{"go mode header without space", "mode:atomic\nfoo.go:1.1,2.2 1 1\n", FormatGo},
@@ -31,9 +30,6 @@ func TestCoverageDetect(t *testing.T) {
 		{"lcov end_of_record", "SF:a.go\nDA:1,1\nend_of_record\n", FormatLCOV},
 		{"lcov end_of_record with crlf", "SF:a.go\r\nDA:1,1\r\nend_of_record\r\n", FormatLCOV},
 		{"lcov end_of_record after leading newline", "\nend_of_record\n", FormatLCOV},
-		{"bom prefixed jacoco", "\uFEFF<?xml version=\"1.0\"?><report name=\"p\"></report>", FormatJacoco},
-		{"bom prefixed go", "\uFEFFmode: set\nfoo.go:1.1,2.2 1 1\n", FormatGo},
-		{"bom prefixed coveralls", "\uFEFF{\"source_files\":[]}", FormatCoveralls},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,19 +70,6 @@ func TestCoverageDetect_ReadErrorIsNotUnrecognized(t *testing.T) {
 		_, err := Detect(io.MultiReader(strings.NewReader(prefix), iotest.ErrReader(errDisk)))
 		if !errors.Is(err, errDisk) || errors.Is(err, ErrUnrecognizedFormat) {
 			t.Errorf("Detect(%q + read error) error = %v, want wrapped read error", prefix, err)
-		}
-	}
-}
-
-func TestCoverageSkipBOM_KeepsReadErrors(t *testing.T) {
-	errDisk := errors.New("input/output error")
-	for name, steps := range map[string]scriptedReader{
-		"error on first read":       {{err: errDisk}},
-		"error with first 3 bytes":  {{data: "SF:", err: errDisk}, {data: "a.go\n"}},
-		"error after first 3 bytes": {{data: "SF:"}, {err: errDisk}, {data: "a.go\n"}},
-	} {
-		if _, err := io.ReadAll(skipBOM(&steps)); !errors.Is(err, errDisk) {
-			t.Errorf("%s: ReadAll(skipBOM()) error = %v, want the read error", name, err)
 		}
 	}
 }

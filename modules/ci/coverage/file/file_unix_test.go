@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/format"
 )
 
 func TestCoverageLookup_FIFORejectedWithoutBlocking(t *testing.T) {
@@ -22,6 +24,21 @@ func TestCoverageLookup_FIFORejectedWithoutBlocking(t *testing.T) {
 	}
 	if _, err := Lookup(path); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Fatalf("Lookup() error = %v, want not a regular file", err)
+	}
+}
+
+func TestCoverageLookup_UnreadableDiscoveredFileFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read files regardless of mode")
+	}
+	tempDir := t.TempDir()
+	chdir(t, tempDir)
+	writeSample(t, filepath.Join(tempDir, "lcov.info"), format.FormatLCOV)
+	if err := os.WriteFile(filepath.Join(tempDir, "coverage.out"), []byte("mode: set\n"), 0o000); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	if found, err := Lookup(); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("Lookup() = %+v, %v; want permission error", found, err)
 	}
 }
 

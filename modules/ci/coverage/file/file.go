@@ -25,7 +25,6 @@ type File struct {
 
 // filePatterns is checked in order and the first match wins, so a name comes
 // before any shorter pattern it ends with (scoverage.xml before coverage.xml).
-// Names select discovery candidates and language metadata, never the format.
 var filePatterns = []struct {
 	Pattern  string
 	Language string
@@ -48,9 +47,7 @@ var filePatterns = []struct {
 	{"_tiRunner.json", "TI Runner", format.FormatTIRunner},
 }
 
-// Reports this large typically need more memory to parse than the 500Mi
-// default Kubernetes CI step limit.
-const largeReportWarnBytes = 100 << 20
+var errNotRegularFile = errors.New("not a regular file")
 
 var formatLanguage = map[string]string{
 	format.FormatGo:        "Golang",
@@ -118,22 +115,28 @@ var skipDirs = map[string]bool{
 // those with an unrecognized format, erroring if none remain. With none, it
 // searches searchDirs non-recursively, then those same dirs nested one level
 // inside each top-level subdirectory (multi-module layouts), falling back to
-// a full recursive walk only if both find nothing.
+// a full recursive walk only if both find no candidate.
 func Lookup(files ...string) ([]File, error) {
 	hlog.Debug("looking up coverage files", "explicit", files)
 
 	var found []File
+	var skipped []string
 
-	checkCandidate := func(path string) {
+	checkCandidate := func(path string) error {
 		if !isDiscoveryCandidate(path) {
-			return
+			return nil
 		}
 		coverageFile, err := resolveCoverageFile(path)
-		if err != nil {
+		switch {
+		case errors.Is(err, format.ErrUnrecognizedFormat), errors.Is(err, errNotRegularFile), errors.Is(err, fs.ErrNotExist):
 			hlog.Warn("skipping coverage candidate", "path", path, "err", err)
-			return
+			skipped = append(skipped, path)
+			return nil
+		case err != nil:
+			return fmt.Errorf("reading coverage file %s: %w", path, err)
 		}
 		found = append(found, coverageFile)
+		return nil
 	}
 
 	if len(files) > 0 {
@@ -181,7 +184,9 @@ func Lookup(files ...string) ([]File, error) {
 			if slices.Contains(ignoreFileNames, name) {
 				continue
 			}
-			checkCandidate(filepath.Join(dir, name))
+			if err := checkCandidate(filepath.Join(dir, name)); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -209,7 +214,9 @@ func Lookup(files ...string) ([]File, error) {
 						if slices.Contains(ignoreFileNames, name) {
 							continue
 						}
-						checkCandidate(filepath.Join(moduleDir, entry.Name()))
+						if err := checkCandidate(filepath.Join(moduleDir, entry.Name())); err != nil {
+							return nil, err
+						}
 					}
 				}
 			}
@@ -219,6 +226,9 @@ func Lookup(files ...string) ([]File, error) {
 	if len(found) > 0 {
 		logFoundFiles(" in common directories", found)
 		return found, nil
+	}
+	if len(skipped) > 0 {
+		return nil, fmt.Errorf("no valid coverage files found in common directories; skipped: %v", skipped)
 	}
 
 	hlog.Warn("no coverage files found in common directories, performing recursive search")
@@ -243,8 +253,7 @@ func Lookup(files ...string) ([]File, error) {
 			return nil
 		}
 
-		checkCandidate(path)
-		return nil
+		return checkCandidate(path)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("walking directory tree: %w", err)
@@ -257,8 +266,6 @@ func Lookup(files ...string) ([]File, error) {
 	return found, nil
 }
 
-// resolveCoverageFile returns format.ErrUnrecognizedFormat when the file was
-// read but matched no supported format.
 func resolveCoverageFile(path string) (File, error) {
 	// Stat before Open: opening a FIFO without a writer blocks forever.
 	info, err := os.Stat(path)
@@ -266,7 +273,7 @@ func resolveCoverageFile(path string) (File, error) {
 		return File{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return File{}, errors.New("not a regular file")
+		return File{}, errNotRegularFile
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -288,20 +295,13 @@ func resolveCoverageFile(path string) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	if info.Size() >= largeReportWarnBytes {
-		hlog.Warn("large coverage report; if the step is OOM-killed, raise its memory limit",
-			"path", path, "size_mib", info.Size()>>20)
-	}
 	return newFile(path, detected), nil
 }
 
 func newFile(path, formatName string) File {
-	language := formatLanguage[formatName]
-	for _, meta := range filePatterns {
-		if meta.Format == formatName && matchesFilePattern(path, meta.Pattern) {
-			language = meta.Language
-			break
-		}
+	language, ok := patternLanguage(path, formatName)
+	if !ok {
+		language = formatLanguage[formatName]
 	}
 	return File{Path: path, Language: language, Format: formatName}
 }
@@ -320,12 +320,17 @@ func matchesFilePattern(path, pattern string) bool {
 }
 
 func matchesFormatPattern(path, formatName string) bool {
+	_, ok := patternLanguage(path, formatName)
+	return ok
+}
+
+func patternLanguage(path, formatName string) (string, bool) {
 	for _, meta := range filePatterns {
 		if meta.Format == formatName && matchesFilePattern(path, meta.Pattern) {
-			return true
+			return meta.Language, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func logFoundFiles(where string, found []File) {

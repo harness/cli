@@ -40,8 +40,6 @@ var (
 	errCoverallsTrailingData  = errors.New("not a Coveralls report: data after the JSON object")
 )
 
-// Parse requires the report to be exactly one JSON object with a
-// source_files key, matching Codecov's whole-document orjson.loads check.
 func (p *coverallsParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	var report coverallsJSONReport
 	dec := json.NewDecoder(reader)

@@ -78,7 +78,7 @@ func (p *inputParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 			stopped = !yield(record)
 			return !stopped
 		})
-		if !stopped {
+		if !stopped && p.Parser.Err() == nil {
 			_, _ = io.Copy(io.Discard, p.src)
 		}
 	}, nil

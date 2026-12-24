@@ -62,7 +62,7 @@ type cloverXMLCoverage struct {
 
 func (p *cloverParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	var coverage cloverXMLCoverage
-	if err := xml.NewDecoder(reader).Decode(&coverage); err != nil {
+	if err := newXMLDecoder(reader).Decode(&coverage); err != nil {
 		p.err = err
 		return func(func(LineRecord) bool) {}, nil
 	}

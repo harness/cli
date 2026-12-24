@@ -95,7 +95,7 @@ func (p *jacocoParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	p.project = ""
 	p.err = nil
 	return func(yield func(LineRecord) bool) {
-		decoder := xml.NewDecoder(reader)
+		decoder := newXMLDecoder(reader)
 		var pkgName string
 		var groupStack []string
 		var current jacocoFile

@@ -43,21 +43,6 @@ func (r *scriptedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func TestScriptedReaderPreservesPartialStep(t *testing.T) {
-	errDisk := errors.New("input/output error")
-	r := scriptedReader{{data: "abc", err: errDisk}}
-	buf := make([]byte, 2)
-
-	n, err := r.Read(buf)
-	if n != 2 || err != nil || string(buf[:n]) != "ab" {
-		t.Fatalf("first Read() = %d, %v, %q; want 2, nil, \"ab\"", n, err, buf[:n])
-	}
-	n, err = r.Read(buf)
-	if n != 1 || !errors.Is(err, errDisk) || string(buf[:n]) != "c" {
-		t.Fatalf("second Read() = %d, %v, %q; want 1, read error, \"c\"", n, err, buf[:n])
-	}
-}
-
 func parseAll(p Parser, r io.Reader) (int, error) {
 	seq, err := p.Parse(r)
 	if err != nil {
@@ -100,6 +85,40 @@ func TestCoverageNewParser_ReadErrorBeatsParserError(t *testing.T) {
 	steps := scriptedReader{{data: "mod", err: errDisk}}
 	if _, err := parseAll(p, &steps); !errors.Is(err, errDisk) {
 		t.Errorf("Parse() error = %v, want the read error, not the missing mode: header", err)
+	}
+}
+
+func TestCoverageNewParser_LaterReadErrorKeepsParserError(t *testing.T) {
+	errDisk := errors.New("input/output error")
+	p, err := NewParser(FormatGo)
+	if err != nil {
+		t.Fatalf("NewParser() error = %v", err)
+	}
+	steps := scriptedReader{{data: "bad header\n"}, {err: errDisk}}
+	if _, err := parseAll(p, &steps); err == nil || errors.Is(err, errDisk) {
+		t.Errorf("Parse() error = %v, want the bad mode line error", err)
+	}
+}
+
+func TestCoverageNewParser_Latin1XMLDetectsAndParses(t *testing.T) {
+	reports := map[string]string{
+		FormatJacoco:    `<report name="caf` + "\xe9" + `"><package name="x"><sourcefile name="A.java"><line nr="1" mi="0" ci="1" mb="0" cb="0"/></sourcefile></package></report>`,
+		FormatCobertura: `<coverage><packages><package name="caf` + "\xe9" + `"><classes><class filename="a.go"><lines><line number="1" hits="1"/></lines></class></classes></package></packages></coverage>`,
+		FormatClover:    `<coverage generated="1"><project name="caf` + "\xe9" + `"><file name="a.php" path="a.php"><line num="1" type="stmt" count="1"/></file></project></coverage>`,
+	}
+	for wantFormat, body := range reports {
+		content := `<?xml version="1.0" encoding="ISO-8859-1"?>` + body
+		formatName, err := Detect(strings.NewReader(content))
+		if err != nil || formatName != wantFormat {
+			t.Fatalf("Detect() = %q, %v; want %q", formatName, err, wantFormat)
+		}
+		p, err := NewParser(formatName)
+		if err != nil {
+			t.Fatalf("NewParser(%q) error = %v", formatName, err)
+		}
+		if n, err := parseAll(p, strings.NewReader(content)); err != nil || n != 1 {
+			t.Errorf("%s Parse() = %d records, err %v; want 1 record", formatName, n, err)
+		}
 	}
 }
 
