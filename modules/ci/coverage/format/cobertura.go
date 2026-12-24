@@ -4,6 +4,7 @@
 package format
 
 import (
+	"encoding/xml"
 	"io"
 	"iter"
 	"path"
@@ -62,7 +63,7 @@ type coberturaXMLReport struct {
 
 func (p *coberturaParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	var report coberturaXMLReport
-	if err := newXMLDecoder(reader).Decode(&report); err != nil {
+	if err := xml.NewDecoder(reader).Decode(&report); err != nil {
 		p.err = err
 		return func(func(LineRecord) bool) {}, nil
 	}

@@ -11,8 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-
-	"golang.org/x/text/encoding/ianaindex"
 )
 
 const detectChunkSize = 64 << 10
@@ -69,7 +67,7 @@ func detect(br *bufio.Reader) (string, bool) {
 // <coverage generated=...> and must be checked before the Cobertura fallback
 // (any other <coverage>, or <scoverage>); JaCoCo is <report>.
 func detectXML(r io.Reader) (string, bool) {
-	dec := newXMLDecoder(r)
+	dec := xml.NewDecoder(r)
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -93,23 +91,6 @@ func detectXML(r io.Reader) (string, bool) {
 			return "", false
 		}
 	}
-}
-
-// newXMLDecoder must back Detect and every XML parser, so a report whose
-// declared encoding Detect accepts is also readable by its parser.
-func newXMLDecoder(r io.Reader) *xml.Decoder {
-	dec := xml.NewDecoder(r)
-	dec.CharsetReader = func(label string, in io.Reader) (io.Reader, error) {
-		enc, err := ianaindex.IANA.Encoding(label)
-		if err != nil {
-			return nil, err
-		}
-		if enc == nil {
-			return nil, fmt.Errorf("unsupported XML encoding %q", label)
-		}
-		return enc.NewDecoder().Reader(in), nil
-	}
-	return dec
 }
 
 // hasTopLevelSourceFiles matches Coveralls only on a top-level source_files
