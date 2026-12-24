@@ -434,6 +434,9 @@ func validateVerbNounShape(cs *spec.CommandSpec, vs VerbSpec) error {
 
 // validateConfirmMode checks that confirm_mode is a known value and isn't set on read-only verbs.
 func validateConfirmMode(cs *spec.CommandSpec) error {
+	if cs.ConfirmScope != "" && cs.ConfirmMode == spec.ConfirmNone {
+		return fmt.Errorf("command %q: confirm_scope requires confirm_mode", cs.Command)
+	}
 	switch cs.ConfirmMode {
 	case spec.ConfirmNone, spec.ConfirmPrompt, spec.ConfirmID:
 		// valid

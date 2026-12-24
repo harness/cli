@@ -23,6 +23,7 @@ type uiConfirm struct {
 	gerund string
 	noun   string
 	id     string
+	scope  string
 	typed  string
 	err    string
 }
@@ -35,12 +36,13 @@ const (
 	uiConfirmCancelled
 )
 
-func newUIConfirm(cs *spec.CommandSpec, id string) *uiConfirm {
+func newUIConfirm(cs *spec.CommandSpec, id string, scope string) *uiConfirm {
 	return &uiConfirm{
 		mode:   cs.ConfirmMode,
 		gerund: verbGerund(cs.Verb),
 		noun:   strings.ReplaceAll(cs.Noun, "_", " "),
 		id:     id,
+		scope:  scope,
 	}
 }
 
@@ -84,13 +86,13 @@ func (c *uiConfirm) view() string {
 
 	var body string
 	if c.mode == spec.ConfirmPrompt {
-		body = fmt.Sprintf("%s %q — are you sure?\n\n%s%s  %s%s%s",
-			c.gerund, c.id,
+		body = fmt.Sprintf("%s %s — are you sure?\n\n%s%s  %s%s%s",
+			c.gerund, confirmTarget(c.id, c.scope),
 			bold.Render("y"), subtle.Render(" yes"),
 			bold.Render("n"), subtle.Render("/"), bold.Render("enter")+subtle.Render(" cancel"))
 	} else {
-		body = fmt.Sprintf("%s %s %q\nThis action is not recoverable.\n\nType %q to confirm:\n> %s█",
-			c.gerund, c.noun, c.id, c.id, c.typed)
+		body = fmt.Sprintf("%s %s %s\nThis action is not recoverable.\n\nType %q to confirm:\n> %s█",
+			c.gerund, c.noun, confirmTarget(c.id, c.scope), c.id, c.typed)
 		if c.err != "" {
 			body += "\n" + lipgloss.NewStyle().Foreground(lipgloss.Color(tui.CLIError)).Render(c.err)
 		}

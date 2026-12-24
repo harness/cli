@@ -4,6 +4,7 @@
 package registry
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/spec"
 )
 
@@ -130,6 +132,55 @@ func TestPromptConfirmModal(t *testing.T) {
 	m, cmd = press(m, ctrlS(), key('y'))
 	if cmd == nil || !m.prompt.busy {
 		t.Fatal("y must run")
+	}
+}
+
+func confirmScopePromptModel(expression string) uiTableModel {
+	m := promptTestModel("prod")
+	m.ctx = &cmdctx.Ctx{Context: context.Background()}
+	m.prompt.cs.NoAuth = true
+	m.prompt.cs.Flags = []spec.Flag{{Name: "comment"}}
+	m.prompt.cs.ConfirmMode = spec.ConfirmPrompt
+	m.prompt.cs.ConfirmScope = expression
+	return m
+}
+
+func TestPromptConfirmScopeEvaluationAndDisplay(t *testing.T) {
+	m, cmd := confirmScopePromptModel(`"environment " + flags.comment`).handlePromptKey(ctrlS())
+	if cmd != nil || m.prompt.confirm == nil || m.prompt.commandCtx == nil {
+		t.Fatalf("scope evaluation must prepare the modal without running: cmd=%v confirm=%v", cmd != nil, m.prompt.confirm)
+	}
+	plain := plainUIConfirm(m.prompt.confirm.view())
+	if !strings.Contains(plain, `Executing "x" in environment prod — are you sure?`) {
+		t.Fatalf("confirmation does not include evaluated scope: %q", plain)
+	}
+	prepared := m.prompt.commandCtx
+	m, cmd = m.handlePromptKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if cmd != nil || m.prompt.confirm != nil || m.prompt.commandCtx != nil {
+		t.Fatal("cancel must close the modal and discard the prepared command")
+	}
+	select {
+	case <-prepared.Context.Done():
+	default:
+		t.Fatal("cancel did not release the prepared command context")
+	}
+	m, cmd = m.handlePromptKey(ctrlS())
+	if cmd != nil || m.prompt.confirm == nil {
+		t.Fatal("submitting after cancellation must rebuild the confirmation")
+	}
+	m, cmd = m.handlePromptKey(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	if cmd == nil || !m.prompt.busy || m.prompt.commandCtx != nil {
+		t.Fatal("acceptance must run with the prepared context")
+	}
+}
+
+func TestPromptConfirmScopeErrorPreventsModal(t *testing.T) {
+	m, cmd := confirmScopePromptModel("unknownConfirmScopeName").handlePromptKey(ctrlS())
+	if cmd != nil || m.prompt.confirm != nil || m.prompt.busy || m.prompt.commandCtx != nil {
+		t.Fatalf("failing scope must not open a modal or run: cmd=%v confirm=%v busy=%v", cmd != nil, m.prompt.confirm, m.prompt.busy)
+	}
+	if !strings.Contains(m.prompt.err, "Evaluating confirm_scope") {
+		t.Fatalf("error = %q, want confirm_scope evaluation failure", m.prompt.err)
 	}
 }
 

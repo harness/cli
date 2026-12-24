@@ -444,6 +444,30 @@ func TestValidateConfirmMode_OnListVerb(t *testing.T) {
 	}
 }
 
+func TestValidateConfirmScopeRequiresMode(t *testing.T) {
+	tests := []struct {
+		name    string
+		mode    string
+		wantErr bool
+	}{
+		{name: "missing mode", wantErr: true},
+		{name: "prompt", mode: spec.ConfirmPrompt},
+		{name: "confirm id", mode: spec.ConfirmID},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cs := &spec.CommandSpec{Command: "delete pipeline", ConfirmMode: tt.mode, ConfirmScope: `auth.scope`}
+			err := validateConfirmMode(cs)
+			if tt.wantErr && (err == nil || !strings.Contains(err.Error(), "confirm_scope requires confirm_mode")) {
+				t.Fatalf("expected confirm_scope validation error, got: %v", err)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("valid confirm_scope rejected: %v", err)
+			}
+		})
+	}
+}
+
 func TestValidateEndpointConstraints_PagingOnNonList(t *testing.T) {
 	cs := &spec.CommandSpec{
 		Command: "get pipeline", Verb: VerbGet, VerbHandler: VerbGet, Noun: "pipeline", Module: "test",
