@@ -49,6 +49,52 @@ func isHTML(body []byte) bool {
 
 const maxAPIErrorDisplayLen = 200
 
+func decodeAPIErrorString(raw json.RawMessage) (string, bool) {
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", false
+	}
+	return value, true
+}
+
+func appendAPIErrorDetails(message string, rawErrors json.RawMessage) string {
+	var entries []json.RawMessage
+	if err := json.Unmarshal(rawErrors, &entries); err != nil {
+		return message
+	}
+	parts := []string{message}
+	for _, rawEntry := range entries {
+		var entry struct {
+			Title  json.RawMessage `json:"title"`
+			Detail json.RawMessage `json:"detail"`
+		}
+		if err := json.Unmarshal(rawEntry, &entry); err != nil {
+			continue
+		}
+		title, _ := decodeAPIErrorString(entry.Title)
+		detail, _ := decodeAPIErrorString(entry.Detail)
+		title = strings.TrimSpace(title)
+		detail = strings.TrimSpace(detail)
+		switch {
+		case title != "" && detail != "":
+			parts = append(parts, title+": "+detail)
+		case title != "":
+			parts = append(parts, title)
+		case detail != "":
+			parts = append(parts, detail)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+func truncateAPIErrorMessage(message string) string {
+	runes := []rune(message)
+	if len(runes) > maxAPIErrorDisplayLen {
+		return string(runes[:maxAPIErrorDisplayLen]) + "..."
+	}
+	return message
+}
+
 func APIErrorMessage(status int, body []byte) string {
 	if isHTML(body) {
 		switch status {
@@ -62,24 +108,25 @@ func APIErrorMessage(status int, body []byte) string {
 	}
 	// Try to extract a message from JSON.
 	var parsed struct {
-		Message string `json:"message"`
-		Detail  string `json:"detail"`
-		Title   string `json:"title"`
+		Message json.RawMessage `json:"message"`
+		Detail  json.RawMessage `json:"detail"`
+		Title   json.RawMessage `json:"title"`
+		Errors  json.RawMessage `json:"errors"`
 	}
 	if json.Unmarshal(body, &parsed) == nil {
-		if parsed.Message != "" {
-			return parsed.Message
+		if message, ok := decodeAPIErrorString(parsed.Message); ok && message != "" {
+			return message
 		}
-		for _, candidate := range []string{parsed.Detail, parsed.Title} {
+		for _, raw := range []json.RawMessage{parsed.Detail, parsed.Title} {
+			candidate, ok := decodeAPIErrorString(raw)
+			if !ok {
+				continue
+			}
 			candidate = strings.TrimSpace(candidate)
 			if candidate == "" {
 				continue
 			}
-			runes := []rune(candidate)
-			if len(runes) > maxAPIErrorDisplayLen {
-				return string(runes[:maxAPIErrorDisplayLen]) + "..."
-			}
-			return candidate
+			return truncateAPIErrorMessage(appendAPIErrorDetails(candidate, parsed.Errors))
 		}
 	}
 	if len(body) > maxAPIErrorDisplayLen {
