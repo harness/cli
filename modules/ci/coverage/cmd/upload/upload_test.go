@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	covclient "github.com/harness/cli/v3/modules/ci/coverage/client"
@@ -407,6 +408,58 @@ func TestCoverageUpload_StorageUploadFailureStopsBeforeComplete(t *testing.T) {
 	}
 	if completeCalled {
 		t.Error("complete was called despite the storage PUT failing")
+	}
+}
+
+func TestCoverageUpload_PartialFailureCountsOnlyUploadedFiles(t *testing.T) {
+	withGitRemote(t, "https://example.com/test-owner/test-repo.git")
+	markerPath := filepath.Join(t.TempDir(), "marker.json")
+	t.Setenv(telemetryFileEnv, markerPath)
+
+	var puts atomic.Int32
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	storageURL := server.URL + "/storage/upload"
+
+	mux.HandleFunc(covclient.EnsureRepoPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		writeCoverageJSON(t, w, covclient.EnsureRepoResponse{Repository: &covclient.Repository{ID: 7}})
+	})
+	mux.HandleFunc(covclient.RepoSettingsPath("acct", 7), func(w http.ResponseWriter, _ *http.Request) {
+		writeCoverageJSON(t, w, covclient.RepoSettings{})
+	})
+	mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
+		writeCoverageJSON(t, w, covclient.SignURLResponse{ExternalID: "ext-1", Location: storageURL})
+	})
+	mux.HandleFunc("/storage/upload", func(w http.ResponseWriter, _ *http.Request) {
+		if puts.Add(1) > 1 {
+			http.Error(w, "rejected", http.StatusBadRequest)
+			return
+		}
+	})
+	mux.HandleFunc(covclient.ReportCompletePath("acct", "ext-1"), func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	ctx := testCtx(t, server.URL, "acct")
+	f := baseUploadFlags()
+	f.files = []string{uploadTestCoverageFile(t), uploadTestCoverageFile(t)}
+
+	if err := upload(ctx, f); err == nil {
+		t.Fatal("upload() error = nil, want the failure of the second file")
+	}
+
+	data, err := os.ReadFile(markerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m telemetryMarker
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Targets) != 1 || m.Targets[0].ReportCount != 1 {
+		t.Fatalf("targets = %+v, want one with report_count 1: only the file that was uploaded counts", m.Targets)
 	}
 }
 

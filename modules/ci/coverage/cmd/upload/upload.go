@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -75,6 +76,7 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 
 	pathResolver := env.NewLazyTreeFromGit()
 
+	var uploaded atomic.Int64
 	var errGroup errgroup.Group
 	errGroup.SetLimit(maxConcurrentUploads)
 	for _, file := range lookupFiles {
@@ -84,10 +86,13 @@ func upload(ctx *cmdctx.Ctx, f uploadFlags) error {
 				hlog.Error("failed to upload coverage file", "path", file.Path, "err", err)
 				return fmt.Errorf("failed to upload coverage file %s: %w", file.Path, err)
 			}
+			uploaded.Add(1)
 			return nil
 		})
 	}
-	return errGroup.Wait()
+	err = errGroup.Wait()
+	writeTelemetryMarker(params, int(uploaded.Load()))
+	return err
 }
 
 // resolveUploadGitState finds the merge base and computes the changed lines once,
