@@ -125,6 +125,13 @@ func TestAPIErrorMessage(t *testing.T) {
 		want   string
 	}{
 		{name: "message precedence", status: 402, body: `{"message":"legacy message","detail":"problem detail","title":"problem title"}`, want: "legacy message"},
+		{name: "wrong detail type preserves message", status: 400, body: `{"detail":["a"],"message":"M"}`, want: "M"},
+		{name: "wrong title type preserves message", status: 400, body: `{"title":5,"message":"M"}`, want: "M"},
+		{name: "wrong message type falls back to detail", status: 400, body: `{"message":123,"detail":"d"}`, want: "d"},
+		{name: "wrong detail type falls back to title", status: 400, body: `{"detail":{"x":1},"title":"T"}`, want: "T"},
+		{name: "governance errors", status: 422, body: `{"type":"https://developer.harness.io/docs/api-reference/errors#governance-error","status":422,"title":"Governance Policy Violation","errorType":"governanceError","detail":"One or more governance policies returned ERROR","instance":"/v4/feature-flag-definitions/my-flag","errors":[{"errorType":"governancePolicy","title":"require-jira-link","detail":"JIRA issue reference is required"}]}`, want: "One or more governance policies returned ERROR; require-jira-link: JIRA issue reference is required"},
+		{name: "malformed errors entries", status: 400, body: `{"title":"Validation failed","errors":[null,42,"bad",[],{"title":5,"detail":{}},{"title":"Title only"},{"detail":"Detail only"},{"title":"Both","detail":"Present"}]}`, want: "Validation failed; Title only; Detail only; Both: Present"},
+		{name: "very long errors entries", status: 422, body: `{"detail":"Governance failure","errors":[{"title":"` + strings.Repeat("x", 300) + `","detail":"` + strings.Repeat("y", 300) + `"}]}`, want: "Governance failure; " + strings.Repeat("x", maxAPIErrorDisplayLen-len("Governance failure; ")) + "..."},
 		{name: "trimmed detail", status: 402, body: `{"status":402,"title":"Payment Required","detail":"  Account is read-only\n"}`, want: "Account is read-only"},
 		{name: "blank detail title fallback", status: 402, body: `{"status":402,"title":"  Payment Required\n","detail":" \t"}`, want: "Payment Required"},
 		{name: "oversized detail", status: 402, body: `{"status":402,"detail":"` + strings.Repeat("x", 1000) + `"}`, want: strings.Repeat("x", 200) + "..."},
