@@ -5,6 +5,8 @@ package registry
 
 import (
 	"bytes"
+	"errors"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -12,6 +14,56 @@ import (
 	"github.com/harness/cli/v3/pkg/hbase"
 	"github.com/harness/cli/v3/pkg/spec"
 )
+
+func setConfirmScopeTestAuth(t *testing.T, apiURL string) {
+	t.Helper()
+	clearPipelineAuthTestEnv(t)
+	t.Setenv(hbase.EnvAPIKey, "pat.test-account.test-token.not-a-secret")
+	t.Setenv(hbase.EnvAccount, "test-account")
+	t.Setenv(hbase.EnvOrg, "org")
+	t.Setenv(hbase.EnvProject, "proj")
+	t.Setenv(hbase.EnvAPIURL, apiURL)
+}
+
+func confirmScopeResolverCommand(expression string) *spec.CommandSpec {
+	return &spec.CommandSpec{
+		Command:      "delete thing",
+		Verb:         VerbDelete,
+		Noun:         "thing",
+		Module:       "test",
+		ConfirmMode:  spec.ConfirmPrompt,
+		ConfirmScope: expression,
+		HandlerType:  spec.HandlerEndpoint,
+		Flags: []spec.Flag{
+			{Name: "environment", Default: "raw", FlagResolveFn: "test:confirm-environment"},
+		},
+		Endpoint: &spec.EndpointSpec{
+			Method:      "DELETE",
+			Path:        "/things/{{ctx.id}}",
+			QueryParams: map[string]string{"environment": "flags.environment"},
+		},
+	}
+}
+
+func registerConfirmScopeCommand(t *testing.T, r *Registry, cs *spec.CommandSpec) {
+	t.Helper()
+	if err := r.RegisterNoun(spec.NounDef{Noun: "thing"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Register(cs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func registerConfirmScopeResolver(r *Registry, calls *int, resolverErr error) {
+	r.RegisterFlagResolveFn("test:confirm-environment", func(_ *cmdctx.Ctx, _ string) (*cmdctx.FlagResolveResult, error) {
+		*calls++
+		if resolverErr != nil {
+			return nil, resolverErr
+		}
+		return &cmdctx.FlagResolveResult{Value: "resolved"}, nil
+	})
+}
 
 func TestRunConfirmGateScopeText(t *testing.T) {
 	tests := []struct {
@@ -129,61 +181,178 @@ func TestEvaluateConfirmScopeUsesCommandLevel(t *testing.T) {
 	}
 }
 
-func TestRunEndpointConfirmScopeErrorAndForce(t *testing.T) {
-	clearPipelineAuthTestEnv(t)
-	t.Setenv(hbase.EnvAPIKey, "pat.test-account.test-token.not-a-secret")
-	t.Setenv(hbase.EnvAccount, "test-account")
-	t.Setenv(hbase.EnvOrg, "org")
-	t.Setenv(hbase.EnvProject, "proj")
-
+func TestRunEndpointConfirmScopeResolverOrdering(t *testing.T) {
 	for _, tt := range []struct {
-		name  string
-		force bool
+		name              string
+		expression        string
+		force             bool
+		preview           bool
+		wantResolverCalls int
+		wantRequests      int
+		wantErr           string
 	}{
-		{name: "evaluation failure stops before request"},
-		{name: "force skips evaluation", force: true},
+		{
+			name:       "evaluation failure skips resolver and request",
+			expression: "unknownConfirmScopeName",
+			wantErr:    "Evaluating confirm_scope",
+		},
+		{
+			name:              "force skips evaluation but resolves and executes",
+			expression:        "unknownConfirmScopeName",
+			force:             true,
+			wantResolverCalls: 1,
+			wantRequests:      1,
+		},
+		{
+			name:              "preview skips evaluation but still resolves",
+			expression:        "unknownConfirmScopeName",
+			preview:           true,
+			wantResolverCalls: 1,
+		},
+		{
+			name:              "valid scope resolves before confirmation gate",
+			expression:        `"environment " + flags.environment`,
+			wantResolverCalls: 1,
+			wantErr:           "stdin is not a terminal",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, requests := sequenceServer(t, []string{`{}`})
-			t.Setenv(hbase.EnvAPIURL, srv.URL)
+			setConfirmScopeTestAuth(t, srv.URL)
 			r := New()
-			if err := r.RegisterNoun(spec.NounDef{Noun: "thing"}); err != nil {
-				t.Fatal(err)
-			}
-			cs := &spec.CommandSpec{
-				Command:      "delete thing",
-				Verb:         VerbDelete,
-				Noun:         "thing",
-				Module:       "test",
-				ConfirmMode:  spec.ConfirmPrompt,
-				ConfirmScope: "unknownConfirmScopeName",
-				HandlerType:  spec.HandlerEndpoint,
-				Endpoint:     &spec.EndpointSpec{Method: "DELETE", Path: "/things/{{ctx.id}}"},
-			}
-			if err := r.Register(cs); err != nil {
-				t.Fatal(err)
-			}
+			resolverCalls := 0
+			registerConfirmScopeResolver(r, &resolverCalls, nil)
+			cs := confirmScopeResolverCommand(tt.expression)
+			registerConfirmScopeCommand(t, r, cs)
 			cmd := r.buildCmd(cs)
 			if tt.force {
 				if err := cmd.ParseFlags([]string{"--force"}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			err := r.runEndpointCmd(cmd, cs, []string{"item-1"})
-			if tt.force {
-				if err != nil {
-					t.Fatalf("forced command failed: %v", err)
+			if tt.preview {
+				if err := cmd.ParseFlags([]string{"--preview-request"}); err != nil {
+					t.Fatal(err)
 				}
-				if len(*requests) != 1 {
-					t.Fatalf("requests = %d, want 1", len(*requests))
-				}
-				return
+				cmd.SetOut(&bytes.Buffer{})
 			}
-			if err == nil || !strings.Contains(err.Error(), "Evaluating confirm_scope") {
-				t.Fatalf("error = %v, want confirm_scope evaluation failure", err)
+			err := r.runEndpointCmd(cmd, cs, []string{"item-1"})
+			if tt.wantErr == "" && err != nil {
+				t.Fatalf("runEndpointCmd: %v", err)
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("error = %v, want %q", err, tt.wantErr)
+			}
+			if resolverCalls != tt.wantResolverCalls {
+				t.Fatalf("resolver calls = %d, want %d", resolverCalls, tt.wantResolverCalls)
+			}
+			if len(*requests) != tt.wantRequests {
+				t.Fatalf("requests = %d, want %d", len(*requests), tt.wantRequests)
+			}
+			if tt.force {
+				query, err := url.ParseQuery((*requests)[0].rawQuery)
+				if err != nil || query.Get("environment") != "resolved" {
+					t.Fatalf("request query = %q, want resolved flag", (*requests)[0].rawQuery)
+				}
+			}
+		})
+	}
+}
+
+func TestConfirmScopeRawValueThenResolverExecution(t *testing.T) {
+	srv, requests := sequenceServer(t, []string{`{}`})
+	setConfirmScopeTestAuth(t, srv.URL)
+	r := New()
+	resolverCalls := 0
+	registerConfirmScopeResolver(r, &resolverCalls, nil)
+	cs := confirmScopeResolverCommand(`"environment " + flags.environment`)
+	registerConfirmScopeCommand(t, r, cs)
+
+	scope := ""
+	ctx, err := buildCtxWithPreResolve(r.buildCmd(cs), cs, []string{"item-1"}, r, func(ctx *cmdctx.Ctx) error {
+		var err error
+		scope, err = evaluateConfirmScope(ctx, cs.ConfirmScope)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ctx.CancelFn(nil) })
+	if scope != "environment raw" {
+		t.Fatalf("scope = %q, want raw flag value", scope)
+	}
+	if resolverCalls != 1 || ctx.FlagValues["environment"] != "resolved" {
+		t.Fatalf("resolver calls = %d, flag = %v; want resolved once", resolverCalls, ctx.FlagValues["environment"])
+	}
+
+	var stderr bytes.Buffer
+	if err := runConfirmGateIO(cs.ConfirmMode, cs.Verb, cs.Noun, ctx.Id, scope, true, false, strings.NewReader("y\n"), &stderr); err != nil {
+		t.Fatal(err)
+	}
+	wantPrompt := "Deleting \"item-1\" in environment raw — are you sure? [y/N]: \n"
+	if stderr.String() != wantPrompt {
+		t.Fatalf("prompt = %q, want %q", stderr.String(), wantPrompt)
+	}
+	if _, err := RunEndpoint(ctx, cs.Endpoint); err != nil {
+		t.Fatal(err)
+	}
+	if len(*requests) != 1 {
+		t.Fatalf("requests = %d, want 1", len(*requests))
+	}
+	query, err := url.ParseQuery((*requests)[0].rawQuery)
+	if err != nil || query.Get("environment") != "resolved" {
+		t.Fatalf("request query = %q, want resolved flag", (*requests)[0].rawQuery)
+	}
+}
+
+func TestBuildCtxWithPreResolveCancelsOnErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name              string
+		resolverErr       error
+		required          bool
+		wantResolverCalls int
+		wantErr           string
+	}{
+		{name: "callback", wantErr: "callback stopped"},
+		{name: "resolver", resolverErr: errors.New("resolver stopped"), wantResolverCalls: 1, wantErr: "resolver stopped"},
+		{name: "required flag", required: true, wantResolverCalls: 1, wantErr: "flag --required_flag is required"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, requests := sequenceServer(t, nil)
+			setConfirmScopeTestAuth(t, srv.URL)
+			r := New()
+			resolverCalls := 0
+			registerConfirmScopeResolver(r, &resolverCalls, tt.resolverErr)
+			cs := confirmScopeResolverCommand(`''`)
+			if tt.required {
+				cs.Flags = append(cs.Flags, spec.Flag{Name: "required_flag", Required: true})
+			}
+			registerConfirmScopeCommand(t, r, cs)
+
+			var owned *cmdctx.Ctx
+			_, err := buildCtxWithPreResolve(r.buildCmd(cs), cs, []string{"item-1"}, r, func(ctx *cmdctx.Ctx) error {
+				owned = ctx
+				if tt.name == "callback" {
+					return errors.New(tt.wantErr)
+				}
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tt.wantErr)
+			}
+			if owned == nil {
+				t.Fatal("callback did not receive the owned context")
+			}
+			select {
+			case <-owned.Context.Done():
+			default:
+				t.Fatal("owned context was not cancelled")
+			}
+			if resolverCalls != tt.wantResolverCalls {
+				t.Fatalf("resolver calls = %d, want %d", resolverCalls, tt.wantResolverCalls)
 			}
 			if len(*requests) != 0 {
-				t.Fatalf("requests = %d, want 0 after evaluation failure", len(*requests))
+				t.Fatalf("requests = %d, want 0", len(*requests))
 			}
 		})
 	}
