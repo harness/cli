@@ -1221,9 +1221,42 @@ func (r *Registry) bindEndpointCmd(cmd *cobra.Command, cs *spec.CommandSpec) {
 	}
 }
 
+func evaluateConfirmScope(ctx *cmdctx.Ctx, expression string) (string, error) {
+	if expression == "" {
+		return "", nil
+	}
+	value, err := exprenv.EvalExprAnyErr(exprenv.Make(ctx), expression)
+	if err != nil {
+		return "", fmt.Errorf("evaluating confirm_scope: %w", err)
+	}
+	if value == nil {
+		return "", nil
+	}
+	scope := strutil.Stringify(value)
+	if scope == "<nil>" || scope == "map[]" {
+		return "", nil
+	}
+	return scope, nil
+}
+
 // runEndpointCmd executes an endpoint-backed command.
 func (r *Registry) runEndpointCmd(cmd *cobra.Command, cs *spec.CommandSpec, args []string) error {
-	ctx, err := buildCtx(cmd, cs, args, r)
+	force, _ := cmd.Flags().GetBool("force")
+	confirmScope := ""
+	var ctx *cmdctx.Ctx
+	var err error
+	if cs.ConfirmMode != spec.ConfirmNone && cs.ConfirmScope != "" && !force {
+		ctx, err = buildCtxWithPreResolve(cmd, cs, args, r, func(ctx *cmdctx.Ctx) error {
+			if ctx.RequestPreview != nil {
+				return nil
+			}
+			scope, err := evaluateConfirmScope(ctx, cs.ConfirmScope)
+			confirmScope = scope
+			return err
+		})
+	} else {
+		ctx, err = buildCtx(cmd, cs, args, r)
+	}
 	if err != nil {
 		return err
 	}
@@ -1253,7 +1286,7 @@ func (r *Registry) runEndpointCmd(cmd *cobra.Command, cs *spec.CommandSpec, args
 		}
 	}
 	if cs.ConfirmMode != spec.ConfirmNone && ctx.RequestPreview == nil {
-		if err := runConfirmGate(cs.ConfirmMode, cs.Verb, cs.Noun, ctx.Id, ctx.IsPty, cmdctx.GetBool(ctx.FlagValues, "force")); err != nil {
+		if err := runConfirmGate(cs.ConfirmMode, cs.Verb, cs.Noun, ctx.Id, confirmScope, ctx.IsPty, force); err != nil {
 			r.emitError(cs, ctx, err, start)
 			return err
 		}

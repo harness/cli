@@ -32,7 +32,23 @@ type uiPrompt struct {
 	busy  bool
 	err   string
 	// confirm is the open confirm_mode modal, nil when none.
-	confirm *uiConfirm
+	confirm    *uiConfirm
+	commandCtx *cmdctx.Ctx
+}
+
+func (p *uiPrompt) discardCommandCtx() {
+	if p.commandCtx != nil && p.commandCtx.CancelFn != nil {
+		p.commandCtx.CancelFn(nil)
+	}
+	p.commandCtx = nil
+}
+
+func (p *uiPrompt) evaluateConfirmScope() (string, error) {
+	scope, err := evaluateConfirmScope(p.commandCtx, p.cs.ConfirmScope)
+	if err != nil {
+		p.discardCommandCtx()
+	}
+	return scope, err
 }
 
 // uiPromptDoneMsg is sent when the target command of a submitted prompt returns.
@@ -40,10 +56,11 @@ type uiPromptDoneMsg struct{ err error }
 
 // uiPromptRun is a submitted prompt.
 type uiPromptRun struct {
-	uc   spec.UICommand
-	cs   *spec.CommandSpec
-	id   string
-	text string
+	uc         spec.UICommand
+	cs         *spec.CommandSpec
+	id         string
+	text       string
+	commandCtx *cmdctx.Ctx
 }
 
 func (m uiTableModel) openPrompt(uc spec.UICommand) (uiTableModel, tea.Cmd) {
@@ -69,6 +86,7 @@ func (m uiTableModel) handlePromptKey(msg tea.KeyPressMsg) (uiTableModel, tea.Cm
 	p := m.prompt
 	key := msg.String()
 	if key == "ctrl+c" {
+		p.discardCommandCtx()
 		return m, tea.Quit
 	}
 	if p.busy {
@@ -81,16 +99,34 @@ func (m uiTableModel) handlePromptKey(msg tea.KeyPressMsg) (uiTableModel, tea.Cm
 			return m, m.startPrompt()
 		case uiConfirmCancelled:
 			p.confirm = nil
+			p.discardCommandCtx()
 		}
 		return m, nil
 	}
 	switch key {
 	case "esc":
+		p.discardCommandCtx()
 		m.prompt = nil
 		return m, nil
 	case "ctrl+s":
 		if p.cs.ConfirmMode != spec.ConfirmNone {
-			p.confirm = newUIConfirm(p.cs, p.id)
+			scope := ""
+			if p.cs.ConfirmScope != "" {
+				run := &uiPromptRun{uc: p.uc, cs: p.cs, id: p.id, text: p.input.Value()}
+				commandCtx, err := buildPromptCommandCtx(m.ctx, run)
+				if err != nil {
+					p.err = err.Error()
+					return m, nil
+				}
+				p.commandCtx = commandCtx
+				scope, err = p.evaluateConfirmScope()
+				if err != nil {
+					p.err = err.Error()
+					return m, nil
+				}
+			}
+			p.err = ""
+			p.confirm = newUIConfirm(p.cs, p.id, scope)
 			return m, nil
 		}
 		return m, m.startPrompt()
@@ -105,7 +141,8 @@ func (m uiTableModel) startPrompt() tea.Cmd {
 	p := m.prompt
 	p.busy = true
 	p.err = ""
-	run := &uiPromptRun{uc: p.uc, cs: p.cs, id: p.id, text: p.input.Value()}
+	run := &uiPromptRun{uc: p.uc, cs: p.cs, id: p.id, text: p.input.Value(), commandCtx: p.commandCtx}
+	p.commandCtx = nil
 	ctx := m.ctx
 	return func() tea.Msg { return uiPromptDoneMsg{err: runPromptCommand(ctx, run)} }
 }
@@ -154,13 +191,10 @@ func promptFlagValues(cs *spec.CommandSpec, inputFlag, text string) (map[string]
 	return fv, provided
 }
 
-// runPromptCommand runs the prompt's target as a link-style hop with the typed
-// text, through the same error reporting as the CLI. Its output is discarded
-// because the TUI owns the screen.
-func runPromptCommand(ctx *cmdctx.Ctx, run *uiPromptRun) error {
+func buildPromptCommandCtx(ctx *cmdctx.Ctx, run *uiPromptRun) (*cmdctx.Ctx, error) {
 	cs := run.cs
 	if f := findFlag(cs, run.uc.InputFlag); f == nil || f.IsMulti || f.IsArray {
-		return fmt.Errorf("input_flag %q must be a single-value flag of %s %s", run.uc.InputFlag, cs.Verb, cs.Noun)
+		return nil, fmt.Errorf("input_flag %q must be a single-value flag of %s %s", run.uc.InputFlag, cs.Verb, cs.Noun)
 	}
 	fv, provided := promptFlagValues(cs, run.uc.InputFlag, run.text)
 	profile, org, project := scopeFromCtx(ctx)
@@ -175,21 +209,49 @@ func runPromptCommand(ctx *cmdctx.Ctx, run *uiPromptRun) error {
 	}
 	pctx, err := buildLinkCtx(ctx, link, cs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	pctx.FormatFlags.OutFile = os.DevNull
-	if err := resolveFlagValues(pctx, cs); err != nil {
-		return err
+	return pctx, nil
+}
+
+func preparePromptCommand(ctx *cmdctx.Ctx, run *uiPromptRun) (result *cmdctx.Ctx, resultErr error) {
+	pctx := run.commandCtx
+	if pctx == nil {
+		var err error
+		pctx, err = buildPromptCommandCtx(ctx, run)
+		if err != nil {
+			return nil, err
+		}
 	}
-	for _, f := range cs.Flags {
+	defer func() {
+		if resultErr != nil && pctx.CancelFn != nil {
+			pctx.CancelFn(resultErr)
+		}
+	}()
+	if err := resolveFlagValues(pctx, run.cs); err != nil {
+		return nil, err
+	}
+	for _, f := range run.cs.Flags {
 		if !f.Required || f.Name == run.uc.InputFlag {
 			continue
 		}
 		if v, _ := pctx.FlagValues[f.Name].(string); v == "" && !f.IsBool && !f.IsMulti && !f.IsArray {
-			return fmt.Errorf("flag --%s is required", f.Name)
+			return nil, fmt.Errorf("flag --%s is required", f.Name)
 		}
 	}
-	_, err = RunEndpoint(pctx, cs.Endpoint)
+	return pctx, nil
+}
+
+// runPromptCommand runs the prompt's target as a link-style hop with the typed
+// text, through the same error reporting as the CLI. Its output is discarded
+// because the TUI owns the screen.
+func runPromptCommand(ctx *cmdctx.Ctx, run *uiPromptRun) error {
+	pctx, err := preparePromptCommand(ctx, run)
+	if err != nil {
+		return err
+	}
+	_, err = RunEndpoint(pctx, run.cs.Endpoint)
 	return err
 }
 

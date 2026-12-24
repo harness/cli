@@ -6,6 +6,7 @@ package registry
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -23,7 +24,11 @@ func verbGerund(verb string) string {
 // runConfirmGate enforces the confirmation prompt for delete commands.
 // It returns an error if the user declines or input cannot be read.
 // It is a no-op when mode is ConfirmNone or force is true.
-func runConfirmGate(mode string, verb string, noun string, id string, isTTY bool, force bool) error {
+func runConfirmGate(mode string, verb string, noun string, id string, scope string, isTTY bool, force bool) error {
+	return runConfirmGateIO(mode, verb, noun, id, scope, isTTY, force, os.Stdin, os.Stderr)
+}
+
+func runConfirmGateIO(mode string, verb string, noun string, id string, scope string, isTTY bool, force bool, stdin io.Reader, stderr io.Writer) error {
 	if mode == spec.ConfirmNone {
 		return nil
 	}
@@ -38,9 +43,9 @@ func runConfirmGate(mode string, verb string, noun string, id string, isTTY bool
 
 	switch mode {
 	case spec.ConfirmPrompt:
-		fmt.Fprintf(os.Stderr, "%s %q — are you sure? [y/N]: ", gerund, id)
-		line, err := readLine()
-		fmt.Fprintln(os.Stderr)
+		fmt.Fprintf(stderr, "%s %s — are you sure? [y/N]: ", gerund, confirmTarget(id, scope))
+		line, err := readLine(stdin)
+		fmt.Fprintln(stderr)
 		if err != nil {
 			return fmt.Errorf("Reading confirmation: %w", err)
 		}
@@ -49,9 +54,9 @@ func runConfirmGate(mode string, verb string, noun string, id string, isTTY bool
 		}
 
 	case spec.ConfirmID:
-		fmt.Fprintf(os.Stderr, "%s %s %q\nWARNING: this action is not recoverable.\nType %q to confirm: ", gerund, noun, id, id)
-		line, err := readLine()
-		fmt.Fprintln(os.Stderr)
+		fmt.Fprintf(stderr, "%s %s %s\nWARNING: this action is not recoverable.\nType %q to confirm: ", gerund, noun, confirmTarget(id, scope), id)
+		line, err := readLine(stdin)
+		fmt.Fprintln(stderr)
 		if err != nil {
 			return fmt.Errorf("Reading confirmation: %w", err)
 		}
@@ -63,6 +68,13 @@ func runConfirmGate(mode string, verb string, noun string, id string, isTTY bool
 	return nil
 }
 
+func confirmTarget(id, scope string) string {
+	if scope != "" {
+		return fmt.Sprintf("%q in %s", id, scope)
+	}
+	return fmt.Sprintf("%q", id)
+}
+
 func confirmYes(answer string) bool {
 	return strings.EqualFold(strings.TrimSpace(answer), "y")
 }
@@ -71,8 +83,8 @@ func confirmIDMatches(typed, id string) bool {
 	return strings.TrimSpace(typed) == id
 }
 
-func readLine() (string, error) {
-	scanner := bufio.NewScanner(os.Stdin)
+func readLine(stdin io.Reader) (string, error) {
+	scanner := bufio.NewScanner(stdin)
 	if scanner.Scan() {
 		return scanner.Text(), nil
 	}

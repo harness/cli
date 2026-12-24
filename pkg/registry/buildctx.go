@@ -155,6 +155,10 @@ func resolveAuthForCommand(pa *spec.PipelineAuthSpec, profileFlag, orgFlag, proj
 
 // buildCtx constructs a Ctx from a cobra command, resolving auth and global flags.
 func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Registry) (*cmdctx.Ctx, error) {
+	return buildCtxWithPreResolve(cmd, cs, args, r, nil)
+}
+
+func buildCtxWithPreResolve(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Registry, preResolve func(*cmdctx.Ctx) error) (result *cmdctx.Ctx, resultErr error) {
 	formatFlag, _ := cmd.Flags().GetString("format")
 	jsonFlag, _ := cmd.Flags().GetBool("json")
 	yamlFlag, _ := cmd.Flags().GetBool("yaml")
@@ -188,6 +192,11 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 	}
 
 	goCtx, cancel := context.WithCancelCause(context.Background())
+	defer func() {
+		if resultErr != nil {
+			cancel(resultErr)
+		}
+	}()
 	if timeoutSecs > 0 {
 		go runTimeout(timeoutSecs, cancel)
 	}
@@ -374,6 +383,11 @@ func buildCtx(cmd *cobra.Command, cs *spec.CommandSpec, args []string, r *Regist
 	ctx.FlagValues = buildFlagValues(cmd.Flags(), cs)
 	ctx.ProvidedFlags = map[string]bool{}
 	cmd.Flags().VisitAll(func(f *pflag.Flag) { ctx.ProvidedFlags[f.Name] = f.Changed })
+	if preResolve != nil {
+		if err := preResolve(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if err := resolveFlagValues(ctx, cs); err != nil {
 		return nil, err
 	}

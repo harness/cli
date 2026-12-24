@@ -168,6 +168,17 @@ path: /code/api/v1/repos/{{ctx.parentId}}/branches
 
 Available variables: `ctx.id`, `ctx.idParts[N]`, `ctx.parentId`, `auth.account`, `auth.org`, `auth.project`, `flags.*`.
 
+### Confirmation scope
+
+`confirm_scope` is an optional expr-lang expression that adds its nonempty result to `prompt`, `confirm_id`, and TUI confirmation text. It requires `confirm_mode`; unset, `nil`, or empty-string results leave the original text unchanged.
+
+```yaml
+confirm_mode: prompt
+confirm_scope: '"environment " + flags.env'
+```
+
+Expressions use the same `ctx`/`auth`/`flags` environment as endpoint expressions, with fully resolved `auth` scoped by `--level`. Flags are raw values evaluated before `flag_resolve_fn`, so `confirm_scope` cannot depend on resolver output. Evaluation failures stop before resolvers, prompting, or endpoint requests. `--force` skips both confirmation and scope evaluation.
+
 ### id_parts vs requires_parentid
 
 - `id_parts: 2` → user passes `<a>/<b>`; available as `ctx.idParts[0]` and `ctx.idParts[1]`. Works for `get`/`update`/`execute`/`delete`.
