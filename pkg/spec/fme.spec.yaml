@@ -1867,6 +1867,7 @@ commands:
     noun: sdk_api_key
     id_allow_slash: true
     confirm_mode: prompt
+    confirm_scope: '"account " + auth.account + ", org " + auth.org + ", project " + auth.project + ", environment " + flags.env'
     short: "Delete an SDK API key by exact name: harness delete sdk_api_key <name> --env <env-id> [--comment <text>] [--title <text>]"
     handler_type: endpoint
     flags:
