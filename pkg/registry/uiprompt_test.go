@@ -259,7 +259,7 @@ func TestPromptConfirmScopeErrorPreventsResolverAndModal(t *testing.T) {
 	if cmd != nil || m.prompt.confirm != nil || m.prompt.busy || m.prompt.commandCtx != nil {
 		t.Fatalf("failing scope must not open a modal or run: cmd=%v confirm=%v busy=%v", cmd != nil, m.prompt.confirm, m.prompt.busy)
 	}
-	if !strings.Contains(m.prompt.err, "Evaluating confirm_scope") {
+	if !strings.Contains(m.prompt.err, "evaluating confirm_scope") {
 		t.Fatalf("error = %q, want confirm_scope evaluation failure", m.prompt.err)
 	}
 	if *resolverCalls != 0 || len(*requests) != 0 {
@@ -275,7 +275,7 @@ func TestPromptConfirmScopeEvaluationFailureCancelsContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.commandCtx = commandCtx
-	if _, err := p.evaluateConfirmScope(); err == nil || !strings.Contains(err.Error(), "Evaluating confirm_scope") {
+	if _, err := p.evaluateConfirmScope(); err == nil || !strings.Contains(err.Error(), "evaluating confirm_scope") {
 		t.Fatalf("error = %v, want evaluation failure", err)
 	}
 	if p.commandCtx != nil {

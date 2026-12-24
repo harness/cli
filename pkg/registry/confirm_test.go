@@ -194,7 +194,7 @@ func TestRunEndpointConfirmScopeResolverOrdering(t *testing.T) {
 		{
 			name:       "evaluation failure skips resolver and request",
 			expression: "unknownConfirmScopeName",
-			wantErr:    "Evaluating confirm_scope",
+			wantErr:    "evaluating confirm_scope",
 		},
 		{
 			name:              "force skips evaluation but resolves and executes",

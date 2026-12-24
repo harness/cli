@@ -1227,7 +1227,7 @@ func evaluateConfirmScope(ctx *cmdctx.Ctx, expression string) (string, error) {
 	}
 	value, err := exprenv.EvalExprAnyErr(exprenv.Make(ctx), expression)
 	if err != nil {
-		return "", fmt.Errorf("Evaluating confirm_scope: %w", err)
+		return "", fmt.Errorf("evaluating confirm_scope: %w", err)
 	}
 	if value == nil {
 		return "", nil
