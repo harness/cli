@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package format
+package payload
 
 import (
 	"bytes"
@@ -14,32 +14,15 @@ import (
 	"testing"
 
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
+	"github.com/harness/cli/v3/modules/ci/coverage/format"
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
-func TestCoverageMergeLineType(t *testing.T) {
-	tests := []struct {
-		left, right LineType
-		want        LineType
-	}{
-		{LineCovered, LineCovered, LineCovered},
-		{LineUncovered, LineUncovered, LineUncovered},
-		{LineCovered, LineUncovered, LinePartial},
-		{LineUncovered, LineCovered, LinePartial},
-		{LinePartial, LineCovered, LinePartial},
-		{LineCovered, LinePartial, LinePartial},
-	}
-	for _, tt := range tests {
-		if got := mergeLineType(tt.left, tt.right); got != tt.want {
-			t.Errorf("mergeLineType(%v, %v) = %v, want %v", tt.left, tt.right, got, tt.want)
-		}
-	}
-}
-
 // writeLines encodes a line-coverage report and decodes the bitmap rows.
-func writeLines(t *testing.T, format, report string, opts ...WriteOption) (EncodeResult, []UnitCoverageRecord) {
+func writeLines(t *testing.T, reportFormat, report string, opts ...Option) (Result, []UnitCoverageRecord) {
 	t.Helper()
 	var buf bytes.Buffer
-	enc, err := Write("repo-ref", format, strings.NewReader(report), &buf, opts...)
+	enc, err := Write("repo-ref", reportFormat, strings.NewReader(report), &buf, opts...)
 	if err != nil {
 		t.Fatalf("Write() error = %v", err)
 	}
@@ -72,7 +55,7 @@ example.com/pkg/file.go:4.1,4.10 1 0
 `
 
 func TestCoverageWriteLineBitmap_RoundTrip(t *testing.T) {
-	result, records := writeLines(t, FormatGo, goTwoLineReport)
+	result, records := writeLines(t, format.FormatGo, goTwoLineReport)
 	if result.Format != formatParquetBitmap {
 		t.Fatalf("result.Format = %q, want %q", result.Format, formatParquetBitmap)
 	}
@@ -90,15 +73,15 @@ func TestCoverageWriteLineBitmap_RoundTrip(t *testing.T) {
 func TestCoverageUnitRecords(t *testing.T) {
 	tests := []struct {
 		name  string
-		lines []LineRecord
+		lines []format.LineRecord
 		want  []UnitCoverageRecord
 	}{
 		{
 			name: "covered is hit, partial is partial, every line is executable",
-			lines: []LineRecord{
-				{FilePath: "a.go", LineNumber: 3, LineType: LineUncovered},
-				{FilePath: "a.go", LineNumber: 1, LineType: LineCovered},
-				{FilePath: "a.go", LineNumber: 2, LineType: LinePartial},
+			lines: []format.LineRecord{
+				{FilePath: "a.go", LineNumber: 3, LineType: format.LineUncovered},
+				{FilePath: "a.go", LineNumber: 1, LineType: format.LineCovered},
+				{FilePath: "a.go", LineNumber: 2, LineType: format.LinePartial},
 			},
 			want: []UnitCoverageRecord{{
 				RepoRef: "r", FilePath: "a.go",
@@ -107,25 +90,38 @@ func TestCoverageUnitRecords(t *testing.T) {
 		},
 		{
 			name: "one row per file, sorted by path",
-			lines: []LineRecord{
-				{FilePath: "z.go", LineNumber: 1, LineType: LineCovered},
-				{FilePath: "a.go", LineNumber: 1, LineType: LineUncovered},
+			lines: []format.LineRecord{
+				{FilePath: "z.go", LineNumber: 1, LineType: format.LineCovered},
+				{FilePath: "a.go", LineNumber: 1, LineType: format.LineUncovered},
 			},
 			want: []UnitCoverageRecord{
 				{RepoRef: "r", FilePath: "a.go", ExecutableLines: []uint32{1}},
 				{RepoRef: "r", FilePath: "z.go", HitLines: []uint32{1}, ExecutableLines: []uint32{1}},
 			},
 		},
+		{
+			name: "unit rows sorted by unit, then path",
+			lines: []format.LineRecord{
+				{UnitKey: "k2", FilePath: "a.go", LineNumber: 1, LineType: format.LineCovered},
+				{UnitKey: "k1", FilePath: "b.go", LineNumber: 1, LineType: format.LineCovered},
+				{UnitKey: "k1", FilePath: "a.go", LineNumber: 1, LineType: format.LineUncovered},
+			},
+			want: []UnitCoverageRecord{
+				{RepoRef: "r", UnitKey: "k1", FilePath: "a.go", ExecutableLines: []uint32{1}},
+				{RepoRef: "r", UnitKey: "k1", FilePath: "b.go", HitLines: []uint32{1}, ExecutableLines: []uint32{1}},
+				{RepoRef: "r", UnitKey: "k2", FilePath: "a.go", HitLines: []uint32{1}, ExecutableLines: []uint32{1}},
+			},
+		},
 		{name: "no lines", lines: nil, want: nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			coverage := NewCoverage()
-			paths := NewRepositoryPathResolver(RepositoryPathOptions{})
-			if err := coverage.Read(slices.Values(tt.lines), paths, NewExclusions(nil)); err != nil {
-				t.Fatalf("Read() error = %v", err)
+			coverage := format.NewCoverage()
+			paths := repopath.NewResolver(repopath.Options{})
+			if errs := coverage.Read(slices.Values(tt.lines), paths); len(errs) > 0 {
+				t.Fatalf("Read() errors = %v", errs)
 			}
-			assertUnitRecords(t, coverage.unitRecords("r"), tt.want)
+			assertUnitRecords(t, unitRecords(coverage, "r"), tt.want)
 		})
 	}
 }
@@ -134,7 +130,7 @@ func TestCoverageWriteLineBitmap_MergesRepeatedLines(t *testing.T) {
 	// Two LCOV sections for one file disagree on line 3.
 	report := "SF:example.com/pkg/file.go\nDA:3,1\nend_of_record\n" +
 		"SF:example.com/pkg/file.go\nDA:3,0\nend_of_record\n"
-	_, records := writeLines(t, FormatLCOV, report)
+	_, records := writeLines(t, format.FormatLCOV, report)
 	assertUnitRecords(t, records, []UnitCoverageRecord{{
 		RepoRef:         "repo-ref",
 		FilePath:        "example.com/pkg/file.go",
@@ -145,7 +141,7 @@ func TestCoverageWriteLineBitmap_MergesRepeatedLines(t *testing.T) {
 
 func TestCoverageWriteLineBitmap_PatchWithoutDiffBaseFails(t *testing.T) {
 	var buf bytes.Buffer
-	_, err := Write("repo-ref", FormatGo, strings.NewReader(goTwoLineReport), &buf, WithPatch(true))
+	_, err := Write("repo-ref", format.FormatGo, strings.NewReader(goTwoLineReport), &buf, WithPatch(true))
 	if err == nil || !strings.Contains(err.Error(), "patch coverage requires a diff base") {
 		t.Fatalf("Write() error = %v, want: patch coverage requires a diff base", err)
 	}
@@ -153,7 +149,7 @@ func TestCoverageWriteLineBitmap_PatchWithoutDiffBaseFails(t *testing.T) {
 
 func TestCoverageWriteLineBitmap_PatchKeepsFullRows(t *testing.T) {
 	changed := map[string]map[uint32]bool{"example.com/pkg/file.go": {4: true}}
-	result, records := writeLines(t, FormatGo, goTwoLineReport,
+	result, records := writeLines(t, format.FormatGo, goTwoLineReport,
 		WithPatch(true),
 		WithChangedLines(changed),
 		WithPathResolver(env.NewTree([]string{"example.com/pkg/file.go"})),
@@ -172,7 +168,7 @@ func TestCoverageWriteLineBitmap_PatchKeepsFullRows(t *testing.T) {
 
 func TestCoverageWriteLineBitmap_PatchFailsForUnresolvedPath(t *testing.T) {
 	var buf bytes.Buffer
-	_, err := Write("repo-ref", FormatGo, strings.NewReader(goTwoLineReport), &buf,
+	_, err := Write("repo-ref", format.FormatGo, strings.NewReader(goTwoLineReport), &buf,
 		WithPatch(true),
 		WithChangedLines(map[string]map[uint32]bool{}),
 		WithPathResolver(env.NewTree([]string{"different/file.go"})),
@@ -184,7 +180,7 @@ func TestCoverageWriteLineBitmap_PatchFailsForUnresolvedPath(t *testing.T) {
 
 func TestCoverageWrite_UsesParserPathRules(t *testing.T) {
 	report := tiReportOf([2]string{"calc.py", `{"line_numbers":[1],"covered_line_numbers":[1]}`})
-	_, records := writeLines(t, FormatTIRunner, report,
+	_, records := writeLines(t, format.FormatTIRunner, report,
 		WithPathResolver(env.NewTree([]string{"billing/src/calc.py"})))
 	if len(records) != 1 || records[0].FilePath != "billing/src/calc.py" {
 		t.Fatalf("records = %+v, want one row for billing/src/calc.py", records)
@@ -202,23 +198,23 @@ func TestCoverageWrite_WithChangedLines(t *testing.T) {
 	changed := map[string]map[uint32]bool{"example.com/pkg/file.go": {4: true}}
 	tests := []struct {
 		name string
-		opts []WriteOption
+		opts []Option
 		want map[string][]uint32
 	}{
 		{
 			name: "reports the given lines",
-			opts: []WriteOption{WithChangedLines(changed)},
+			opts: []Option{WithChangedLines(changed)},
 			want: map[string][]uint32{"example.com/pkg/file.go": {4}},
 		},
 		{
 			name: "empty map reports no lines",
-			opts: []WriteOption{WithChangedLines(map[string]map[uint32]bool{})},
+			opts: []Option{WithChangedLines(map[string]map[uint32]bool{})},
 			want: nil,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, _ := writeLines(t, FormatGo, goTwoLineReport, tt.opts...)
+			result, _ := writeLines(t, format.FormatGo, goTwoLineReport, tt.opts...)
 			if !reflect.DeepEqual(result.DiffByFile, tt.want) {
 				t.Errorf("DiffByFile = %v, want %v", result.DiffByFile, tt.want)
 			}
@@ -270,7 +266,7 @@ func BenchmarkWriteTIReport(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if _, err := Write("owner/repo", FormatTIRunner, bytes.NewReader(report), io.Discard); err != nil {
+		if _, err := Write("owner/repo", format.FormatTIRunner, bytes.NewReader(report), io.Discard); err != nil {
 			b.Fatal(err)
 		}
 	}

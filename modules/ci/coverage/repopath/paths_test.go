@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package format
+package repopath
 
 import "testing"
 
@@ -21,8 +21,8 @@ func TestCoverageRepoRelativePath(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := repoRelativePath(tt.in); got != tt.want {
-				t.Errorf("repoRelativePath(%q) = %q, want %q", tt.in, got, tt.want)
+			if got := Relative(tt.in); got != tt.want {
+				t.Errorf("Relative(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
 	}

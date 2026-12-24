@@ -9,6 +9,8 @@ import (
 	"iter"
 	"strconv"
 	"strings"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 // cloverParser decodes Clover XML coverage reports.
@@ -22,7 +24,7 @@ func newCloverParser() *cloverParser {
 
 func (p *cloverParser) Err() error { return p.err }
 
-func (p *cloverParser) PathRules() PathRules { return PathRules{} }
+func (p *cloverParser) PathRules() repopath.Rules { return repopath.Rules{} }
 
 type cloverXMLLine struct {
 	Num        string `xml:"num,attr"`

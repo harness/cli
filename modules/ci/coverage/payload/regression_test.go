@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package format
+package payload
 
 import (
 	"bytes"
@@ -18,11 +18,13 @@ import (
 	"github.com/parquet-go/parquet-go"
 
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
+	"github.com/harness/cli/v3/modules/ci/coverage/format"
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 // The regression set records what Write uploads today for each sample report.
 // Refactors must leave these snapshots unchanged unless a change is intended.
-// Regenerate with: go test ./modules/ci/coverage/format -run TestCoverageRegression -update
+// Regenerate with: go test ./modules/ci/coverage/payload -run TestCoverageRegression -update
 var updateRegression = flag.Bool("update", false, "rewrite testdata/regression golden files")
 
 const regressionDir = "testdata/regression"
@@ -59,15 +61,15 @@ var regressionSamples = []struct {
 	format string
 	file   string
 }{
-	{FormatGo, "go/basic.out"},
-	{FormatLCOV, "lcov/basic.info"},
-	{FormatLCOV, "lcov/unknown_path.info"},
-	{FormatCobertura, "cobertura/basic.xml"},
-	{FormatJacoco, "jacoco/basic.xml"},
-	{FormatJacoco, "jacoco/ambiguous.xml"},
-	{FormatClover, "clover/basic.xml"},
-	{FormatCoveralls, "coveralls/basic.json"},
-	{FormatTIRunner, "ti-runner/basic.json"},
+	{format.FormatGo, "go/basic.out"},
+	{format.FormatLCOV, "lcov/basic.info"},
+	{format.FormatLCOV, "lcov/unknown_path.info"},
+	{format.FormatCobertura, "cobertura/basic.xml"},
+	{format.FormatJacoco, "jacoco/basic.xml"},
+	{format.FormatJacoco, "jacoco/ambiguous.xml"},
+	{format.FormatClover, "clover/basic.xml"},
+	{format.FormatCoveralls, "coveralls/basic.json"},
+	{format.FormatTIRunner, "ti-runner/basic.json"},
 }
 
 var regressionModes = []struct {
@@ -131,7 +133,7 @@ func TestCoverageRegression(t *testing.T) {
 			}
 			got := make(map[string]regressionSnapshot, len(regressionModes))
 			for _, mode := range regressionModes {
-				opts := []WriteOption{
+				opts := []Option{
 					WithChangedLines(changed),
 					WithHintDirs(repo),
 					WithPathResolver(env.NewLazyTreeFromGit()),
@@ -144,10 +146,10 @@ func TestCoverageRegression(t *testing.T) {
 	}
 }
 
-func encodeRegressionSnapshot(t *testing.T, format string, report []byte, opts []WriteOption) regressionSnapshot {
+func encodeRegressionSnapshot(t *testing.T, reportFormat string, report []byte, opts []Option) regressionSnapshot {
 	t.Helper()
 	var buf bytes.Buffer
-	result, err := Write("owner/repo", format, bytes.NewReader(report), &buf, opts...)
+	result, err := Write("owner/repo", reportFormat, bytes.NewReader(report), &buf, opts...)
 	snapshot := regressionSnapshot{Paths: regressionPathsOf(result.Paths)}
 	if err != nil {
 		snapshot.Error = err.Error()
@@ -257,14 +259,14 @@ func regressionSource(changed []int) string {
 	return b.String()
 }
 
-func regressionPathsOf(p PathResolution) regressionPaths {
+func regressionPathsOf(p repopath.Resolution) regressionPaths {
 	return regressionPaths{
-		Exact:    p.stats.exact,
-		Suffix:   p.stats.suffix,
-		NotFound: p.stats.notFound,
-		Basename: p.stats.basename,
-		Dropped:  p.stats.dropped,
-		Examples: p.stats.examples,
+		Exact:    p.Exact,
+		Suffix:   p.Suffix,
+		NotFound: p.NotFound,
+		Basename: p.Basename,
+		Dropped:  p.Dropped,
+		Examples: p.Examples,
 	}
 }
 

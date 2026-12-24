@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"io"
 	"iter"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 // coverallsParser decodes the Coveralls JSON report format.
@@ -20,7 +22,7 @@ func newCoverallsParser() *coverallsParser {
 
 func (p *coverallsParser) Err() error { return p.err }
 
-func (p *coverallsParser) PathRules() PathRules { return PathRules{} }
+func (p *coverallsParser) PathRules() repopath.Rules { return repopath.Rules{} }
 
 type coverallsJSONSourceFile struct {
 	Name     string          `json:"name"`

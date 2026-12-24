@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package format
+package payload
 
 import (
 	"bytes"
@@ -16,6 +16,8 @@ import (
 	"github.com/parquet-go/parquet-go"
 
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
+	"github.com/harness/cli/v3/modules/ci/coverage/format"
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 const tiBitmapReportJSON = `{
@@ -34,10 +36,10 @@ const tiBitmapReportJSON = `{
   "skipped_coverage_keys": ["key-b"]
 }`
 
-func writeTI(t *testing.T, report string, opts ...WriteOption) (EncodeResult, []UnitCoverageRecord, error) {
+func writeTI(t *testing.T, report string, opts ...Option) (Result, []UnitCoverageRecord, error) {
 	t.Helper()
 	var buf bytes.Buffer
-	enc, err := Write("owner/repo", FormatTIRunner, strings.NewReader(report), &buf, opts...)
+	enc, err := Write("owner/repo", format.FormatTIRunner, strings.NewReader(report), &buf, opts...)
 	if err != nil {
 		return enc, nil, err
 	}
@@ -46,6 +48,15 @@ func writeTI(t *testing.T, report string, opts ...WriteOption) (EncodeResult, []
 		t.Fatalf("output is not a valid parquet-bitmap stream: %v", readErr)
 	}
 	return enc, records, nil
+}
+
+func tiReportOf(files ...[2]string) string {
+	var tests []string
+	for i, f := range files {
+		tests = append(tests, `{"test":"t`+string(rune('a'+i))+`","coverage_key":"key-1","coverage":{"files":{"`+
+			f[0]+`":`+f[1]+`}}}`)
+	}
+	return `{"tests":[` + strings.Join(tests, ",") + `]}`
 }
 
 func TestCoverageWriteTIRunner(t *testing.T) {
@@ -158,6 +169,21 @@ func TestCoverageWriteTIRunner_AllSkipped(t *testing.T) {
 	}
 }
 
+// The empty row keeps key-1 out of the skipped keys: the test ran.
+func TestCoverageWriteTIRunner_FileWithNoLines(t *testing.T) {
+	report := `{"tests":[{"test":"t","coverage_key":"key-1","coverage":{"files":{
+		"src/a.py":{"line_numbers":[],"covered_line_numbers":[]}}}}],
+		"skipped_coverage_keys":["key-1","key-2"]}`
+	enc, records, err := writeTI(t, report)
+	if err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	assertUnitRecords(t, records, []UnitCoverageRecord{{RepoRef: "owner/repo", UnitKey: "key-1", FilePath: "src/a.py"}})
+	if !slices.Equal(enc.SkippedKeys, []string{"key-2"}) {
+		t.Errorf("skipped keys = %v, want [key-2]", enc.SkippedKeys)
+	}
+}
+
 func TestCoverageWriteTIRunner_InvalidJSON(t *testing.T) {
 	if _, _, err := writeTI(t, `{"tests":`); err == nil {
 		t.Error("want an error on a truncated TI report")
@@ -190,27 +216,6 @@ func TestCoverageBuildDiffByFile(t *testing.T) {
 	}
 }
 
-func TestCoverageRead_DropsExcludedPaths(t *testing.T) {
-	lines := []LineRecord{
-		{FilePath: "vendor/generated.go", LineNumber: 1, LineType: LineCovered},
-		{FilePath: "src/calculator.go", LineNumber: 1, LineType: LineCovered},
-	}
-	patterns, err := compileExcludePatterns([]string{"vendor/**"})
-	if err != nil {
-		t.Fatalf("compileExcludePatterns: %v", err)
-	}
-
-	coverage := NewCoverage()
-	paths := NewRepositoryPathResolver(RepositoryPathOptions{})
-	if err := coverage.Read(slices.Values(lines), paths, NewExclusions(patterns)); err != nil {
-		t.Fatalf("Read() error = %v", err)
-	}
-	got := coverage.Files()
-	if len(got) != 1 || got["src/calculator.go"] == nil {
-		t.Fatalf("files = %v, want only src/calculator.go", got)
-	}
-}
-
 func readUnitCoverageRecords(r io.ReaderAt) ([]UnitCoverageRecord, error) {
 	reader := parquet.NewGenericReader[UnitCoverageRecord](r)
 	defer func() { _ = reader.Close() }()
@@ -235,7 +240,7 @@ func readUnitCoverageRecords(r io.ReaderAt) ([]UnitCoverageRecord, error) {
 func TestCoverageWriteTIRunner_ReportsPathResolution(t *testing.T) {
 	report := tiReportOf([2]string{"src/calc.py", `{"line_numbers":[1],"covered_line_numbers":[1]}`})
 	var buf bytes.Buffer
-	res, err := Write("owner/repo", FormatTIRunner, strings.NewReader(report), &buf,
+	res, err := Write("owner/repo", format.FormatTIRunner, strings.NewReader(report), &buf,
 		WithPathResolver(env.NewTree([]string{"billing/src/calc.py"})))
 	if err != nil {
 		t.Fatalf("Write: %v", err)
@@ -247,7 +252,7 @@ func TestCoverageWriteTIRunner_ReportsPathResolution(t *testing.T) {
 	if len(records) != 1 || records[0].FilePath != "billing/src/calc.py" {
 		t.Fatalf("records = %+v", records)
 	}
-	if reflect.DeepEqual(res.Paths, PathResolution{}) {
-		t.Error("EncodeResult.Paths is empty; the upload log would show no path resolution")
+	if reflect.DeepEqual(res.Paths, repopath.Resolution{}) {
+		t.Error("Result.Paths is empty; the upload log would show no path resolution")
 	}
 }

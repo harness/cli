@@ -3,7 +3,11 @@
 
 package format
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
+)
 
 // LineType orders uncovered < partial < covered so merging two
 // records for the same line can take the max.
@@ -27,7 +31,7 @@ type LineRecord struct {
 	FileOnly bool
 	// PathHint is what the parser knows about the file's repository path.
 	// Not every parser sets it.
-	PathHint PathHint
+	PathHint repopath.Hint
 }
 
 // parseLineNumber reads a 1-based line number. ok is false when s is not a
@@ -38,17 +42,4 @@ func parseLineNumber(s string) (n uint32, ok bool) {
 		return 0, false
 	}
 	return uint32(v), true
-}
-
-// UnitCoverageRecord is one row of coverage for one source file: per test
-// for TI runner reports, with the test's coverage key as UnitKey, and per file
-// with an empty UnitKey for every other format. It is the schema of the
-// parquet-bitmap wire format and must match the coverage service.
-type UnitCoverageRecord struct {
-	RepoRef         string   `parquet:"repo_ref,dict"`
-	UnitKey         string   `parquet:"unit_key,dict"`
-	FilePath        string   `parquet:"file_path,dict"`
-	HitLines        []uint32 `parquet:"hit_lines,list"`
-	PartialLines    []uint32 `parquet:"partial_lines,list"`
-	ExecutableLines []uint32 `parquet:"executable_lines,list"`
 }

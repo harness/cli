@@ -4,12 +4,15 @@
 package format
 
 import (
+	"cmp"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 // tiReportJSON is the document shape TI produces, as agreed with the TI team.
@@ -42,20 +45,29 @@ const tiReportJSON = `{
   ]
 }`
 
-// readTIReport folds report the way Write does. tree may be nil.
-func readTIReport(t *testing.T, report string, tree *env.Tree) ([]UnitCoverageRecord, []string, error) {
+// Short names for the line maps the tests expect.
+const (
+	hit  = LineCovered
+	miss = LineUncovered
+)
+
+// readTIReport folds report and returns its unit files sorted by (unit, path). tree may be nil.
+func readTIReport(t *testing.T, report string, tree *env.Tree) ([]FileLines, []string, error) {
 	t.Helper()
 	p := newTIParser()
 	coverage := NewCoverage()
-	paths := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, PathRules: p.PathRules()})
-	parseErr, pathErr := coverage.ReadReport(p, strings.NewReader(report), paths, NewExclusions(nil))
+	paths := repopath.NewResolver(repopath.Options{Tree: tree, Rules: p.PathRules()})
+	pathErrs, parseErr := coverage.ReadReport(p, strings.NewReader(report), paths)
 	if parseErr != nil {
 		return nil, nil, parseErr
 	}
-	if pathErr != nil {
-		t.Fatalf("Read() error = %v, want nil", pathErr)
+	if len(pathErrs) > 0 {
+		t.Fatalf("Read() errors = %v, want none", pathErrs)
 	}
-	return coverage.unitRecords("owner/repo"), p.SkippedCoverageKeys(), nil
+	files := slices.SortedFunc(coverage.All(), func(a, b FileLines) int {
+		return cmp.Or(cmp.Compare(a.Unit, b.Unit), cmp.Compare(a.Path, b.Path))
+	})
+	return files, p.SkippedCoverageKeys(), nil
 }
 
 func TestCoverageTIParser(t *testing.T) {
@@ -70,17 +82,16 @@ func TestCoverageTIParser(t *testing.T) {
 		t.Errorf("skipped keys = %v, want none", skipped)
 	}
 
-	// Records are sorted by (unit key, file path), so ordering is deterministic.
-	if got := records[0].UnitKey; got != "88ed7f9a2c0fc0d91da595d433a970d42adb275c" {
+	if got := records[0].Unit; got != "88ed7f9a2c0fc0d91da595d433a970d42adb275c" {
 		t.Errorf("first unit key = %q", got)
 	}
 
-	want := UnitCoverageRecord{
-		RepoRef:         "owner/repo",
-		UnitKey:         "a6d49e94f218bd485917bcba54fa47ce41ffb72a",
-		FilePath:        "pytest-plugin/examples/per_test_coverage/src/calculator.py",
-		HitLines:        []uint32{2, 6, 10, 14, 16},
-		ExecutableLines: []uint32{1, 2, 5, 6, 9, 10, 13, 14, 15, 16},
+	want := FileLines{
+		Unit: "a6d49e94f218bd485917bcba54fa47ce41ffb72a",
+		Path: "pytest-plugin/examples/per_test_coverage/src/calculator.py",
+		Lines: map[uint32]LineType{
+			1: miss, 2: hit, 5: miss, 6: hit, 9: miss, 10: hit, 13: miss, 14: hit, 15: miss, 16: hit,
+		},
 	}
 	if got := records[1]; !reflect.DeepEqual(got, want) {
 		t.Errorf("calculator record = %+v, want %+v", got, want)
@@ -172,34 +183,32 @@ func TestCoverageTIParser_MultipleFilesPerTest(t *testing.T) {
 	if len(records) != 2 {
 		t.Fatalf("records = %d, want 2", len(records))
 	}
-	if records[0].FilePath != "src/a.py" || records[1].FilePath != "src/b.py" {
-		t.Errorf("paths = %q, %q; want sorted a.py, b.py", records[0].FilePath, records[1].FilePath)
+	if records[0].Path != "src/a.py" || records[1].Path != "src/b.py" {
+		t.Errorf("paths = %q, %q; want sorted a.py, b.py", records[0].Path, records[1].Path)
 	}
 }
 
 func TestCoverageTIParser_FoldsLines(t *testing.T) {
 	tests := []struct {
-		name           string
-		files          [][2]string
-		wantHit        []uint32
-		wantExecutable []uint32
+		name  string
+		files [][2]string
+		want  map[uint32]LineType
 	}{
 		{
-			// The same (key, file) can appear twice, e.g. after a retry.
+			// The same (key, file) can appear twice, e.g. after a retry. A unit
+			// keeps a line's best type, so a retry never makes a line partial.
 			name: "duplicate unit file is merged",
 			files: [][2]string{
 				{"src/a.py", `{"line_numbers":[1,2,3],"covered_line_numbers":[1]}`},
 				{"src/a.py", `{"line_numbers":[1,2,3,4],"covered_line_numbers":[3]}`},
 			},
-			wantHit:        []uint32{1, 3},
-			wantExecutable: []uint32{1, 2, 3, 4},
+			want: map[uint32]LineType{1: hit, 2: miss, 3: hit, 4: miss},
 		},
 		{
 			// Line 7 is reported as hit but missing from line_numbers.
-			name:           "covered lines are always executable",
-			files:          [][2]string{{"src/a.py", `{"line_numbers":[1,2],"covered_line_numbers":[2,7]}`}},
-			wantHit:        []uint32{2, 7},
-			wantExecutable: []uint32{1, 2, 7},
+			name:  "covered lines are always kept",
+			files: [][2]string{{"src/a.py", `{"line_numbers":[1,2],"covered_line_numbers":[2,7]}`}},
+			want:  map[uint32]LineType{1: miss, 2: hit, 7: hit},
 		},
 	}
 	for _, tc := range tests {
@@ -211,14 +220,8 @@ func TestCoverageTIParser_FoldsLines(t *testing.T) {
 			if len(records) != 1 {
 				t.Fatalf("records = %+v, want 1", records)
 			}
-			if !reflect.DeepEqual(records[0].HitLines, tc.wantHit) {
-				t.Errorf("hit lines = %v, want %v", records[0].HitLines, tc.wantHit)
-			}
-			if records[0].PartialLines != nil {
-				t.Errorf("partial lines = %v, want none", records[0].PartialLines)
-			}
-			if !reflect.DeepEqual(records[0].ExecutableLines, tc.wantExecutable) {
-				t.Errorf("executable lines = %v, want %v", records[0].ExecutableLines, tc.wantExecutable)
+			if !reflect.DeepEqual(records[0].Lines, tc.want) {
+				t.Errorf("lines = %v, want %v", records[0].Lines, tc.want)
 			}
 		})
 	}
@@ -253,13 +256,12 @@ func TestCoverageTIParser_FileWithNoLines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readTIReport: %v", err)
 	}
-	// The empty row keeps key-1 out of the skipped keys: the test ran.
-	want := []UnitCoverageRecord{{RepoRef: "owner/repo", UnitKey: "key-1", FilePath: "src/a.py"}}
+	want := []FileLines{{Unit: "key-1", Path: "src/a.py", Lines: map[uint32]LineType{}}}
 	if !reflect.DeepEqual(records, want) {
 		t.Fatalf("records = %+v, want %+v", records, want)
 	}
-	if got := reconcileSkippedKeys(distinctUnitKeys(records), skipped); !reflect.DeepEqual(got, []string{"key-2"}) {
-		t.Errorf("skipped keys = %v, want [key-2]", got)
+	if !reflect.DeepEqual(skipped, []string{"key-1", "key-2"}) {
+		t.Errorf("skipped keys = %v, want the report's [key-1 key-2]", skipped)
 	}
 }
 
@@ -290,7 +292,7 @@ func TestCoverageTIParser_ResolvesPaths(t *testing.T) {
 			if err != nil {
 				t.Fatalf("readTIReport: %v", err)
 			}
-			if len(records) != 1 || records[0].FilePath != tc.want {
+			if len(records) != 1 || records[0].Path != tc.want {
 				t.Fatalf("records = %+v, want one record at %q", records, tc.want)
 			}
 		})
@@ -309,7 +311,7 @@ func TestCoverageTIParser_MergesPathsThatResolveTogether(t *testing.T) {
 	if len(records) != 1 {
 		t.Fatalf("records = %+v, want the two spellings merged into one", records)
 	}
-	if got, want := records[0].HitLines, []uint32{1, 2}; !reflect.DeepEqual(got, want) {
-		t.Errorf("hit lines = %v, want %v", got, want)
+	if got, want := records[0].Lines, map[uint32]LineType{1: hit, 2: hit}; !reflect.DeepEqual(got, want) {
+		t.Errorf("lines = %v, want %v", got, want)
 	}
 }

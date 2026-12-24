@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package format
+package repopath
 
 import (
 	"strings"
@@ -11,7 +11,7 @@ import (
 )
 
 func TestPathResolutionSummary_ImperfectMatchesAreOneLine(t *testing.T) {
-	paths := NewRepositoryPathResolver(RepositoryPathOptions{Tree: env.NewTree([]string{
+	paths := NewResolver(Options{Tree: env.NewTree([]string{
 		"moda/temp.go",
 		"ti-service/pkg/bar/service.go",
 	})})
@@ -21,12 +21,12 @@ func TestPathResolutionSummary_ImperfectMatchesAreOneLine(t *testing.T) {
 		"missing.go":          "missing.go",
 		"also/missing/foo.go": "also/missing/foo.go",
 	} {
-		if got, err := paths.Resolve(raw); err != nil || got != want {
+		if got, err := paths.resolve(raw); err != nil || got != want {
 			t.Fatalf("Resolve(%q) = %q, %v; want %q", raw, got, err, want)
 		}
 	}
 
-	msg, quiet := paths.PathResolution().summary("cover.out", "ext-1", true)
+	msg, quiet := paths.Resolution().summary("cover.out", "ext-1", true)
 	if quiet {
 		t.Fatal("imperfect matches must be logged above debug")
 	}
@@ -45,16 +45,16 @@ func TestPathResolutionSummary_ImperfectMatchesAreOneLine(t *testing.T) {
 }
 
 func TestPathResolutionSummary_DroppedAndFailedOmitReassurance(t *testing.T) {
-	paths := NewRepositoryPathResolver(RepositoryPathOptions{Tree: env.NewTree([]string{
+	paths := NewResolver(Options{Tree: env.NewTree([]string{
 		"moda/temp.go",
 		"modb/temp.go",
 	})})
 	for _, raw := range []string{"temp.go", "../secret.go"} {
-		if got, err := paths.Resolve(raw); err != nil || got != "" {
+		if got, err := paths.resolve(raw); err != nil || got != "" {
 			t.Fatalf("Resolve(%q) = %q, %v; want dropped", raw, got, err)
 		}
 	}
-	msg, quiet := paths.PathResolution().summary("", "", true)
+	msg, quiet := paths.Resolution().summary("", "", true)
 	if quiet || !strings.Contains(msg, "2 were dropped") {
 		t.Fatalf("summary = %q (quiet=%v), want it to report 2 dropped", msg, quiet)
 	}
@@ -62,25 +62,25 @@ func TestPathResolutionSummary_DroppedAndFailedOmitReassurance(t *testing.T) {
 		t.Errorf("a report that dropped files must not be reassured: %q", msg)
 	}
 
-	missing := NewRepositoryPathResolver(RepositoryPathOptions{Tree: env.NewTree([]string{"moda/temp.go"})})
-	if _, err := missing.Resolve("missing.go"); err != nil {
+	missing := NewResolver(Options{Tree: env.NewTree([]string{"moda/temp.go"})})
+	if _, err := missing.resolve("missing.go"); err != nil {
 		t.Fatal(err)
 	}
-	msg, _ = missing.PathResolution().summary("cover.out", "ext-1", false)
+	msg, _ = missing.Resolution().summary("cover.out", "ext-1", false)
 	if strings.Contains(msg, "was not stopped") {
 		t.Errorf("a failed report must not be reassured: %q", msg)
 	}
 }
 
 func TestPathResolutionSummary_ExactOnlyStaysQuiet(t *testing.T) {
-	paths := NewRepositoryPathResolver(RepositoryPathOptions{Tree: env.NewTree([]string{"moda/temp.go"})})
-	if _, err := paths.Resolve("moda/temp.go"); err != nil {
+	paths := NewResolver(Options{Tree: env.NewTree([]string{"moda/temp.go"})})
+	if _, err := paths.resolve("moda/temp.go"); err != nil {
 		t.Fatal(err)
 	}
-	if _, quiet := paths.PathResolution().summary("", "", true); !quiet {
+	if _, quiet := paths.Resolution().summary("", "", true); !quiet {
 		t.Error("an all-exact report must log at debug only")
 	}
-	if msg, _ := NewRepositoryPathResolver(RepositoryPathOptions{}).PathResolution().summary("", "", true); msg != "" {
+	if msg, _ := NewResolver(Options{}).Resolution().summary("", "", true); msg != "" {
 		t.Errorf("a report with no paths must log nothing, got %q", msg)
 	}
 }

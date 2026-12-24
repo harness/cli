@@ -16,7 +16,7 @@ import (
 	covclient "github.com/harness/cli/v3/modules/ci/coverage/client"
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
 	covfile "github.com/harness/cli/v3/modules/ci/coverage/file"
-	"github.com/harness/cli/v3/modules/ci/coverage/format"
+	"github.com/harness/cli/v3/modules/ci/coverage/payload"
 	"github.com/harness/cli/v3/pkg/cmdctx"
 	"github.com/harness/cli/v3/pkg/hlog"
 )
@@ -151,31 +151,31 @@ func buildReport(
 	gitState uploadGitState,
 	pathResolver *env.Tree,
 	params *uploadParams,
-) ([]byte, format.EncodeResult, error) {
+) ([]byte, payload.Result, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {
-		return nil, format.EncodeResult{}, fmt.Errorf("failed to open coverage file: %w", err)
+		return nil, payload.Result{}, fmt.Errorf("failed to open coverage file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 
 	buf := new(bytes.Buffer)
 
-	var writeOpts []format.WriteOption
+	var writeOpts []payload.Option
 	if gitState.hasDiff {
-		writeOpts = append(writeOpts, format.WithChangedLines(gitState.changedLines))
+		writeOpts = append(writeOpts, payload.WithChangedLines(gitState.changedLines))
 	}
 
-	writeOpts = append(writeOpts, format.WithHintDirs(filepath.Dir(file.Path)))
-	writeOpts = append(writeOpts, format.WithPathResolver(pathResolver))
+	writeOpts = append(writeOpts, payload.WithHintDirs(filepath.Dir(file.Path)))
+	writeOpts = append(writeOpts, payload.WithPathResolver(pathResolver))
 
 	if params.patch {
-		writeOpts = append(writeOpts, format.WithPatch(true))
+		writeOpts = append(writeOpts, payload.WithPatch(true))
 	}
 
-	enc, err := format.Write(repoRef, file.Format, f, buf, writeOpts...)
+	enc, err := payload.Write(repoRef, file.Format, f, buf, writeOpts...)
 	if err != nil {
 		enc.Paths.Log(file.Path, "", false)
-		return nil, format.EncodeResult{}, fmt.Errorf("failed to parse coverage file: %w", err)
+		return nil, payload.Result{}, fmt.Errorf("failed to parse coverage file: %w", err)
 	}
 
 	return buf.Bytes(), enc, nil
@@ -185,7 +185,7 @@ func buildReport(
 // report, PUTs the bytes there, then marks the report complete. The storage
 // PUT carries no Harness auth header: the presigned URL embeds its own.
 func uploadCoverageReport(
-	ctx *cmdctx.Ctx, params *uploadParams, mergeBaseSHA string, reportData []byte, enc format.EncodeResult,
+	ctx *cmdctx.Ctx, params *uploadParams, mergeBaseSHA string, reportData []byte, enc payload.Result,
 	sourcePath string,
 ) (err error) {
 	var externalID string
@@ -221,7 +221,7 @@ func uploadCoverageReport(
 	return nil
 }
 
-func newSignURLRequest(params *uploadParams, mergeBaseSHA string, enc format.EncodeResult) covclient.SignURLRequest {
+func newSignURLRequest(params *uploadParams, mergeBaseSHA string, enc payload.Result) covclient.SignURLRequest {
 	return covclient.SignURLRequest{
 		TargetScope:   uploadTargetScope(params),
 		Provider:      params.provider,

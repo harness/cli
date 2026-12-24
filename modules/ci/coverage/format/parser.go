@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"iter"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 // Parser reads one report; use a new Parser for each. Parse returns only setup
@@ -15,13 +17,7 @@ import (
 type Parser interface {
 	Parse(reader io.Reader) (iter.Seq[LineRecord], error)
 	Err() error
-	PathRules() PathRules
-}
-
-// skippedKeyReporter is implemented by parsers whose report lists coverage keys
-// it skipped; SkippedCoverageKeys is valid once Parse returns.
-type skippedKeyReporter interface {
-	SkippedCoverageKeys() []string
+	PathRules() repopath.Rules
 }
 
 const (

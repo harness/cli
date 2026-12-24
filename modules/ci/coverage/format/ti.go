@@ -11,6 +11,8 @@ import (
 	"iter"
 	"maps"
 	"slices"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 var errMissingCoverageKey = errors.New("test entry has no coverage_key")
@@ -68,7 +70,7 @@ func (p *tiParser) Err() error { return p.err }
 func (p *tiParser) SkippedCoverageKeys() []string { return p.skippedKeys }
 
 // PathRules accepts a basename match: TI agents report bare file names.
-func (p *tiParser) PathRules() PathRules { return PathRules{AllowBasenameMatch: true} }
+func (p *tiParser) PathRules() repopath.Rules { return repopath.Rules{AllowBasenameMatch: true} }
 
 func (p *tiParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	p.err, p.skippedKeys = nil, nil

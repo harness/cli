@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package format
+package repopath
 
 import (
 	"os"
@@ -11,14 +11,14 @@ import (
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
 )
 
-func TestCoverageRepositoryPathResolver_AmbiguousDroppedInFullFailsInPatch(t *testing.T) {
+func TestCoverageResolver_AmbiguousDroppedInFullFailsInPatch(t *testing.T) {
 	tree := env.NewTree([]string{
 		"a/com/example/Foo.java",
 		"b/com/example/Foo.java",
 	})
 
-	full := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree})
-	choice, err := full.Resolve("com/example/Foo.java")
+	full := NewResolver(Options{Tree: tree})
+	choice, err := full.resolve("com/example/Foo.java")
 	if err != nil {
 		t.Fatalf("full mode error = %v, want nil (ambiguous files are dropped, not failed)", err)
 	}
@@ -26,17 +26,17 @@ func TestCoverageRepositoryPathResolver_AmbiguousDroppedInFullFailsInPatch(t *te
 		t.Fatalf("full mode choice = %q, want \"\" (dropped)", choice)
 	}
 
-	patch := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, Patch: true})
-	if _, err := patch.Resolve("com/example/Foo.java"); err == nil {
+	patch := NewResolver(Options{Tree: tree, Patch: true})
+	if _, err := patch.resolve("com/example/Foo.java"); err == nil {
 		t.Fatal("patch mode error = nil, want error for an ambiguous match")
 	}
 }
 
-func TestCoverageRepositoryPathResolver_BasenameOnlyUniqueMatchRefused(t *testing.T) {
+func TestCoverageResolver_BasenameOnlyUniqueMatchRefused(t *testing.T) {
 	tree := env.NewTree([]string{"pkg/bar.go"})
 
-	full := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree})
-	choice, err := full.Resolve("bar.go")
+	full := NewResolver(Options{Tree: tree})
+	choice, err := full.resolve("bar.go")
 	if err != nil {
 		t.Fatalf("full mode error = %v", err)
 	}
@@ -44,24 +44,24 @@ func TestCoverageRepositoryPathResolver_BasenameOnlyUniqueMatchRefused(t *testin
 		t.Fatalf("full mode choice = %q, want the stored bare name %q (basename-only match refused)", choice, "bar.go")
 	}
 
-	patch := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, Patch: true})
-	if _, err := patch.Resolve("bar.go"); err == nil {
+	patch := NewResolver(Options{Tree: tree, Patch: true})
+	if _, err := patch.resolve("bar.go"); err == nil {
 		t.Fatal("patch mode error = nil, want error for a basename-only match")
 	}
 }
 
-func TestCoverageRepositoryPathResolver_TIAcceptsBasenameOnlyMatch(t *testing.T) {
+func TestCoverageResolver_TIAcceptsBasenameOnlyMatch(t *testing.T) {
 	tree := env.NewTree([]string{"app/calc.go"})
 	for _, patch := range []bool{false, true} {
-		paths := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree, PathRules: PathRules{AllowBasenameMatch: true}, Patch: patch})
-		got, err := paths.Resolve("calc.go")
+		paths := NewResolver(Options{Tree: tree, Rules: Rules{AllowBasenameMatch: true}, Patch: patch})
+		got, err := paths.resolve("calc.go")
 		if err != nil || got != "app/calc.go" {
 			t.Errorf("patch=%v: Resolve() = %q, %v, want %q", patch, got, err, "app/calc.go")
 		}
 	}
 }
 
-func TestCoverageRepositoryPathResolver_StopOnManifestMiss(t *testing.T) {
+func TestCoverageResolver_StopOnManifestMiss(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -77,13 +77,13 @@ func TestCoverageRepositoryPathResolver_StopOnManifestMiss(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			paths := NewRepositoryPathResolver(RepositoryPathOptions{
-				Tree:      tree,
-				GitRoot:   root,
-				HintDirs:  []string{filepath.Join(root, "svc")},
-				PathRules: PathRules{StopOnManifestMiss: tt.stop},
+			paths := NewResolver(Options{
+				Tree:     tree,
+				GitRoot:  root,
+				HintDirs: []string{filepath.Join(root, "svc")},
+				Rules:    Rules{StopOnManifestMiss: tt.stop},
 			})
-			got, err := paths.Resolve("pkg/foo.go")
+			got, err := paths.resolve("pkg/foo.go")
 			if err != nil || got != tt.want {
 				t.Errorf("Resolve() = %q, %v, want %q", got, err, tt.want)
 			}
@@ -91,13 +91,13 @@ func TestCoverageRepositoryPathResolver_StopOnManifestMiss(t *testing.T) {
 	}
 }
 
-func TestCoverageRepositoryPathResolver_SelectCandidates(t *testing.T) {
+func TestCoverageResolver_SelectCandidates(t *testing.T) {
 	roots := []string{"", "src/main/java", "src/test/java"}
 	tests := []struct {
 		name     string
 		tracked  []string
 		raw      string
-		hint     PathHint
+		hint     Hint
 		patch    bool
 		wantPath string // "" when the file is skipped
 		wantErr  bool
@@ -106,34 +106,34 @@ func TestCoverageRepositoryPathResolver_SelectCandidates(t *testing.T) {
 			name:     "cobertura first tracked source wins",
 			tracked:  []string{"first/pkg/Foo.cs", "second/pkg/Foo.cs"},
 			raw:      "Foo.cs",
-			hint:     PathHint{Candidates: []string{"first/pkg/Foo.cs", "second/pkg/Foo.cs"}},
+			hint:     Hint{Candidates: []string{"first/pkg/Foo.cs", "second/pkg/Foo.cs"}},
 			wantPath: "first/pkg/Foo.cs",
 		},
 		{
 			name:     "jacoco qualified exact match wins",
 			tracked:  []string{"moduleA/src/main/java/com/example/Foo.java", "moduleB/src/main/java/com/example/Foo.java"},
 			raw:      "com/example/Foo.java",
-			hint:     PathHint{Module: "moduleA", SourceRoots: roots},
+			hint:     Hint{Module: "moduleA", SourceRoots: roots},
 			wantPath: "moduleA/src/main/java/com/example/Foo.java",
 		},
 		{
 			name:    "jacoco ambiguous source root is skipped in full mode",
 			tracked: []string{"moduleA/src/main/java/com/example/Foo.java", "moduleB/src/main/java/com/example/Foo.java"},
 			raw:     "com/example/Foo.java",
-			hint:    PathHint{SourceRoots: roots},
+			hint:    Hint{SourceRoots: roots},
 		},
 		{
 			name:    "jacoco ambiguous source root fails patch",
 			tracked: []string{"moduleA/src/main/java/com/example/Foo.java", "moduleB/src/main/java/com/example/Foo.java"},
 			raw:     "com/example/Foo.java",
-			hint:    PathHint{SourceRoots: roots},
+			hint:    Hint{SourceRoots: roots},
 			patch:   true,
 			wantErr: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resolver := NewRepositoryPathResolver(RepositoryPathOptions{
+			resolver := NewResolver(Options{
 				Tree:  env.NewTree(tt.tracked),
 				Patch: tt.patch,
 			})
@@ -151,11 +151,11 @@ func TestCoverageRepositoryPathResolver_SelectCandidates(t *testing.T) {
 	}
 }
 
-func TestCoverageRepositoryPathResolver_CoberturaSourceCandidatesTryInOrder(t *testing.T) {
+func TestCoverageResolver_CoberturaSourceCandidatesTryInOrder(t *testing.T) {
 	tree := env.NewTree([]string{"src/main/pkg/Foo.cs"})
-	resolver := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree})
+	resolver := NewResolver(Options{Tree: tree})
 
-	choice, err := resolver.Select("Foo.cs", PathHint{Candidates: []string{"other/pkg/Foo.cs", "src/main/pkg/Foo.cs"}})
+	choice, err := resolver.Select("Foo.cs", Hint{Candidates: []string{"other/pkg/Foo.cs", "src/main/pkg/Foo.cs"}})
 	if err != nil {
 		t.Fatalf("Select() error = %v", err)
 	}
@@ -164,16 +164,16 @@ func TestCoverageRepositoryPathResolver_CoberturaSourceCandidatesTryInOrder(t *t
 	}
 }
 
-func TestCoverageRepositoryPathResolver_ProductionSourceRootWinsOverTestRoot(t *testing.T) {
+func TestCoverageResolver_ProductionSourceRootWinsOverTestRoot(t *testing.T) {
 	// The production root is listed before the test root, and matchSourceRoot
 	// stops at the first unique match, so it must never fall through to the test root.
 	tree := env.NewTree([]string{
 		"moduleA/src/main/java/com/example/Foo.java",
 		"moduleA/src/test/java/com/example/Foo.java",
 	})
-	resolver := NewRepositoryPathResolver(RepositoryPathOptions{Tree: tree})
+	resolver := NewResolver(Options{Tree: tree})
 
-	choice, err := resolver.Select("com/example/Foo.java", PathHint{SourceRoots: []string{"", "src/main/java", "src/test/java"}})
+	choice, err := resolver.Select("com/example/Foo.java", Hint{SourceRoots: []string{"", "src/main/java", "src/test/java"}})
 	if err != nil {
 		t.Fatalf("Select() error = %v", err)
 	}
@@ -182,10 +182,10 @@ func TestCoverageRepositoryPathResolver_ProductionSourceRootWinsOverTestRoot(t *
 	}
 }
 
-func TestCoverageRepositoryPathResolver_ManifestPrefixRejectsParentTraversal(t *testing.T) {
+func TestCoverageResolver_ManifestPrefixRejectsParentTraversal(t *testing.T) {
 	tree := env.NewTree([]string{"pkg.json", "sub/pkg/foo.js"})
-	resolver := &RepositoryPathResolver{
-		opts:         RepositoryPathOptions{Tree: tree},
+	resolver := &Resolver{
+		opts:         Options{Tree: tree},
 		choices:      make(map[string]cachedChoice),
 		manifestRels: []string{"../escape"},
 	}
@@ -194,7 +194,7 @@ func TestCoverageRepositoryPathResolver_ManifestPrefixRejectsParentTraversal(t *
 	}
 }
 
-func TestCoverageRepositoryPathResolver_GoModuleResolvesImportPath(t *testing.T) {
+func TestCoverageResolver_GoModuleResolvesImportPath(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/app\n\ngo 1.22\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -207,17 +207,27 @@ func TestCoverageRepositoryPathResolver_GoModuleResolvesImportPath(t *testing.T)
 	}
 
 	tree := env.NewTree([]string{"go.mod", "pkg/foo/bar.go"})
-	resolver := NewRepositoryPathResolver(RepositoryPathOptions{
-		Tree:      tree,
-		GitRoot:   root,
-		PathRules: PathRules{StopOnManifestMiss: true},
+	resolver := NewResolver(Options{
+		Tree:    tree,
+		GitRoot: root,
+		Rules:   Rules{StopOnManifestMiss: true},
 	})
 
-	choice, err := resolver.Resolve("example.com/app/pkg/foo/bar.go")
+	choice, err := resolver.resolve("example.com/app/pkg/foo/bar.go")
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
 	if choice != "pkg/foo/bar.go" {
 		t.Fatalf("choice = %q, want pkg/foo/bar.go (import path resolved via go.mod module name)", choice)
 	}
+}
+
+// resolve returns the canonical path for raw, with no parser hint.
+// Select owns the policy, including full-mode ambiguity.
+func (c *Resolver) resolve(raw string) (string, error) {
+	choice, err := c.Select(raw, Hint{})
+	if err != nil {
+		return "", err
+	}
+	return choice.Path, nil
 }

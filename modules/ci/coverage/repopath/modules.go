@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package format
+package repopath
 
 import (
 	"bufio"
@@ -26,7 +26,7 @@ var projectManifestNames = map[string]struct{}{
 	"Cargo.toml": {}, "composer.json": {},
 }
 
-func discoverModules(opts RepositoryPathOptions) ([]goModule, []string) {
+func discoverModules(opts Options) ([]goModule, []string) {
 	if opts.Tree == nil || !opts.Tree.Available() {
 		return nil, nil
 	}

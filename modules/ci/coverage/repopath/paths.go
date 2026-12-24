@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package format
+package repopath
 
 import (
 	"path"
@@ -26,17 +26,17 @@ func normalizeRepoPath(raw string) string {
 	return cleaned
 }
 
-// repoRelativePath is normalizeRepoPath for a path that must not leave the
+// Relative is normalizeRepoPath for a path that must not leave the
 // repository: one with a ".." segment yields "".
-func repoRelativePath(raw string) string {
-	if hasParentTraversal(raw) {
+func Relative(raw string) string {
+	if HasParentTraversal(raw) {
 		return ""
 	}
 	return normalizeRepoPath(raw)
 }
 
-// hasParentTraversal reports a ".." segment under either path separator.
-func hasParentTraversal(filePath string) bool {
+// HasParentTraversal reports a ".." segment under either path separator.
+func HasParentTraversal(filePath string) bool {
 	for _, segment := range strings.Split(strings.ReplaceAll(filePath, "\\", "/"), "/") {
 		if segment == ".." {
 			return true
@@ -56,7 +56,7 @@ func relToGitRoot(raw, gitRoot string) string {
 		raw = resolved
 	}
 	rel, err := filepath.Rel(gitRoot, raw)
-	if err != nil || rel == "." || rel == "" || hasParentTraversal(rel) {
+	if err != nil || rel == "." || rel == "" || HasParentTraversal(rel) {
 		return ""
 	}
 	return filepath.ToSlash(rel)
@@ -71,7 +71,7 @@ func repositoryRelative(dir, gitRoot string) (string, bool) {
 	dir = resolvedDir(dir)
 	gitRoot = resolvedDir(gitRoot)
 	rel, err := filepath.Rel(gitRoot, dir)
-	if err != nil || hasParentTraversal(rel) {
+	if err != nil || HasParentTraversal(rel) {
 		return "", false
 	}
 	if rel == "." {

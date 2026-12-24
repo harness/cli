@@ -1,7 +1,7 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package format
+package repopath
 
 import (
 	"errors"
@@ -15,8 +15,8 @@ import (
 	"github.com/harness/cli/v3/pkg/hlog"
 )
 
-// RepositoryPathOptions controls repository-relative path resolution.
-type RepositoryPathOptions struct {
+// Options controls repository-relative path resolution.
+type Options struct {
 	// Tree is the git file inventory. Nil or unavailable inventory keeps a
 	// safe stored path in full mode and fails patch mode.
 	Tree *env.Tree
@@ -30,14 +30,14 @@ type RepositoryPathOptions struct {
 	// Patch fails when a path cannot be resolved or is ambiguous. Full coverage
 	// keeps a safe stored path for a miss, and drops an ambiguous file.
 	Patch bool
-	// PathRules come from the report's Parser.
-	PathRules PathRules
+	// Rules come from the report's Parser.
+	Rules Rules
 }
 
-// PathRules are the report-wide rules for resolving a report path to a
+// Rules are the report-wide rules for resolving a report path to a
 // repository path. The zero value suits reports whose paths carry their
 // directories.
-type PathRules struct {
+type Rules struct {
 	// StopOnManifestMiss leaves a path unresolved when it misses under a
 	// non-empty manifest directory, instead of trying a unique suffix match.
 	StopOnManifestMiss bool
@@ -46,9 +46,9 @@ type PathRules struct {
 	AllowBasenameMatch bool
 }
 
-// PathHint is what a parser knows about where a raw path sits in the
+// Hint is what a parser knows about where a raw path sits in the
 // repository. The zero value adds nothing.
-type PathHint struct {
+type Hint struct {
 	// Candidates are full repository paths, tried in order. The first tracked
 	// one wins; when none is tracked, raw is resolved on its own.
 	Candidates []string
@@ -61,31 +61,31 @@ type PathHint struct {
 	SourceRoots []string
 }
 
-// pathChoice is one resolved coverage path.
+// Choice is one resolved coverage path.
 // Skip means the file was dropped or had no path to store.
-type pathChoice struct {
+type Choice struct {
 	Path string
 	Skip bool
 }
 
-// RepositoryPathResolver resolves each raw parser path once per report.
-type RepositoryPathResolver struct {
-	opts         RepositoryPathOptions
+// Resolver resolves each raw parser path once per report.
+type Resolver struct {
+	opts         Options
 	choices      map[string]cachedChoice
 	goModules    []goModule
 	manifestRels []string
-	stats        pathResolutionStats
+	stats        Resolution
 }
 
 type cachedChoice struct {
-	choice pathChoice
+	choice Choice
 	err    error
 }
 
-// NewRepositoryPathResolver returns a path resolver for one coverage report.
-func NewRepositoryPathResolver(opts RepositoryPathOptions) *RepositoryPathResolver {
+// NewResolver returns a path resolver for one coverage report.
+func NewResolver(opts Options) *Resolver {
 	modules, manifests := discoverModules(opts)
-	return &RepositoryPathResolver{
+	return &Resolver{
 		opts:         opts,
 		choices:      make(map[string]cachedChoice),
 		goModules:    modules,
@@ -93,19 +93,9 @@ func NewRepositoryPathResolver(opts RepositoryPathOptions) *RepositoryPathResolv
 	}
 }
 
-// Resolve returns the canonical path for raw, with no parser hint.
-// Select owns the policy, including full-mode ambiguity.
-func (c *RepositoryPathResolver) Resolve(raw string) (string, error) {
-	choice, err := c.Select(raw, PathHint{})
-	if err != nil {
-		return "", err
-	}
-	return choice.Path, nil
-}
-
 // Select resolves raw with the parser's hint.
 // An ambiguous file is dropped in full coverage and fails patch.
-func (c *RepositoryPathResolver) Select(raw string, hint PathHint) (pathChoice, error) {
+func (c *Resolver) Select(raw string, hint Hint) (Choice, error) {
 	cacheKey := selectCacheKey(raw, hint)
 	if cached, ok := c.choices[cacheKey]; ok {
 		return cached.choice, cached.err
@@ -115,7 +105,7 @@ func (c *RepositoryPathResolver) Select(raw string, hint PathHint) (pathChoice, 
 	return choice, err
 }
 
-func selectCacheKey(raw string, hint PathHint) string {
+func selectCacheKey(raw string, hint Hint) string {
 	var b strings.Builder
 	b.WriteString(raw)
 	b.WriteByte(0)
@@ -133,26 +123,27 @@ func selectCacheKey(raw string, hint PathHint) string {
 	return b.String()
 }
 
-// PathResolution returns a copy of this report's path counts.
-func (c *RepositoryPathResolver) PathResolution() PathResolution {
-	return PathResolution{stats: c.stats}
+// Resolution returns this report's path counts. The copy is shallow: Examples
+// is shared with the resolver, so read it after the report is resolved.
+func (c *Resolver) Resolution() Resolution {
+	return c.stats
 }
 
-// isEqual reports whether h and other would resolve a raw path the same way.
-func (h PathHint) isEqual(other PathHint) bool {
+// IsEqual reports whether h and other would resolve a raw path the same way.
+func (h Hint) IsEqual(other Hint) bool {
 	return h.Module == other.Module &&
 		slices.Equal(h.Candidates, other.Candidates) &&
 		slices.Equal(h.SourceRoots, other.SourceRoots)
 }
 
-func (c *RepositoryPathResolver) selectUncached(raw string, hint PathHint) (pathChoice, error) {
-	if hasParentTraversal(raw) {
+func (c *Resolver) selectUncached(raw string, hint Hint) (Choice, error) {
+	if HasParentTraversal(raw) {
 		if c.opts.Patch {
-			return pathChoice{}, fmt.Errorf("patch coverage path %q escapes the repository", raw)
+			return Choice{}, fmt.Errorf("patch coverage path %q escapes the repository", raw)
 		}
 		c.stats.noteDropped(raw)
 		hlog.Warn("coverage path escapes the repository; dropping the file", "path", raw)
-		return pathChoice{Skip: true}, nil
+		return Choice{Skip: true}, nil
 	}
 	switch {
 	case len(hint.Candidates) > 0:
@@ -160,18 +151,18 @@ func (c *RepositoryPathResolver) selectUncached(raw string, hint PathHint) (path
 	case len(hint.SourceRoots) > 0:
 		return c.selectUnderSourceRoots(raw, hint)
 	}
-	canonical, err := c.resolvePath(raw, c.opts.PathRules.StopOnManifestMiss)
+	canonical, err := c.resolvePath(raw, c.opts.Rules.StopOnManifestMiss)
 	return c.finishChoice(canonical, err)
 }
 
 // selectSourceCandidates tries each candidate, in report order. The first
 // tracked file wins. When none is tracked, raw goes through the normal lookup.
-func (c *RepositoryPathResolver) selectSourceCandidates(raw string, candidates []string) (pathChoice, error) {
+func (c *Resolver) selectSourceCandidates(raw string, candidates []string) (Choice, error) {
 	if c.hasInventory() {
 		for _, candidate := range candidates {
 			if tracked := c.trackedSourceCandidate(candidate); tracked != "" {
 				c.stats.noteExact()
-				return pathChoice{Path: tracked}, nil
+				return Choice{Path: tracked}, nil
 			}
 		}
 	}
@@ -181,8 +172,8 @@ func (c *RepositoryPathResolver) selectSourceCandidates(raw string, candidates [
 
 // trackedSourceCandidate returns the tracked file for one source candidate.
 // An absolute source must be under the git root.
-func (c *RepositoryPathResolver) trackedSourceCandidate(candidate string) string {
-	if hasParentTraversal(candidate) {
+func (c *Resolver) trackedSourceCandidate(candidate string) string {
+	if HasParentTraversal(candidate) {
 		return ""
 	}
 	if filepath.IsAbs(candidate) || strings.HasPrefix(candidate, "/") {
@@ -198,7 +189,7 @@ func (c *RepositoryPathResolver) trackedSourceCandidate(candidate string) string
 // selectUnderSourceRoots places raw under each source root. It first tries
 // each rooted path as an exact file under the hint's module, then under each
 // project manifest directory, then alone by unique suffix.
-func (c *RepositoryPathResolver) selectUnderSourceRoots(raw string, hint PathHint) (pathChoice, error) {
+func (c *Resolver) selectUnderSourceRoots(raw string, hint Hint) (Choice, error) {
 	normalized := normalizeRepoPath(raw)
 	if normalized == "" {
 		return c.finishChoice(c.emptyPath(raw))
@@ -211,7 +202,7 @@ func (c *RepositoryPathResolver) selectUnderSourceRoots(raw string, hint PathHin
 	for _, candidate := range c.prefixedPaths(hint.Module, rooted) {
 		if exact := c.exactCandidate(candidate); exact != "" {
 			c.stats.noteExact()
-			return pathChoice{Path: exact}, nil
+			return Choice{Path: exact}, nil
 		}
 	}
 	for _, candidate := range rooted {
@@ -236,7 +227,7 @@ func underSourceRoots(filePath string, roots []string) []string {
 	rooted := make([]string, 0, len(roots))
 	for _, root := range roots {
 		candidate := path.Join(root, filePath)
-		if hasParentTraversal(candidate) {
+		if HasParentTraversal(candidate) {
 			continue
 		}
 		rooted = append(rooted, candidate)
@@ -246,9 +237,9 @@ func underSourceRoots(filePath string, roots []string) []string {
 
 // prefixedPaths lists the exact paths to try. The module comes first, then
 // each project manifest directory. Within each prefix, rooted keeps its order.
-func (c *RepositoryPathResolver) prefixedPaths(module string, rooted []string) []string {
+func (c *Resolver) prefixedPaths(module string, rooted []string) []string {
 	var ordered []string
-	ordered = appendJoined(ordered, repoRelativePath(module), rooted)
+	ordered = appendJoined(ordered, Relative(module), rooted)
 	for _, dir := range nonEmptyManifestRels(c.manifestRels) {
 		ordered = appendJoined(ordered, dir, rooted)
 	}
@@ -256,11 +247,11 @@ func (c *RepositoryPathResolver) prefixedPaths(module string, rooted []string) [
 }
 
 func appendJoined(paths []string, prefix string, suffixes []string) []string {
-	if prefix == "" || hasParentTraversal(prefix) {
+	if prefix == "" || HasParentTraversal(prefix) {
 		return paths
 	}
 	for _, suffix := range suffixes {
-		if suffix == "" || hasParentTraversal(suffix) {
+		if suffix == "" || HasParentTraversal(suffix) {
 			continue
 		}
 		paths = append(paths, path.Join(prefix, suffix))
@@ -268,8 +259,8 @@ func appendJoined(paths []string, prefix string, suffixes []string) []string {
 	return paths
 }
 
-func (c *RepositoryPathResolver) exactCandidate(candidate string) string {
-	candidate = repoRelativePath(candidate)
+func (c *Resolver) exactCandidate(candidate string) string {
+	candidate = Relative(candidate)
 	if candidate == "" {
 		return ""
 	}
@@ -279,9 +270,9 @@ func (c *RepositoryPathResolver) exactCandidate(candidate string) string {
 // matchSourceRoot tries one rooted path by unique suffix.
 // next means this root did not choose a file, so the following root is tried.
 // An ambiguous root stops the search: a later test root must not win.
-func (c *RepositoryPathResolver) matchSourceRoot(raw, candidate string) (pathChoice, error, bool) {
-	if hasParentTraversal(candidate) || !strings.Contains(candidate, "/") {
-		return pathChoice{}, nil, true
+func (c *Resolver) matchSourceRoot(raw, candidate string) (Choice, error, bool) {
+	if HasParentTraversal(candidate) || !strings.Contains(candidate, "/") {
+		return Choice{}, nil, true
 	}
 	resolution := c.opts.Tree.ResolveWithOutcome(candidate)
 	switch resolution.Kind {
@@ -291,20 +282,20 @@ func (c *RepositoryPathResolver) matchSourceRoot(raw, candidate string) (pathCho
 		} else {
 			c.stats.noteExact()
 		}
-		return pathChoice{Path: resolution.Path}, nil, false
+		return Choice{Path: resolution.Path}, nil, false
 	case env.PathResolutionAmbiguous:
-		return pathChoice{}, ambiguousPathError(raw, resolution.Candidates), false
+		return Choice{}, ambiguousPathError(raw, resolution.Candidates), false
 	default:
-		return pathChoice{}, nil, true
+		return Choice{}, nil, true
 	}
 }
 
 // resolvePath resolves raw to a repository path. stopOnManifestMiss leaves raw
 // unresolved when it misses under a non-empty manifest directory: Select passes
-// PathRules.StopOnManifestMiss. Paths a parser already placed under a source
+// Rules.StopOnManifestMiss. Paths a parser already placed under a source
 // root or candidate pass false, so a manifest above them does not block a
 // unique match.
-func (c *RepositoryPathResolver) resolvePath(raw string, stopOnManifestMiss bool) (string, error) {
+func (c *Resolver) resolvePath(raw string, stopOnManifestMiss bool) (string, error) {
 	normalized := normalizeRepoPath(raw)
 	if normalized == "" {
 		return c.emptyPath(raw)
@@ -315,7 +306,7 @@ func (c *RepositoryPathResolver) resolvePath(raw string, stopOnManifestMiss bool
 	return c.resolveRelative(raw, normalized, stopOnManifestMiss)
 }
 
-func (c *RepositoryPathResolver) resolveAbsolute(raw, normalized string) (string, error) {
+func (c *Resolver) resolveAbsolute(raw, normalized string) (string, error) {
 	rel := relToGitRoot(raw, c.opts.GitRoot)
 	stored := storedUnresolvedPath(raw, rel, normalized)
 	if !c.hasInventory() {
@@ -333,7 +324,7 @@ func (c *RepositoryPathResolver) resolveAbsolute(raw, normalized string) (string
 	return c.unresolved(raw, rel)
 }
 
-func (c *RepositoryPathResolver) resolveRelative(raw, normalized string, stopOnManifestMiss bool) (string, error) {
+func (c *Resolver) resolveRelative(raw, normalized string, stopOnManifestMiss bool) (string, error) {
 	if !c.hasInventory() {
 		return c.withoutInventory(raw, normalized)
 	}
@@ -364,13 +355,13 @@ func (c *RepositoryPathResolver) resolveRelative(raw, normalized string, stopOnM
 	return c.resolveBySuffix(raw, normalized)
 }
 
-func (c *RepositoryPathResolver) resolveBySuffix(raw, normalized string) (string, error) {
+func (c *Resolver) resolveBySuffix(raw, normalized string) (string, error) {
 	switch resolution := c.opts.Tree.ResolveWithOutcome(normalized); resolution.Kind {
 	case env.PathResolutionExact:
 		c.stats.noteExact()
 		return resolution.Path, nil
 	case env.PathResolutionUnique:
-		if !strings.Contains(normalized, "/") && !c.opts.PathRules.AllowBasenameMatch {
+		if !strings.Contains(normalized, "/") && !c.opts.Rules.AllowBasenameMatch {
 			if c.opts.Patch {
 				return "", fmt.Errorf(
 					"patch coverage path %q matched %q by basename only; refusing unique-suffix match",
@@ -389,12 +380,12 @@ func (c *RepositoryPathResolver) resolveBySuffix(raw, normalized string) (string
 	}
 }
 
-func (c *RepositoryPathResolver) hasInventory() bool {
+func (c *Resolver) hasInventory() bool {
 	return c.opts.Tree != nil && c.opts.Tree.Available()
 }
 
 // withoutInventory fails patch coverage and keeps stored in full coverage.
-func (c *RepositoryPathResolver) withoutInventory(raw, stored string) (string, error) {
+func (c *Resolver) withoutInventory(raw, stored string) (string, error) {
 	if c.opts.Patch {
 		return "", fmt.Errorf("patch coverage path %q cannot be resolved: git file inventory is unavailable", raw)
 	}
@@ -402,14 +393,14 @@ func (c *RepositoryPathResolver) withoutInventory(raw, stored string) (string, e
 }
 
 // emptyPath fails patch coverage and skips the file in full coverage.
-func (c *RepositoryPathResolver) emptyPath(raw string) (string, error) {
+func (c *Resolver) emptyPath(raw string) (string, error) {
 	if c.opts.Patch {
 		return "", fmt.Errorf("patch coverage path %q is empty", raw)
 	}
 	return "", nil
 }
 
-func (c *RepositoryPathResolver) unresolved(raw, stored string) (string, error) {
+func (c *Resolver) unresolved(raw, stored string) (string, error) {
 	if c.opts.Patch {
 		return "", fmt.Errorf("patch coverage path %q was not found in the repository", raw)
 	}
@@ -431,7 +422,7 @@ func storedUnresolvedPath(raw, rel, normalized string) string {
 	return normalized
 }
 
-func (c *RepositoryPathResolver) matchGoModule(normalized string) (string, error) {
+func (c *Resolver) matchGoModule(normalized string) (string, error) {
 	bestLen := -1
 	var matches []string
 	seen := make(map[string]struct{})
@@ -460,20 +451,20 @@ func (c *RepositoryPathResolver) matchGoModule(normalized string) (string, error
 	return oneExactMatch(normalized, matches)
 }
 
-func (c *RepositoryPathResolver) matchManifestPrefixes(raw, normalized string, rels []string) (string, error) {
-	if hasParentTraversal(normalized) {
+func (c *Resolver) matchManifestPrefixes(raw, normalized string, rels []string) (string, error) {
+	if HasParentTraversal(normalized) {
 		return "", nil
 	}
 	var matches []string
 	for _, rel := range rels {
-		if rel != "" && hasParentTraversal(rel) {
+		if rel != "" && HasParentTraversal(rel) {
 			continue
 		}
 		candidate := normalized
 		if rel != "" {
 			candidate = path.Join(rel, normalized)
 		}
-		if hasParentTraversal(candidate) {
+		if HasParentTraversal(candidate) {
 			continue
 		}
 		if exact := c.opts.Tree.ResolveExact(candidate); exact != "" {
@@ -504,20 +495,20 @@ func oneExactMatch(raw string, matches []string) (string, error) {
 	}
 }
 
-func (c *RepositoryPathResolver) finishChoice(path string, err error) (pathChoice, error) {
+func (c *Resolver) finishChoice(path string, err error) (Choice, error) {
 	if err != nil {
 		if !c.opts.Patch && isAmbiguousPath(err) {
-			var ambiguous *ambiguousPathsError
+			var ambiguous *AmbiguousError
 			if errors.As(err, &ambiguous) {
-				c.stats.noteDropped(ambiguous.raw)
+				c.stats.noteDropped(ambiguous.Raw)
 			}
 			hlog.Warn("dropping the file", "err", err.Error())
-			return pathChoice{Skip: true}, nil
+			return Choice{Skip: true}, nil
 		}
-		return pathChoice{}, err
+		return Choice{}, err
 	}
 	if path == "" {
-		return pathChoice{Skip: true}, nil
+		return Choice{Skip: true}, nil
 	}
-	return pathChoice{Path: path}, nil
+	return Choice{Path: path}, nil
 }

@@ -25,4 +25,4 @@ repository, runs `Write` on each sample in two modes (full and patch), and compa
 golden file. These record today's upload, so a refactor that changes one shows
 up as a diff. When a change is intended, regenerate and review the diff:
 
-    go test ./modules/ci/coverage/format -run TestCoverageRegression -update
+    go test ./modules/ci/coverage/payload -run TestCoverageRegression -update

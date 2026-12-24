@@ -11,6 +11,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 // lcovParser decodes LCOV tracefiles (DA: line-hit records).
@@ -24,7 +26,7 @@ func newLcovParser() *lcovParser {
 
 func (p *lcovParser) Err() error { return p.err }
 
-func (p *lcovParser) PathRules() PathRules { return PathRules{} }
+func (p *lcovParser) PathRules() repopath.Rules { return repopath.Rules{} }
 
 func (p *lcovParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 	return func(yield func(LineRecord) bool) {

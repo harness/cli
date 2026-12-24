@@ -4,11 +4,10 @@
 package format
 
 import (
-	"cmp"
 	"io"
 	"iter"
-	"maps"
-	"slices"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 // Coverage merges reports by unit and repository path. A test's lines take
@@ -18,6 +17,14 @@ type Coverage struct {
 	files map[coverageUnitFile]map[uint32]LineType
 }
 
+// FileLines is one unit's lines for one repository file. Unit is empty for
+// file rows. Lines is the Coverage's own map; do not modify it.
+type FileLines struct {
+	Unit  string
+	Path  string
+	Lines map[uint32]LineType
+}
+
 type coverageUnitFile struct {
 	unit string
 	path string
@@ -25,7 +32,7 @@ type coverageUnitFile struct {
 
 type resolvedFile struct {
 	raw  string
-	hint PathHint
+	hint repopath.Hint
 	path string
 	skip bool
 	err  error
@@ -37,25 +44,20 @@ func NewCoverage() *Coverage {
 }
 
 // ReadReport parses r with parser and merges its lines into c. parseErr is
-// the parser's error, checked after every line is read; pathErr is as for Read.
-func (c *Coverage) ReadReport(
-	parser Parser,
-	r io.Reader,
-	paths *RepositoryPathResolver,
-	exclusions *Exclusions,
-) (parseErr, pathErr error) {
+// the parser's error, checked after every line is read; pathErrs is as for Read.
+func (c *Coverage) ReadReport(parser Parser, r io.Reader, paths *repopath.Resolver) (pathErrs []error, parseErr error) {
 	lines, err := parser.Parse(r)
 	if err != nil {
-		return err, nil
+		return nil, err
 	}
-	pathErr = c.Read(lines, paths, exclusions)
-	return parser.Err(), pathErr
+	pathErrs = c.Read(lines, paths)
+	return pathErrs, parser.Err()
 }
 
-// Read merges lines into c. Lines whose path is skipped, excluded or
-// unresolvable are dropped; path errors are joined and returned after every
-// line is read.
-func (c *Coverage) Read(lines iter.Seq[LineRecord], paths *RepositoryPathResolver, exclusions *Exclusions) error {
+// Read merges lines into c. Lines whose path is skipped or unresolvable are
+// dropped; each distinct path error is returned once after every line is read,
+// so a caller can filter them by type before joining.
+func (c *Coverage) Read(lines iter.Seq[LineRecord], paths *repopath.Resolver) []error {
 	var pathErrs []error
 	seenPathErrs := make(map[string]struct{})
 	// Parsers emit a file's lines together, so reuse the last resolution. This
@@ -63,9 +65,9 @@ func (c *Coverage) Read(lines iter.Seq[LineRecord], paths *RepositoryPathResolve
 	var last resolvedFile
 	for line := range lines {
 		if !last.isFor(line) {
-			last = resolveFile(line, paths, exclusions)
+			last = resolveFile(line, paths)
 			if last.err != nil {
-				pathErrs = AppendPathError(pathErrs, seenPathErrs, line.FilePath, last.err)
+				pathErrs = repopath.AppendError(pathErrs, seenPathErrs, last.err)
 			}
 		}
 		if last.isDropped() {
@@ -76,7 +78,7 @@ func (c *Coverage) Read(lines iter.Seq[LineRecord], paths *RepositoryPathResolve
 			addLine(lineCoverage, line.UnitKey, line.LineNumber, line.LineType)
 		}
 	}
-	return JoinPathErrors(pathErrs)
+	return pathErrs
 }
 
 // Files leaves out files with no lines.
@@ -100,6 +102,23 @@ func (c *Coverage) Files() map[string]map[uint32]LineType {
 	return files
 }
 
+// All yields every unit's files, including files with no lines, in no set order.
+func (c *Coverage) All() iter.Seq[FileLines] {
+	return func(yield func(FileLines) bool) {
+		for id, lines := range c.files {
+			if !yield(FileLines{Unit: id.unit, Path: id.path, Lines: lines}) {
+				return
+			}
+		}
+	}
+}
+
+// Len returns the number of rows All yields: one per (unit, file), so a TI
+// report can count a file once per unit.
+func (c *Coverage) Len() int {
+	return len(c.files)
+}
+
 func (c *Coverage) file(id coverageUnitFile) map[uint32]LineType {
 	lineCoverage, ok := c.files[id]
 	if !ok {
@@ -109,50 +128,21 @@ func (c *Coverage) file(id coverageUnitFile) map[uint32]LineType {
 	return lineCoverage
 }
 
-// unitRecords gives a file with no lines a row too. ExecutableLines holds every
-// line, so HitLines and PartialLines are subsets of it, as the server expects.
-func (c *Coverage) unitRecords(repoRef string) []UnitCoverageRecord {
-	records := make([]UnitCoverageRecord, 0, len(c.files))
-	for id, lineCoverage := range c.files {
-		record := UnitCoverageRecord{RepoRef: repoRef, UnitKey: id.unit, FilePath: id.path}
-		if len(lineCoverage) > 0 {
-			record.ExecutableLines = slices.Sorted(maps.Keys(lineCoverage))
-		}
-		for _, line := range record.ExecutableLines {
-			switch lineCoverage[line] {
-			case LineCovered:
-				record.HitLines = append(record.HitLines, line)
-			case LinePartial:
-				record.PartialLines = append(record.PartialLines, line)
-			}
-		}
-		records = append(records, record)
-	}
-	// Sorted so a given report always produces byte-identical parquet.
-	slices.SortFunc(records, func(a, b UnitCoverageRecord) int {
-		return cmp.Or(cmp.Compare(a.UnitKey, b.UnitKey), cmp.Compare(a.FilePath, b.FilePath))
-	})
-	return records
-}
-
-func resolveFile(line LineRecord, paths *RepositoryPathResolver, exclusions *Exclusions) resolvedFile {
+func resolveFile(line LineRecord, paths *repopath.Resolver) resolvedFile {
 	file := resolvedFile{raw: line.FilePath, hint: line.PathHint}
 	choice, err := paths.Select(line.FilePath, line.PathHint)
-	switch {
-	case err != nil && exclusions.IsAmbiguityExcluded(err):
-		file.skip = true
-	case err != nil:
+	if err != nil {
 		file.err = err
-	default:
-		file.path = choice.Path
-		file.skip = choice.Skip || exclusions.IsPathExcluded(choice.Path)
+		return file
 	}
+	file.path = choice.Path
+	file.skip = choice.Skip
 	return file
 }
 
 // The zero resolvedFile matches no line.
 func (f resolvedFile) isFor(line LineRecord) bool {
-	return f.raw != "" && f.raw == line.FilePath && f.hint.isEqual(line.PathHint)
+	return f.raw != "" && f.raw == line.FilePath && f.hint.IsEqual(line.PathHint)
 }
 
 func (f resolvedFile) isDropped() bool {

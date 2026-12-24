@@ -3,7 +3,11 @@
 
 package format
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
+)
 
 func TestNewCoverageParser(t *testing.T) {
 	for _, format := range []string{
@@ -25,10 +29,10 @@ func TestNewCoverageParser(t *testing.T) {
 func TestParserPathRules(t *testing.T) {
 	tests := []struct {
 		format string
-		want   PathRules
+		want   repopath.Rules
 	}{
-		{format: FormatGo, want: PathRules{StopOnManifestMiss: true}},
-		{format: FormatTIRunner, want: PathRules{AllowBasenameMatch: true}},
+		{format: FormatGo, want: repopath.Rules{StopOnManifestMiss: true}},
+		{format: FormatTIRunner, want: repopath.Rules{AllowBasenameMatch: true}},
 		{format: FormatLCOV},
 		{format: FormatJacoco},
 		{format: FormatClover},

@@ -1,11 +1,18 @@
 // Copyright © 2026 Harness Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-package format
+package analyze
 
 import (
+	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/env"
+	"github.com/harness/cli/v3/modules/ci/coverage/format"
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 func TestCoverageCompileExcludePatterns(t *testing.T) {
@@ -108,37 +115,116 @@ func TestCoverageMatchesAnyExcludePattern_ShortCircuitsOnFirstMatch(t *testing.T
 	}
 }
 
-func TestCoverageExclusions_IsPathExcluded(t *testing.T) {
+func TestCoveragePathExclusions_IsPathExcluded(t *testing.T) {
 	compiled, err := compileExcludePatterns([]string{"**/vendor/**"})
 	if err != nil {
 		t.Fatalf("compileExcludePatterns() error = %v", err)
 	}
 	tests := []struct {
-		name       string
-		exclusions *Exclusions
-		path       string
-		want       bool
+		name   string
+		filter *pathExclusions
+		path   string
+		want   bool
 	}{
 		{"nil exclusions keep every path", nil, "pkg/vendor/foo.go", false},
-		{"zero value keeps every path", &Exclusions{}, "pkg/vendor/foo.go", false},
-		{"matching path is excluded", NewExclusions(compiled), "pkg/vendor/foo.go", true},
-		{"other path is kept", NewExclusions(compiled), "pkg/foo.go", false},
+		{"zero value keeps every path", &pathExclusions{}, "pkg/vendor/foo.go", false},
+		{"matching path is excluded", newPathExclusions(compiled), "pkg/vendor/foo.go", true},
+		{"other path is kept", newPathExclusions(compiled), "pkg/foo.go", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.exclusions.IsPathExcluded(tt.path); got != tt.want {
-				t.Errorf("IsPathExcluded(%q) = %v, want %v", tt.path, got, tt.want)
+			if got := tt.filter.isPathExcluded(tt.path); got != tt.want {
+				t.Errorf("isPathExcluded(%q) = %v, want %v", tt.path, got, tt.want)
 			}
 		})
 	}
 }
 
-func TestCoverageCompileCLIExcludePatterns_Empty(t *testing.T) {
-	got, err := CompileCLIExcludePatterns(nil)
+func TestCoveragePathExclusions_FilterFiles(t *testing.T) {
+	compiled, err := compileExcludePatterns([]string{"vendor/**"})
 	if err != nil {
-		t.Fatalf("CompileCLIExcludePatterns(nil) error = %v", err)
+		t.Fatalf("compileExcludePatterns() error = %v", err)
+	}
+	tests := []struct {
+		name   string
+		filter *pathExclusions
+		want   []string
+	}{
+		{"nil exclusions keep every file", nil, []string{"src/calculator.go", "vendor/generated.go"}},
+		{"excluded file is dropped", newPathExclusions(compiled), []string{"src/calculator.go"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]map[uint32]format.LineType{
+				"vendor/generated.go": {1: format.LineCovered},
+				"src/calculator.go":   {1: format.LineCovered},
+			}
+			tt.filter.filterFiles(files)
+			if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, tt.want) {
+				t.Errorf("files = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCoveragePathExclusions_FilterPathErrors(t *testing.T) {
+	compiled, err := compileExcludePatterns([]string{"gen*/**"})
+	if err != nil {
+		t.Fatalf("compileExcludePatterns() error = %v", err)
+	}
+	allExcluded := &repopath.AmbiguousError{Raw: "src/a.ts", Candidates: []string{"genA/src/a.ts", "genB/src/a.ts"}}
+	oneKept := &repopath.AmbiguousError{Raw: "src/b.ts", Candidates: []string{"genA/src/b.ts", "app/src/b.ts"}}
+	other := errors.New("unresolvable")
+	tests := []struct {
+		name   string
+		filter *pathExclusions
+		want   []error
+	}{
+		{"nil exclusions keep every error", nil, []error{allExcluded, oneKept, other}},
+		{"every candidate excluded is dropped", newPathExclusions(compiled), []error{oneKept, other}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.filter.filterPathErrors([]error{allExcluded, oneKept, other})
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("filterPathErrors() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// One raw path read under two hints: the excluded ambiguity must not hide the
+// other one, or --patch passes a report it should reject.
+func TestCoveragePathExclusions_FilterPathErrors_TwoHints(t *testing.T) {
+	compiled, err := compileExcludePatterns([]string{"**/genA/**"})
+	if err != nil {
+		t.Fatalf("compileExcludePatterns() error = %v", err)
+	}
+	paths := repopath.NewResolver(repopath.Options{
+		Tree: env.NewTree([]string{
+			"x/genA/src/service.ts", "y/genA/src/service.ts",
+			"x/app/src/service.ts", "y/app/src/service.ts",
+		}),
+		Patch: true,
+	})
+	lines := []format.LineRecord{
+		{FilePath: "src/service.ts", LineNumber: 1, LineType: format.LineCovered,
+			PathHint: repopath.Hint{SourceRoots: []string{"genA"}}},
+		{FilePath: "src/service.ts", LineNumber: 1, LineType: format.LineCovered,
+			PathHint: repopath.Hint{SourceRoots: []string{"app"}}},
+	}
+	errs := newPathExclusions(compiled).filterPathErrors(format.NewCoverage().Read(slices.Values(lines), paths))
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "x/app/src/service.ts") {
+		t.Fatalf("filterPathErrors() = %v, want the app ambiguity only", errs)
+	}
+}
+
+func TestCoverageCompileCLIExcludePatterns_Empty(t *testing.T) {
+	got, err := compileCLIExcludePatterns(nil)
+	if err != nil {
+		t.Fatalf("compileCLIExcludePatterns(nil) error = %v", err)
 	}
 	if got != nil {
-		t.Errorf("CompileCLIExcludePatterns(nil) = %v, want nil", got)
+		t.Errorf("compileCLIExcludePatterns(nil) = %v, want nil", got)
 	}
 }

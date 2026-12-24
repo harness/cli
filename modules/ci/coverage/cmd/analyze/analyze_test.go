@@ -15,6 +15,7 @@ import (
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
 	covfile "github.com/harness/cli/v3/modules/ci/coverage/file"
 	"github.com/harness/cli/v3/modules/ci/coverage/format"
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 	"github.com/harness/cli/v3/pkg/console"
 )
 
@@ -111,7 +112,7 @@ func TestCoverageCountLine(t *testing.T) {
 
 func TestCoverageReadCoverageFile_MergesSameLineAcrossReports(t *testing.T) {
 	coverage := format.NewCoverage()
-	paths := format.RepositoryPathOptions{Tree: env.NewTree([]string{"src/service.ts"})}
+	paths := repopath.Options{Tree: env.NewTree([]string{"src/service.ts"})}
 	reports := []string{
 		"TN:\nSF:src/service.ts\nDA:10,1\nend_of_record\n",
 		"TN:\nSF:src/service.ts\nDA:10,0\nend_of_record\n",
@@ -130,7 +131,7 @@ func TestCoverageReadCoverageFile_MergesSameLineAcrossReports(t *testing.T) {
 
 func TestCoverageReadCoverageFile_UsesParserPathRules(t *testing.T) {
 	coverage := format.NewCoverage()
-	paths := format.RepositoryPathOptions{Tree: env.NewTree([]string{"billing/src/calc.py"})}
+	paths := repopath.Options{Tree: env.NewTree([]string{"billing/src/calc.py"})}
 	file := covfile.File{Path: "coverage_tiRunner.json", Format: format.FormatTIRunner}
 	report := `{"tests":[{"test":"a","coverage_key":"k1","coverage":{"files":{"calc.py":
 		{"line_numbers":[1],"covered_line_numbers":[1]}}}}]}`
@@ -154,18 +155,18 @@ func TestCoverageReadCoverageFile_PatchAmbiguousPath(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			compiled, err := format.CompileCLIExcludePatterns(tt.excludes)
+			compiled, err := compileCLIExcludePatterns(tt.excludes)
 			if err != nil {
-				t.Fatalf("CompileCLIExcludePatterns() error = %v", err)
+				t.Fatalf("compileCLIExcludePatterns() error = %v", err)
 			}
 			coverage := format.NewCoverage()
-			paths := format.RepositoryPathOptions{
+			paths := repopath.Options{
 				Tree:  env.NewTree([]string{"genA/src/service.ts", "genB/src/service.ts"}),
 				Patch: true,
 			}
 			_, err = readCoverageFile(coverage, lcovFile,
 				strings.NewReader("TN:\nSF:src/service.ts\nDA:10,1\nend_of_record\n"),
-				paths, format.NewExclusions(compiled))
+				paths, newPathExclusions(compiled))
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("readCoverageFile() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -187,7 +188,7 @@ func TestCoverageReadCoverageFile_ParseErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			file := covfile.File{Path: "report", Format: tt.format}
 			_, err := readCoverageFile(format.NewCoverage(), file, strings.NewReader(tt.report),
-				format.RepositoryPathOptions{}, nil)
+				repopath.Options{}, nil)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("readCoverageFile() error = %v, want %q", err, tt.want)
 			}

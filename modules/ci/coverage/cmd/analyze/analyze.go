@@ -16,6 +16,7 @@ import (
 	"github.com/harness/cli/v3/modules/ci/coverage/env"
 	covfile "github.com/harness/cli/v3/modules/ci/coverage/file"
 	"github.com/harness/cli/v3/modules/ci/coverage/format"
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 	"github.com/harness/cli/v3/pkg/console"
 	"github.com/harness/cli/v3/pkg/hlog"
 )
@@ -64,11 +65,11 @@ func calcPercentage(hits, partials, misses int) float64 {
 func analyze(files, excludePatterns []string, patch bool, base, head string) (*analysisStats, error) {
 	hlog.Debug("running analyze for files", "files", files)
 
-	compiledExcludes, err := format.CompileCLIExcludePatterns(excludePatterns)
+	compiledExcludes, err := compileCLIExcludePatterns(excludePatterns)
 	if err != nil {
 		return nil, err
 	}
-	exclusions := format.NewExclusions(compiledExcludes)
+	exclusions := newPathExclusions(compiledExcludes)
 
 	if patch && base == "" {
 		base = detectBase()
@@ -95,7 +96,7 @@ func analyze(files, excludePatterns []string, patch bool, base, head string) (*a
 	if rootErr != nil {
 		hlog.Debug("git root not found; absolute coverage paths stay unresolved", "err", rootErr)
 	}
-	paths := format.RepositoryPathOptions{Tree: env.NewLazyTreeFromGit(), GitRoot: gitRoot, Patch: patch}
+	paths := repopath.Options{Tree: env.NewLazyTreeFromGit(), GitRoot: gitRoot, Patch: patch}
 	coverage := format.NewCoverage()
 	processed := make([]covfile.File, 0, len(lookupFiles))
 	for _, fileInfo := range lookupFiles {
@@ -115,7 +116,9 @@ func analyze(files, excludePatterns []string, patch bool, base, head string) (*a
 		processed = append(processed, fileInfo)
 	}
 
-	stats := summarize(coverage.Files(), diffLines)
+	coveredFiles := coverage.Files()
+	exclusions.filterFiles(coveredFiles)
+	stats := summarize(coveredFiles, diffLines)
 	stats.ProcessedFiles = processed
 	return stats, nil
 }
@@ -158,21 +161,21 @@ func readCoverageFile(
 	coverage *format.Coverage,
 	file covfile.File,
 	reader io.Reader,
-	paths format.RepositoryPathOptions,
-	exclusions *format.Exclusions,
-) (format.PathResolution, error) {
+	paths repopath.Options,
+	exclusions *pathExclusions,
+) (repopath.Resolution, error) {
 	parser, err := format.NewParser(file.Format)
 	if err != nil {
-		return format.PathResolution{}, err
+		return repopath.Resolution{}, err
 	}
 	paths.HintDirs = []string{filepath.Dir(file.Path)}
-	paths.PathRules = parser.PathRules()
-	resolver := format.NewRepositoryPathResolver(paths)
-	parseErr, pathErr := coverage.ReadReport(parser, reader, resolver, exclusions)
+	paths.Rules = parser.PathRules()
+	resolver := repopath.NewResolver(paths)
+	pathErrs, parseErr := coverage.ReadReport(parser, reader, resolver)
 	if parseErr != nil {
-		return resolver.PathResolution(), fmt.Errorf("failed to parse %s coverage report: %w", file.Format, parseErr)
+		return resolver.Resolution(), fmt.Errorf("failed to parse %s coverage report: %w", file.Format, parseErr)
 	}
-	return resolver.PathResolution(), pathErr
+	return resolver.Resolution(), repopath.JoinErrors(exclusions.filterPathErrors(pathErrs))
 }
 
 func summarize(files map[string]map[uint32]format.LineType, diffLines map[string]map[uint32]bool) *analysisStats {

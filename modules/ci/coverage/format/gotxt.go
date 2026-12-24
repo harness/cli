@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 // gotxtParser decodes the text format `go test -coverprofile` produces.
@@ -30,7 +32,7 @@ func (p *gotxtParser) Err() error { return p.err }
 
 // PathRules stops at a Go module directory: an import path under it names
 // the file exactly, so a suffix match elsewhere would be a different file.
-func (p *gotxtParser) PathRules() PathRules { return PathRules{StopOnManifestMiss: true} }
+func (p *gotxtParser) PathRules() repopath.Rules { return repopath.Rules{StopOnManifestMiss: true} }
 
 var goProfileLineRe = regexp.MustCompile(`^(.+):(\d+)\.(\d+),(\d+)\.(\d+) (\d+) (\d+)$`)
 

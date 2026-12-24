@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 // coberturaParser decodes Cobertura (and scoverage, which shares the
@@ -25,7 +27,7 @@ func newCoberturaParser() *coberturaParser {
 
 func (p *coberturaParser) Err() error { return p.err }
 
-func (p *coberturaParser) PathRules() PathRules { return PathRules{} }
+func (p *coberturaParser) PathRules() repopath.Rules { return repopath.Rules{} }
 
 var conditionCoverageRe = regexp.MustCompile(`\((\d+)/(\d+)\)`)
 
@@ -82,7 +84,7 @@ func coberturaProcessClass(class coberturaXMLClass, sources []string, yield func
 		return true
 	}
 	filename := strings.ReplaceAll(class.Filename, `\`, "/")
-	hint := PathHint{Candidates: coberturaSourceCandidates(sources, filename)}
+	hint := repopath.Hint{Candidates: coberturaSourceCandidates(sources, filename)}
 	for _, line := range class.Lines {
 		if line.Number == "undefined" || line.Number == "" {
 			continue

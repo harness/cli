@@ -10,6 +10,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"github.com/harness/cli/v3/modules/ci/coverage/repopath"
 )
 
 // jacocoParser decodes JaCoCo XML coverage reports.
@@ -24,13 +26,13 @@ func newJacocoParser() *jacocoParser {
 
 func (p *jacocoParser) Err() error { return p.err }
 
-func (p *jacocoParser) PathRules() PathRules { return PathRules{} }
+func (p *jacocoParser) PathRules() repopath.Rules { return repopath.Rules{} }
 
 // jacocoFile is the current <sourcefile>: its package path and where it may
 // sit in the repository.
 type jacocoFile struct {
 	path string
-	hint PathHint
+	hint repopath.Hint
 }
 
 // sourceRootLayouts are the Maven and Gradle source roots, production before
@@ -51,7 +53,7 @@ var sourceRootLayouts = []string{
 // into a path-safe qualifier, mapping Gradle's ":app:module" convention onto
 // "app/module".
 func normalizeProject(name string) string {
-	if strings.Contains(name, " ") || hasParentTraversal(name) {
+	if strings.Contains(name, " ") || repopath.HasParentTraversal(name) {
 		return ""
 	}
 	name = strings.Trim(name, "/")
@@ -120,8 +122,8 @@ func (p *jacocoParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) {
 				case "sourcefile":
 					insideSourceFile = true
 					current = jacocoFile{
-						path: repoRelativePath(path.Join(pkgName, jacocoAttr(se, "name"))),
-						hint: PathHint{Module: currentQualifier(p.project, groupStack), SourceRoots: sourceRootLayouts},
+						path: repopath.Relative(path.Join(pkgName, jacocoAttr(se, "name"))),
+						hint: repopath.Hint{Module: currentQualifier(p.project, groupStack), SourceRoots: sourceRootLayouts},
 					}
 				case "line":
 					if !insideSourceFile || current.path == "" {
