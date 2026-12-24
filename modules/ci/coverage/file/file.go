@@ -278,9 +278,9 @@ func resolveCoverageFile(path string) (File, error) {
 	// them: TI Runner reports are JSON like Coveralls, and nyc writes an
 	// empty lcov.info when nothing was instrumented.
 	switch {
-	case isTIRunnerName(path):
+	case matchesFormatPattern(path, format.FormatTIRunner):
 		return newFile(path, format.FormatTIRunner), nil
-	case info.Size() == 0 && isLCOVName(path):
+	case info.Size() == 0 && matchesFormatPattern(path, format.FormatLCOV):
 		return newFile(path, format.FormatLCOV), nil
 	}
 
@@ -319,12 +319,13 @@ func matchesFilePattern(path, pattern string) bool {
 	return strings.HasSuffix(path, pattern) || filepath.Base(path) == pattern
 }
 
-func isLCOVName(path string) bool {
-	return strings.HasSuffix(path, "lcov.info") || strings.HasSuffix(path, "coverage.info")
-}
-
-func isTIRunnerName(path string) bool {
-	return strings.HasSuffix(path, "_tiRunner.json")
+func matchesFormatPattern(path, formatName string) bool {
+	for _, meta := range filePatterns {
+		if meta.Format == formatName && matchesFilePattern(path, meta.Pattern) {
+			return true
+		}
+	}
+	return false
 }
 
 func logFoundFiles(where string, found []File) {

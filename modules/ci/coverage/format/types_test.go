@@ -24,17 +24,38 @@ type readStep struct {
 	err  error
 }
 
-// scriptedReader returns one step per Read, then EOF, so an error dropped by
-// a buffering layer would look like a shorter or empty report.
+// scriptedReader returns one step at a time, retaining unread data when the
+// caller's buffer is smaller than the step.
 type scriptedReader []readStep
 
 func (r *scriptedReader) Read(p []byte) (int, error) {
 	if len(*r) == 0 {
 		return 0, io.EOF
 	}
-	step := (*r)[0]
+	step := &(*r)[0]
+	n := copy(p, step.data)
+	step.data = step.data[n:]
+	if step.data != "" {
+		return n, nil
+	}
+	err := step.err
 	*r = (*r)[1:]
-	return copy(p, step.data), step.err
+	return n, err
+}
+
+func TestScriptedReaderPreservesPartialStep(t *testing.T) {
+	errDisk := errors.New("input/output error")
+	r := scriptedReader{{data: "abc", err: errDisk}}
+	buf := make([]byte, 2)
+
+	n, err := r.Read(buf)
+	if n != 2 || err != nil || string(buf[:n]) != "ab" {
+		t.Fatalf("first Read() = %d, %v, %q; want 2, nil, \"ab\"", n, err, buf[:n])
+	}
+	n, err = r.Read(buf)
+	if n != 1 || !errors.Is(err, errDisk) || string(buf[:n]) != "c" {
+		t.Fatalf("second Read() = %d, %v, %q; want 1, read error, \"c\"", n, err, buf[:n])
+	}
 }
 
 func parseAll(p Parser, r io.Reader) (int, error) {

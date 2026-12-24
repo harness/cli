@@ -32,7 +32,7 @@ type coverallsJSONSourceFile struct {
 }
 
 type coverallsJSONReport struct {
-	SourceFiles *[]coverallsJSONSourceFile `json:"source_files"`
+	SourceFiles []coverallsJSONSourceFile `json:"source_files"`
 }
 
 var (
@@ -62,7 +62,7 @@ func (p *coverallsParser) Parse(reader io.Reader) (iter.Seq[LineRecord], error) 
 	}
 
 	return func(yield func(LineRecord) bool) {
-		for _, sf := range *report.SourceFiles {
+		for _, sf := range report.SourceFiles {
 			if !p.processFile(sf, yield) {
 				return
 			}
