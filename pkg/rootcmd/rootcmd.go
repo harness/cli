@@ -195,7 +195,7 @@ func SetupAndExecuteRootCmd(root *cobra.Command, reg *registry.Registry) {
 		root.AddCommand(cmd)
 	}
 
-	err := root.Execute()
+	err := executeRoot(root)
 	_ = hbase.Cleanup()
 	if err != nil {
 		// Only suggest an alternative command when cobra itself couldn't dispatch
@@ -222,6 +222,11 @@ func SetupAndExecuteRootCmd(root *cobra.Command, reg *registry.Registry) {
 		}
 		hbase.Exit(1)
 	}
+}
+
+func executeRoot(root *cobra.Command) error {
+	telemetry.StartCIReceipt()
+	return root.Execute()
 }
 
 // emitBadUsage fires a CommandError for parse-time failures (unknown flag, unknown noun, bad args).
