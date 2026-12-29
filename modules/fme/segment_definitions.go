@@ -20,21 +20,16 @@ const (
 // ruleBasedOnlyFields are the PATCH fields the server only applies to RULE_BASED segments.
 var ruleBasedOnlyFields = []string{"rules", "excludedKeys", "excludedSegments"}
 
-// validateSegmentDefinition rejects segment definition writes the server would
-// silently ignore: v4 drops fields that do not apply to the segment type, so a
-// STANDARD description sent to a RULE_BASED segment (or the reverse) looks like a
-// success but changes nothing. It also rejects --title/--comment together with -f,
-// because the -f path sends the file as the whole body and ignores them.
-//
-// It runs on the create and -f paths only. A --set/--add/--del update is built from
-// a GET of the existing definition and does not pass through validators.
+// validateSegmentDefinition rejects writes the server would silently ignore (fields that
+// do not apply to the segment type, or --title/--comment/--description next to -f).
+// It does not run on the --set/--add/--del update path, which skips validators.
 func validateSegmentDefinition(ctx *cmdctx.Ctx, req cmdctx.EndpointRequest) error {
 	fields, err := bodyFields(req.Body)
 	if err != nil {
 		return err
 	}
 	if ctx != nil && cmdctx.GetString(ctx.FlagValues, "file") != "" {
-		for _, flag := range []string{"title", "comment"} {
+		for _, flag := range []string{"title", "comment", "description"} {
 			if cmdctx.GetString(ctx.FlagValues, flag) != "" {
 				return fmt.Errorf("--%s cannot be combined with -f: put %q in the file instead", flag, flag)
 			}
@@ -46,15 +41,23 @@ func validateSegmentDefinition(ctx *cmdctx.Ctx, req cmdctx.EndpointRequest) erro
 		if _, ok := fields["description"]; ok {
 			return fmt.Errorf("a RULE_BASED segment has no description: remove it, or drop --segment-type to write a STANDARD segment")
 		}
-		return nil
-	}
-	if req.Method != "PATCH" {
+		if req.Method == "POST" {
+			for _, name := range ruleBasedOnlyFields {
+				if _, ok := fields[name]; ok {
+					return fmt.Errorf("%q is not accepted on create: create the segment, then update it", name)
+				}
+			}
+		}
 		return nil
 	}
 	for _, name := range ruleBasedOnlyFields {
-		if _, ok := fields[name]; ok {
-			return fmt.Errorf("%q only applies to RULE_BASED segments: add --segment-type RULE_BASED", name)
+		if _, ok := fields[name]; !ok {
+			continue
 		}
+		if req.Method == "POST" {
+			return fmt.Errorf("%q is not accepted on create: create the segment, then update it", name)
+		}
+		return fmt.Errorf("%q only applies to RULE_BASED segments: add --segment-type RULE_BASED", name)
 	}
 	return nil
 }
