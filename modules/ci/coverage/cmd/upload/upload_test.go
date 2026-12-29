@@ -426,9 +426,6 @@ func TestCoverageUpload_PartialFailureCountsOnlyUploadedFiles(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		writeCoverageJSON(t, w, covclient.EnsureRepoResponse{Repository: &covclient.Repository{ID: 7}})
 	})
-	mux.HandleFunc(covclient.RepoSettingsPath("acct", 7), func(w http.ResponseWriter, _ *http.Request) {
-		writeCoverageJSON(t, w, map[string]any{})
-	})
 	mux.HandleFunc(covclient.ReportUploadPath("acct"), func(w http.ResponseWriter, _ *http.Request) {
 		writeCoverageJSON(t, w, covclient.SignURLResponse{ExternalID: "ext-1", Location: storageURL})
 	})
