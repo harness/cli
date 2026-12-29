@@ -4,11 +4,10 @@
 package telemetry
 
 import (
-	"encoding/json"
-	"maps"
+	"errors"
 	"os"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/hbase"
@@ -24,10 +23,10 @@ func TestStartCIReceiptGating(t *testing.T) {
 	}{
 		{name: "missing handoff", pipelineID: "pipeline"},
 		{name: "relative handoff", handoff: "relative", pipelineID: "pipeline"},
-		{name: "missing CI signal", handoff: "absolute"},
-		{name: "blank CI signals", handoff: "absolute", pipelineID: " ", stageID: " "},
+		{name: "missing pipeline signal", handoff: "absolute"},
+		{name: "blank pipeline signal", handoff: "absolute", pipelineID: " "},
+		{name: "stage only", handoff: "absolute", stageID: "stage"},
 		{name: "pipeline signal", handoff: "absolute", pipelineID: "pipeline", wantFiles: 1},
-		{name: "stage signal", handoff: "absolute", stageID: "stage", wantFiles: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -41,7 +40,7 @@ func TestStartCIReceiptGating(t *testing.T) {
 			}
 			t.Setenv(ciAnnotationsFileEnv, annotationsFile)
 			t.Setenv(hbase.EnvPipelineID, tt.pipelineID)
-			t.Setenv(ciStageIDEnv, tt.stageID)
+			t.Setenv("HARNESS_STAGE_ID", tt.stageID)
 
 			StartCIReceipt()
 
@@ -53,10 +52,7 @@ func TestStartCIReceiptGating(t *testing.T) {
 				t.Fatalf("got %d receipts %v, want %d", len(files), files, tt.wantFiles)
 			}
 			if tt.wantFiles == 1 {
-				receipt := decodeCIReceipt(t, files[0])
-				if receipt.CLITelemetryData == nil || !receipt.CLITelemetryData.HarnessCLIUsed {
-					t.Fatalf("unified CLI usage missing: %+v", receipt)
-				}
+				assertCIReceipt(t, files[0])
 				if _, err := os.Stat(annotationsFile); !os.IsNotExist(err) {
 					t.Fatalf("telemetry-only receipt must not create the annotations file: %v", err)
 				}
@@ -65,31 +61,12 @@ func TestStartCIReceiptGating(t *testing.T) {
 	}
 }
 
-func TestCIReceiptJSONFieldNames(t *testing.T) {
-	data, err := json.Marshal(CIReceipt{CLITelemetryData: &CLITelemetryData{HarnessCLIUsed: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(data, &top); err != nil {
-		t.Fatal(err)
-	}
-	assertJSONKeys(t, top, "cli_telemetry_data")
-
-	var cli map[string]json.RawMessage
-	if err := json.Unmarshal(top["cli_telemetry_data"], &cli); err != nil {
-		t.Fatal(err)
-	}
-	assertJSONKeys(t, cli, "harness_cli_used")
-}
-
-func TestStartCIReceiptWritesUniqueAtomicFiles(t *testing.T) {
+func TestStartCIReceiptWritesUniqueFiles(t *testing.T) {
 	dir := t.TempDir()
 	annotationsFile := filepath.Join(dir, "annotations.json")
 	t.Setenv(ciAnnotationsFileEnv, annotationsFile)
 	t.Setenv(hbase.EnvPipelineID, "pipeline")
-	t.Setenv(ciStageIDEnv, "")
+	t.Setenv("HARNESS_STAGE_ID", "stage")
 
 	StartCIReceipt()
 	StartCIReceipt()
@@ -99,35 +76,68 @@ func TestStartCIReceiptWritesUniqueAtomicFiles(t *testing.T) {
 		t.Fatalf("got receipts %v, err %v; want two unique files", files, err)
 	}
 	for _, path := range files {
-		receipt := decodeCIReceipt(t, path)
-		if receipt.CLITelemetryData == nil || !receipt.CLITelemetryData.HarnessCLIUsed {
-			t.Fatalf("unified CLI usage missing: %+v", receipt)
-		}
+		assertCIReceipt(t, path)
 	}
-	leftovers, err := filepath.Glob(filepath.Join(annotationsFile+ciReceiptDirSuffix, "receipt-*.tmp"))
-	if err != nil || len(leftovers) != 0 {
-		t.Fatalf("temporary receipt files remain: %v (err %v)", leftovers, err)
+	if runtime.GOOS == "windows" {
+		return
+	}
+	assertPermissions(t, annotationsFile+ciReceiptDirSuffix, 0o700)
+	for _, path := range files {
+		assertPermissions(t, path, 0o600)
 	}
 }
 
-func decodeCIReceipt(t *testing.T, path string) CIReceipt {
+func TestWriteCIReceiptFileCreateFailure(t *testing.T) {
+	wantErr := errors.New("create failed")
+	original := createCIReceiptTemp
+	createCIReceiptTemp = func(string, string) (*os.File, error) { return nil, wantErr }
+	t.Cleanup(func() { createCIReceiptTemp = original })
+
+	err := writeCIReceiptFile(t.TempDir(), CIReceipt{})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("got error %v, want %v", err, wantErr)
+	}
+}
+
+func TestWriteCIReceiptFileWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	original := createCIReceiptTemp
+	createCIReceiptTemp = func(dir, _ string) (*os.File, error) {
+		path := filepath.Join(dir, "receipt-failed.json")
+		if err := os.WriteFile(path, []byte("partial"), 0o600); err != nil {
+			return nil, err
+		}
+		return os.Open(path)
+	}
+	t.Cleanup(func() { createCIReceiptTemp = original })
+
+	if err := writeCIReceiptFile(dir, CIReceipt{}); err == nil {
+		t.Fatal("got nil error, want write failure")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "receipt-failed.json")); !os.IsNotExist(err) {
+		t.Fatalf("partial receipt was not removed: %v", err)
+	}
+}
+
+func assertCIReceipt(t *testing.T, path string) {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var receipt CIReceipt
-	if err := json.Unmarshal(data, &receipt); err != nil {
-		t.Fatalf("invalid receipt %s: %v", data, err)
+	const want = `{"cli_telemetry_data":{"harness_cli_used":true}}`
+	if string(data) != want {
+		t.Fatalf("receipt = %s, want exactly %s", data, want)
 	}
-	return receipt
 }
 
-func assertJSONKeys(t *testing.T, fields map[string]json.RawMessage, want ...string) {
+func assertPermissions(t *testing.T, path string, want os.FileMode) {
 	t.Helper()
-	got := slices.Sorted(maps.Keys(fields))
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Fatalf("JSON keys = %v, want exactly %v", got, want)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != want {
+		t.Fatalf("%s permissions = %o, want %o", path, got, want)
 	}
 }

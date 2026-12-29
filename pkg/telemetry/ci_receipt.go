@@ -15,9 +15,10 @@ import (
 
 const (
 	ciAnnotationsFileEnv = "HARNESS_ANNOTATIONS_FILE"
-	ciStageIDEnv         = "HARNESS_STAGE_ID"
 	ciReceiptDirSuffix   = ".telemetry"
 )
+
+var createCIReceiptTemp = os.CreateTemp
 
 type CIReceipt struct {
 	CLITelemetryData *CLITelemetryData `json:"cli_telemetry_data,omitempty"`
@@ -45,35 +46,32 @@ func ciReceiptDirectoryFromEnv() string {
 	if annotationsFile == "" || !filepath.IsAbs(annotationsFile) {
 		return ""
 	}
-	if strings.TrimSpace(os.Getenv(hbase.EnvPipelineID)) == "" && strings.TrimSpace(os.Getenv(ciStageIDEnv)) == "" {
+	if strings.TrimSpace(os.Getenv(hbase.EnvPipelineID)) == "" {
 		return ""
 	}
 	return annotationsFile + ciReceiptDirSuffix
 }
 
-func writeCIReceiptFile(dir string, receipt CIReceipt) error {
+func writeCIReceiptFile(dir string, receipt CIReceipt) (err error) {
 	payload, err := json.Marshal(receipt)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "receipt-*.tmp")
+	file, err := createCIReceiptTemp(dir, "receipt-*.json")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	path := strings.TrimSuffix(tmp.Name(), ".tmp") + ".json"
-	if _, err := tmp.Write(payload); err != nil {
-		_ = tmp.Close()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(file.Name())
+		}
+	}()
+	if _, err = file.Write(payload); err != nil {
+		_ = file.Close()
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return file.Close()
 }

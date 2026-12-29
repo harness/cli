@@ -4,7 +4,6 @@
 package rootcmd
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/harness/cli/v3/pkg/hbase"
 	"github.com/harness/cli/v3/pkg/registry"
-	"github.com/harness/cli/v3/pkg/telemetry"
 )
 
 func TestSetupRootCommandsWriteCIReceipt(t *testing.T) {
@@ -34,7 +32,6 @@ func TestSetupRootCommandsWriteCIReceipt(t *testing.T) {
 			annotationsFile := filepath.Join(t.TempDir(), "annotations.json")
 			t.Setenv("HARNESS_ANNOTATIONS_FILE", annotationsFile)
 			t.Setenv(hbase.EnvPipelineID, "pipeline")
-			t.Setenv("HARNESS_STAGE_ID", "")
 			executed := false
 			root := &cobra.Command{Use: "harness", RunE: func(*cobra.Command, []string) error {
 				executed = true
@@ -56,7 +53,6 @@ func TestExecuteRootWritesCIReceiptForUnsuccessfulInvocation(t *testing.T) {
 	annotationsFile := filepath.Join(t.TempDir(), "annotations.json")
 	t.Setenv("HARNESS_ANNOTATIONS_FILE", annotationsFile)
 	t.Setenv(hbase.EnvPipelineID, "pipeline")
-	t.Setenv("HARNESS_STAGE_ID", "")
 	preRunCalled := false
 	commandErr := errors.New("command failed")
 	root := &cobra.Command{
@@ -88,7 +84,6 @@ func TestExecuteRootIgnoresReceiptWriteFailure(t *testing.T) {
 	}
 	t.Setenv("HARNESS_ANNOTATIONS_FILE", filepath.Join(blockingFile, "annotations.json"))
 	t.Setenv(hbase.EnvPipelineID, "pipeline")
-	t.Setenv("HARNESS_STAGE_ID", "")
 	executed := false
 	root := &cobra.Command{Use: "harness", RunE: func(*cobra.Command, []string) error {
 		executed = true
@@ -114,11 +109,8 @@ func assertHarnessCLIReceipt(t *testing.T, annotationsFile string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var receipt telemetry.CIReceipt
-	if err := json.Unmarshal(data, &receipt); err != nil {
-		t.Fatal(err)
-	}
-	if receipt.CLITelemetryData == nil || !receipt.CLITelemetryData.HarnessCLIUsed {
-		t.Fatalf("invocation did not record Harness CLI usage: %+v", receipt)
+	const want = `{"cli_telemetry_data":{"harness_cli_used":true}}`
+	if string(data) != want {
+		t.Fatalf("receipt = %s, want exactly %s", data, want)
 	}
 }
