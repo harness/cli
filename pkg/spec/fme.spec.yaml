@@ -1890,7 +1890,7 @@ commands:
       path: /fme/api/v4/attributes
       items_expr: it.data
       item_item_expr: it
-      get_id_expr: it.id
+      get_id_expr: "-"
       query_params:
         account_id: auth.account
         organization_identifier: auth.org
@@ -1980,6 +1980,9 @@ commands:
       path: /fme/api/v4/attributes/{{ctx.id}}
       get_path: /fme/api/v4/attributes/{{ctx.id}}
       update_strategy: get-then-patch
+      update_body_init:
+        comment: 'flags.comment != "" ? flags.comment : nil'
+        title: 'flags.title != "" ? flags.title : nil'
       update_body_pick: "{displayName: it.displayName, description: it.description, dataType: it.dataType, isSearchable: it.isSearchable, suggestedValues: it.suggestedValues}"
       update_body_wrap: ""
       query_params:
@@ -1999,9 +2002,9 @@ commands:
     confirm_mode: prompt
     short: "Delete an attribute: harness delete attribute <attribute-id> --traffic-type user [--title <text>] [--comment <text>]"
     long: |
-      Deletes the attribute and returns governance status NONE. Stored identity values
-      are removed asynchronously; existing targeting rules are not changed. The CLI
-      does not poll or wait for identity cleanup.
+      Deletes the attribute. Stored identity values are removed asynchronously;
+      existing targeting rules are not changed. The CLI does not poll or wait for
+      identity cleanup.
     handler_type: endpoint
     flags:
       - name: traffic-type
