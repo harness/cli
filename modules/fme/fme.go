@@ -19,4 +19,5 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterFieldType("metric_refs", metricRefsFieldType)
 	reg.RegisterFlagResolveFn(resolveKeysFileFnID, resolveKeysFile)
 	reg.RegisterEndpointValidatorFn(validateSegmentKeysID, validateSegmentKeys)
+	reg.RegisterEndpointValidatorFn(validateSegmentDefinitionID, validateSegmentDefinition)
 }
