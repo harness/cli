@@ -35,6 +35,7 @@ func TestValidateSegmentDefinition(t *testing.T) {
 		{"segment type is case insensitive", nil, cmdctx.EndpointRequest{Method: "PATCH", QueryParams: map[string]string{"segment_type": "rule_based"}, Body: `{"rules":[]}`}, ""},
 		{"file with title", map[string]any{"file": "b.json", "title": "t"}, cmdctx.EndpointRequest{Method: "PATCH", QueryParams: rb, Body: `{"rules":[]}`}, "--title cannot be combined with -f"},
 		{"file with comment", map[string]any{"file": "b.json", "comment": "c"}, cmdctx.EndpointRequest{Method: "PATCH", QueryParams: rb, Body: `{"rules":[]}`}, "--comment cannot be combined with -f"},
+		{"surrogate escape in json", nil, cmdctx.EndpointRequest{Method: "PATCH", QueryParams: rb, Body: `{"comment":"\uD83D\uDE00","rules":[]}`}, ""},
 		{"title without file", map[string]any{"title": "t"}, cmdctx.EndpointRequest{Method: "POST", QueryParams: rb, Body: map[string]any{"title": "t"}}, ""},
 		{"file only", map[string]any{"file": "b.json"}, cmdctx.EndpointRequest{Method: "PATCH", QueryParams: rb, Body: `{"title":"t","rules":[]}`}, ""},
 		{"empty body", nil, cmdctx.EndpointRequest{Method: "POST", QueryParams: rb}, ""},
@@ -51,5 +52,18 @@ func TestValidateSegmentDefinition(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestValidateSegmentDefinitionFileWithMutation(t *testing.T) {
+	ctx := &cmdctx.Ctx{
+		FlagValues:    map[string]any{"file": "b.json"},
+		MutationFlags: []cmdctx.FieldMutation{{Kind: cmdctx.MutationSet, Raw: "excluded_keys.a"}},
+	}
+	err := validateSegmentDefinition(ctx, cmdctx.EndpointRequest{
+		Method: "PATCH", QueryParams: map[string]string{"segment_type": "RULE_BASED"}, Body: `{"rules":[]}`,
+	})
+	if err == nil || !strings.Contains(err.Error(), "--set, --add and --del cannot be combined with -f") {
+		t.Fatalf("err = %v, want mutation/-f conflict", err)
 	}
 }

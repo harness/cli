@@ -4,6 +4,7 @@
 package fme
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -21,8 +22,8 @@ const (
 var ruleBasedOnlyFields = []string{"rules", "excludedKeys", "excludedSegments"}
 
 // validateSegmentDefinition rejects writes the server would silently ignore (fields that
-// do not apply to the segment type, or --title/--comment/--description next to -f).
-// It does not run on the --set/--add/--del update path, which skips validators.
+// do not apply to the segment type, or flag edits next to -f, which sends the file as the
+// whole body). It does not run on the --set/--add/--del update path, which skips validators.
 func validateSegmentDefinition(ctx *cmdctx.Ctx, req cmdctx.EndpointRequest) error {
 	fields, err := bodyFields(req.Body)
 	if err != nil {
@@ -33,6 +34,9 @@ func validateSegmentDefinition(ctx *cmdctx.Ctx, req cmdctx.EndpointRequest) erro
 			if cmdctx.GetString(ctx.FlagValues, flag) != "" {
 				return fmt.Errorf("--%s cannot be combined with -f: put %q in the file instead", flag, flag)
 			}
+		}
+		if len(ctx.MutationFlags) > 0 {
+			return fmt.Errorf("--set, --add and --del cannot be combined with -f: put the changes in the file instead")
 		}
 	}
 
@@ -71,7 +75,11 @@ func bodyFields(body any) (map[string]any, error) {
 	case map[string]any:
 		return b, nil
 	case string:
+		// JSON first: the YAML scanner rejects valid JSON such as UTF-16 surrogate escapes.
 		var fields map[string]any
+		if json.Unmarshal([]byte(b), &fields) == nil {
+			return fields, nil
+		}
 		if err := yaml.Unmarshal([]byte(b), &fields); err != nil {
 			return nil, fmt.Errorf("could not parse the -f body: %w", err)
 		}
