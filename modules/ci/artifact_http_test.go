@@ -159,3 +159,14 @@ func TestPushGenericFile_ServerError(t *testing.T) {
 		t.Errorf("expected 500, got %d", resp.StatusCode)
 	}
 }
+
+// Regression for CI-27099: a nil Proxy made uploads ignore HTTPS_PROXY.
+func TestArtifactHTTPClient_HonorsProxyEnvironment(t *testing.T) {
+	tr, ok := artifactHTTPClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("unexpected transport type %T", artifactHTTPClient.Transport)
+	}
+	if tr.Proxy == nil {
+		t.Fatal("transport Proxy is nil; HTTPS_PROXY/NO_PROXY would be ignored")
+	}
+}
