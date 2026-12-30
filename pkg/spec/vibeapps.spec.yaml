@@ -418,6 +418,8 @@ commands:
       no_account_id: true
       query_params:
         sortBy: '"createdAt"'
+        organizationId: 'providedFlags["org"] == true || providedFlags["project"] == true ? auth.org : ""'
+        projectId: 'providedFlags["org"] == true || providedFlags["project"] == true ? auth.project : ""'
       items_expr: it.content
       get_id_expr: it.id
       completion:
@@ -461,7 +463,7 @@ commands:
       - name: status
         is_multi: true
         description: Filter by app status or EXPIRING (repeatable)
-        completion_values: [PENDING_ONBOARDING, PROVISIONING, DEPLOYING, ADMIN_APPROVAL_WAITING, ACTIVE, FAILED, STOPPED, DEGRADED, EXPIRING]
+        completion_values: [PROVISIONING, DEPLOYING, ADMIN_APPROVAL_WAITING, ACTIVE, FAILED, STOPPED, DEGRADED, EXPIRING]
       - name: all-owners
         is_bool: true
         description: Include apps created by anyone in the space (requires core_account_edit)
