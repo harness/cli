@@ -50,12 +50,13 @@ func linkedVibeSpaceID() (string, error) {
 	return link.SpaceID, nil
 }
 
-// lookupVibeSpace finds the one space of the effective org/project. Core auth
-// refuses to run a command without both, so there is no account-wide fallback.
+// lookupVibeSpace finds the account's Vibe space: the oldest one, so every
+// org/project scope of the profile resolves to the same space.
 func lookupVibeSpace(ctx *cmdctx.Ctx) (*vibeSpace, error) {
 	query := map[string]string{
-		"organizationId": ctx.Auth.OrgID,
-		"projectId":      ctx.Auth.ProjectID,
+		"sortBy": "createdAt",
+		"order":  "asc",
+		"size":   "1",
 	}
 
 	apiClient := client.New(ctx)
@@ -71,7 +72,7 @@ func lookupVibeSpace(ctx *cmdctx.Ctx) (*vibeSpace, error) {
 		return nil, fmt.Errorf("parsing Vibe space lookup response: %w", err)
 	}
 	if len(page.Content) == 0 || page.Content[0].ID == "" {
-		return nil, fmt.Errorf("no Vibe space found for org %q and project %q; create a space for this project in the Vibe UI", ctx.Auth.OrgID, ctx.Auth.ProjectID)
+		return nil, fmt.Errorf("no Vibe space found in account %q; create a space in the Vibe UI", ctx.Auth.AccountID)
 	}
 	space := &page.Content[0]
 	if space.Status != "ACTIVE" {
