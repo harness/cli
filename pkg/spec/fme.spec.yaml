@@ -320,13 +320,14 @@ nouns:
       - id: excluded_keys
         expr: join(it.excludedKeys ?? [], ", ")
         mutable_path: excludedKeys
-        field_type: set
+        field_type: fme:string_set
         width_max: 60
       - id: excluded_segments
         expr: join(map(it.excludedSegments ?? [], {#.name}), ", ")
         width_max: 60
       - id: rules
-        expr: len(it.rules ?? [])
+        expr: 'join(map(it.rules ?? [], join(map(#.matchers ?? [], (#.negate ?? false ? "NOT " : "") + (#.attribute ?? "key") + " " + #.type + (#.strings != nil ? " [" + join(#.strings, ",") + "]" : "")), " AND ")), "; ")'
+        width_max: 80
       - id: status
         expr: it.status
       - id: created
