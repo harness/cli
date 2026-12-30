@@ -197,6 +197,40 @@ nouns:
       - id: name
         expr: it.name
 
+  - noun: attribute
+    short_desc: A Harness FME attribute in the schema of a traffic type.
+    noun_aliases: [attributes, attr]
+    fields:
+      - id: id
+        expr: it.id
+      - id: traffic_type
+        label: Traffic Type
+        expr: it.trafficType.name
+      - id: display_name
+        label: Display Name
+        expr: it.displayName
+        mutable_path: displayName
+      - id: description
+        expr: it.description ?? ""
+        mutable_path: description
+        width_max: 60
+      - id: data_type
+        label: Data Type
+        expr: it.dataType ?? ""
+        mutable_path: dataType
+      - id: is_searchable
+        label: Searchable
+        expr: it.isSearchable
+        mutable_path: isSearchable
+        field_type: bool
+      - id: suggested_values
+        label: Suggested Values
+        expr: join(it.suggestedValues ?? [], ", ")
+        mutable_path: suggestedValues
+        field_type: set
+      - id: modified
+        expr: it.modifiedAt
+
   # An event type has no name or description by design: the events pipeline records neither,
   # so the id *is* the event name. Only event types with events in the last 30 days are visible.
   - noun: event_type
@@ -1838,6 +1872,159 @@ commands:
         account_id: auth.account
         organization_identifier: auth.org
         project_identifier: auth.project
+
+  # ── attribute ────────────────────────────────────────────────────────────────
+
+  - command: list attribute
+    verb: list
+    noun: attribute
+    short: "List attributes for a traffic type: harness list attribute --traffic-type user"
+    handler_type: endpoint
+    flags:
+      - name: traffic-type
+        description: Traffic type name or id (required)
+        required: true
+      - name: name
+        description: Case-insensitive prefix match on attribute id (not display name)
+    endpoint:
+      path: /fme/api/v4/attributes
+      items_expr: it.data
+      item_item_expr: it
+      get_id_expr: "-"
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        traffic_type: flags["traffic-type"]
+        name: flags.name
+      paging:
+        paging_strategy: offset_limit
+        page_index_param: offset
+        page_size_param: limit
+        page_size_default: 20
+        page_size_max: 100
+        total_expr: it.totalCount
+        countable: true
+      columns: [id, traffic_type, display_name, data_type, is_searchable, modified]
+
+  - command: get attribute
+    verb: get
+    noun: attribute
+    short: "Get an attribute by id: harness get attribute <attribute-id> --traffic-type user"
+    handler_type: endpoint
+    flags:
+      - name: traffic-type
+        description: Traffic type name or id (required)
+        required: true
+    endpoint:
+      path: /fme/api/v4/attributes/{{ctx.id}}
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        traffic_type: flags["traffic-type"]
+      item_expr: it
+      yaml_pick_expr: it
+
+  - command: create attribute
+    verb: create
+    noun: attribute
+    short: "Create an attribute: harness create attribute <attribute-id> --traffic-type user (or -f attribute.json)"
+    handler_type: endpoint
+    flags:
+      - name: traffic-type
+        description: Traffic type name or id; required unless supplied via -f
+      - name: comment
+        description: Audit comment
+      - name: title
+        description: Audit title
+    flags_builtin:
+      set: true
+    endpoint:
+      method: POST
+      file_body: optional
+      path: /fme/api/v4/attributes
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+      create_strategy: set-fields
+      create_body_init:
+        id: ctx.id
+        trafficType: flags["traffic-type"]
+        comment: 'flags.comment != "" ? flags.comment : nil'
+        title: 'flags.title != "" ? flags.title : nil'
+      create_body_wrap: ""
+      item_expr: it.entity
+      text_header: "\nCreated attribute {{it.id}}\n"
+
+  - command: update attribute
+    verb: update
+    noun: attribute
+    short: "Update an attribute: harness update attribute <attribute-id> --traffic-type user --set description=foo (or -f patch.json)"
+    handler_type: endpoint
+    flags:
+      - name: traffic-type
+        description: Traffic type name or id (required)
+        required: true
+      - name: comment
+        description: Audit comment
+      - name: title
+        description: Audit title
+    flags_builtin:
+      set: true
+      del: true
+    endpoint:
+      method: PATCH
+      file_body: optional
+      path: /fme/api/v4/attributes/{{ctx.id}}
+      get_path: /fme/api/v4/attributes/{{ctx.id}}
+      update_strategy: get-then-patch
+      update_body_init:
+        comment: 'flags.comment != "" ? flags.comment : nil'
+        title: 'flags.title != "" ? flags.title : nil'
+      update_body_pick: "{displayName: it.displayName, description: it.description, dataType: it.dataType, isSearchable: it.isSearchable, suggestedValues: it.suggestedValues}"
+      update_body_wrap: ""
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        traffic_type: flags["traffic-type"]
+      body_params:
+        comment: 'flags.comment != "" ? flags.comment : nil'
+        title: 'flags.title != "" ? flags.title : nil'
+      item_expr: it.entity
+      text_header: "\nUpdated attribute {{ctx.id}}\n"
+
+  - command: delete attribute
+    verb: delete
+    noun: attribute
+    confirm_mode: prompt
+    short: "Delete an attribute: harness delete attribute <attribute-id> --traffic-type user [--title <text>] [--comment <text>]"
+    long: |
+      Deletes the attribute. Stored identity values are removed asynchronously;
+      existing targeting rules are not changed. The CLI does not poll or wait for
+      identity cleanup.
+    handler_type: endpoint
+    flags:
+      - name: traffic-type
+        description: Traffic type name or id (required)
+        required: true
+      - name: comment
+        description: Audit comment
+      - name: title
+        description: Audit title
+    endpoint:
+      method: DELETE
+      path: /fme/api/v4/attributes/{{ctx.id}}
+      query_params:
+        account_id: auth.account
+        organization_identifier: auth.org
+        project_identifier: auth.project
+        traffic_type: flags["traffic-type"]
+      body_params:
+        comment: 'flags.comment != "" ? flags.comment : nil'
+        title: 'flags.title != "" ? flags.title : nil'
 
   # ── rollout_status ────────────────────────────────────────────────────────────
 
