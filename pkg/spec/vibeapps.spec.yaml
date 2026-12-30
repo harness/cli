@@ -18,9 +18,9 @@ help_text: |
       harness get vibeapp:summary [--space <space-id>]
 
   App commands default to `--space auto`: an explicit space id wins, then a
-  linked project's `.harness/vibeapp.yaml`, then the configured org/project's
-  space. Configure org and project with `harness auth setscope` before using
-  automatic resolution; they are required for every authenticated command.
+  linked project's `.harness/vibeapp.yaml`, then the account's oldest space.
+  The configured org and project do not affect which space is used, but they
+  are still required for every authenticated command (`harness auth setscope`).
 
   ### Versions and runs
 
@@ -418,6 +418,8 @@ commands:
       no_account_id: true
       query_params:
         sortBy: '"createdAt"'
+        organizationId: 'providedFlags["org"] == true || providedFlags["project"] == true ? auth.org : ""'
+        projectId: 'providedFlags["org"] == true || providedFlags["project"] == true ? auth.project : ""'
       items_expr: it.content
       get_id_expr: it.id
       completion:
@@ -457,11 +459,11 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: status
         is_multi: true
         description: Filter by app status or EXPIRING (repeatable)
-        completion_values: [PENDING_ONBOARDING, PROVISIONING, DEPLOYING, ADMIN_APPROVAL_WAITING, ACTIVE, FAILED, STOPPED, DEGRADED, EXPIRING]
+        completion_values: [PROVISIONING, DEPLOYING, ADMIN_APPROVAL_WAITING, ACTIVE, FAILED, STOPPED, DEGRADED, EXPIRING]
       - name: all-owners
         is_bool: true
         description: Include apps created by anyone in the space (requires core_account_edit)
@@ -507,7 +509,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
     endpoint:
       path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.id}}
       no_account_id: true
@@ -527,7 +529,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
     endpoint:
       path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/summary
       no_account_id: true
@@ -548,7 +550,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: env
         description: "Stored environment to read: default, preview, or production (default: all three)"
         completion_values: [default, preview, production]
@@ -611,7 +613,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: env
         required: true
         description: "Stored environment to replace: default, preview, or production"
@@ -653,7 +655,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
     endpoint:
       path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.parentId}}/environments
       no_account_id: true
@@ -683,7 +685,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
     endpoint:
       method: PATCH
       path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.id}}
@@ -711,7 +713,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: subdomain
         required: true
         description: New lowercase DNS label (at most 26 characters, starting with a letter)
@@ -733,7 +735,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
     endpoint:
       method: DELETE
       path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.id}}
@@ -770,7 +772,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: name
         description: "App name for a new app (default: project directory name)"
       - name: description
@@ -823,7 +825,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: no-follow
         is_bool: true
         description: Start or locate the run, print its follow command, and return immediately
@@ -859,7 +861,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: no-follow
         is_bool: true
         description: Start the workflow, print how to check it, and return immediately
@@ -888,7 +890,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: size
         required: true
         description: "Resource size: SMALL, MEDIUM, LARGE, or XLARGE"
@@ -915,7 +917,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
     endpoint:
       path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.parentId}}/versions
       no_account_id: true
@@ -966,7 +968,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
     endpoint:
       path: /vibe-mode/v2/vibe-spaces/{{flags.space}}/apps/{{ctx.parentId}}/onboardings
       no_account_id: true
@@ -1004,7 +1006,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: fields
         description: "Fields to extract, tab-separated on one line (for example id,status)"
 
@@ -1024,7 +1026,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: gate
         default: publish
         description: "Gate to decide: publish or security"
@@ -1067,7 +1069,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: stage
         description: "Stage logs to read or download: BUILD, PREVIEW, SECURITY, PUBLISH, PUBLISH_GATE, or PROVISION"
         completion_values: [BUILD, PREVIEW, SECURITY, PUBLISH, PUBLISH_GATE, PROVISION]
@@ -1095,7 +1097,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: kind
         is_multi: true
         comma_separated: true
@@ -1149,7 +1151,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: fields
         description: "Fields to extract, tab-separated on one line (for example id,status)"
 
@@ -1169,7 +1171,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: gate
         default: publish
         description: "Gate to decide: publish or security"
@@ -1212,7 +1214,7 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"
       - name: stage
         description: "Stage logs to read or download: BUILD, PREVIEW, SECURITY, PUBLISH, or PUBLISH_GATE"
         completion_values: [BUILD, PREVIEW, SECURITY, PUBLISH, PUBLISH_GATE]
@@ -1241,4 +1243,4 @@ commands:
       - name: space
         default: auto
         flag_resolve_fn: resolve_vibe_space
-        description: "Vibe space ID (default: auto resolves the link file or configured scope)"
+        description: "Vibe space ID (default: auto resolves the link file, then the account's space)"

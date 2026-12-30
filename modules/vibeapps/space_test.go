@@ -162,33 +162,35 @@ func TestResolveVibeSpaceLinked(t *testing.T) {
 	}
 }
 
-func TestResolveVibeSpaceProject(t *testing.T) {
+func TestResolveVibeSpaceAccount(t *testing.T) {
 	t.Chdir(t.TempDir())
-	apiURL, calls := spaceTestServer(t, http.StatusOK, spacePage(vibeSpace{ID: "project-space", Status: "ACTIVE"}), func(r *http.Request) {
-		want := url.Values{"organizationId": {"org"}, "projectId": {"project"}}
+	apiURL, calls := spaceTestServer(t, http.StatusOK, spacePage(vibeSpace{ID: "account-space", Status: "ACTIVE"}), func(r *http.Request) {
+		want := url.Values{"sortBy": {"createdAt"}, "order": {"asc"}, "size": {"1"}}
 		if !reflect.DeepEqual(r.URL.Query(), want) {
 			t.Errorf("query = %v, want %v", r.URL.Query(), want)
 		}
 	})
-	ctx := spaceTestContext(apiURL, "org", "project")
-	var result *cmdctx.FlagResolveResult
-	_, err := captureSpaceStderr(t, func() error {
-		var resolveErr error
-		result, resolveErr = resolveVibeSpace(ctx, "auto")
-		return resolveErr
-	})
-	if err != nil {
-		t.Fatalf("resolveVibeSpace: %v", err)
+	for _, scope := range [][2]string{{"org", "project"}, {"other-org", "other-project"}} {
+		ctx := spaceTestContext(apiURL, scope[0], scope[1])
+		var result *cmdctx.FlagResolveResult
+		_, err := captureSpaceStderr(t, func() error {
+			var resolveErr error
+			result, resolveErr = resolveVibeSpace(ctx, "auto")
+			return resolveErr
+		})
+		if err != nil {
+			t.Fatalf("resolveVibeSpace(%v): %v", scope, err)
+		}
+		if result.Value != "account-space" {
+			t.Errorf("space for %v = %q, want account-space", scope, result.Value)
+		}
 	}
-	if result.Value != "project-space" {
-		t.Errorf("space = %q, want project-space", result.Value)
-	}
-	if calls.Load() != 1 {
-		t.Errorf("HTTP calls = %d, want 1", calls.Load())
+	if calls.Load() != 2 {
+		t.Errorf("HTTP calls = %d, want 2", calls.Load())
 	}
 }
 
-func TestResolveVibeSpaceProjectNotFound(t *testing.T) {
+func TestResolveVibeSpaceAccountNotFound(t *testing.T) {
 	t.Chdir(t.TempDir())
 	apiURL, _ := spaceTestServer(t, http.StatusOK, spacePage(), nil)
 	ctx := spaceTestContext(apiURL, "org", "project")
@@ -196,14 +198,14 @@ func TestResolveVibeSpaceProjectNotFound(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	for _, want := range []string{"org", "project", "create a space", "Vibe UI"} {
+	for _, want := range []string{"test-account", "create a space", "Vibe UI"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %q, want %q", err, want)
 		}
 	}
 }
 
-func TestResolveVibeSpaceProjectNotActive(t *testing.T) {
+func TestResolveVibeSpaceAccountNotActive(t *testing.T) {
 	for _, status := range []string{"PROVISIONING", "FAILED"} {
 		t.Run(status, func(t *testing.T) {
 			t.Chdir(t.TempDir())
