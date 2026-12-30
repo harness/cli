@@ -17,6 +17,8 @@ func ModuleInit(reg registry.ModuleRegistrar) {
 	reg.RegisterFieldType("tags", tagsFieldType)
 	reg.RegisterFieldType("flag_sets", flagSetsFieldType)
 	reg.RegisterFieldType("metric_refs", metricRefsFieldType)
+	reg.RegisterFieldType("string_set", stringSetFieldType)
 	reg.RegisterFlagResolveFn(resolveKeysFileFnID, resolveKeysFile)
 	reg.RegisterEndpointValidatorFn(validateSegmentKeysID, validateSegmentKeys)
+	reg.RegisterEndpointValidatorFn(validateSegmentDefinitionID, validateSegmentDefinition)
 }

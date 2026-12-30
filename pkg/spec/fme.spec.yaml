@@ -303,16 +303,31 @@ nouns:
         field_type: ts
 
   - noun: segment_definition
-    short_desc: A segment's environment-specific targeting definition (used for field lookup only).
+    short_desc: A segment's environment-specific targeting definition (STANDARD or RULE_BASED).
     fields:
       - id: segment
         expr: it.segment.name
       - id: environment
         expr: it.environment.name
+      - id: segment_type
+        expr: it.segmentType ?? "STANDARD"
       - id: description
         expr: it.description ?? ""
         mutable_path: description
         width_max: 60
+      # RULE_BASED only. rules and excluded_segments are structured lists, so they are
+      # display-only here and are edited with -f.
+      - id: excluded_keys
+        expr: join(it.excludedKeys ?? [], ", ")
+        mutable_path: excludedKeys
+        field_type: fme:string_set
+        width_max: 60
+      - id: excluded_segments
+        expr: join(map(it.excludedSegments ?? [], {#.name}), ", ")
+        width_max: 60
+      - id: rules
+        expr: 'join(map(it.rules ?? [], join(map(#.matchers ?? [], (#.negate ?? false ? "NOT " : "") + (#.attribute ?? "key") + " " + #.type + (#.strings != nil ? " [" + join(#.strings, ",") + "]" : "")), " AND ")), "; ")'
+        width_max: 80
       - id: status
         expr: it.status
       - id: created
@@ -1282,13 +1297,16 @@ commands:
     verb: get
     noun: segment
     noun_variant: definition
-    short: "Get a segment definition: harness get segment:definition <segment-name> --env <env-id>"
+    short: "Get a segment definition: harness get segment:definition <segment-name> --env <env-id> [--segment-type RULE_BASED]"
     handler_type: endpoint
     fields_noun: segment_definition
     flags:
       - name: env
         description: Environment identifier (required)
         required: true
+      - name: segment-type
+        description: "Segment type: STANDARD (default) or RULE_BASED"
+        completion_values: [STANDARD, RULE_BASED]
     endpoint:
       path: /fme/api/v4/segment-definitions/{{ctx.id}}
       query_params:
@@ -1296,6 +1314,7 @@ commands:
         organization_identifier: auth.org
         project_identifier: auth.project
         environment_id: flags.env
+        segment_type: flags["segment-type"]
       item_expr: it
       yaml_pick_expr: it
 
@@ -1303,7 +1322,7 @@ commands:
     verb: create
     noun: segment
     noun_variant: definition
-    short: "Create a segment definition in an environment: harness create segment:definition <segment-name> --env <env-id> [--description desc]"
+    short: "Create a segment definition in an environment: harness create segment:definition <segment-name> --env <env-id> [--segment-type RULE_BASED] [--description desc] (or -f body.json)"
     handler_type: endpoint
     fields_noun: segment_definition
     flags:
@@ -1311,17 +1330,31 @@ commands:
         description: Environment identifier (required)
         required: true
       - name: description
-        description: Definition description
+        description: Definition description (STANDARD only)
+      - name: segment-type
+        description: "Segment type: STANDARD (default) or RULE_BASED"
+        completion_values: [STANDARD, RULE_BASED]
+      - name: comment
+        description: Audit comment
+      - name: title
+        description: Audit title
     endpoint:
       method: POST
+      file_body: optional
       path: /fme/api/v4/segment-definitions/{{ctx.id}}
       query_params:
         account_id: auth.account
         organization_identifier: auth.org
         project_identifier: auth.project
         environment_id: flags.env
+        segment_type: flags["segment-type"]
+      validators_endpoint: [validate_segment_definition]
+      # A RULE_BASED create only takes title/comment and makes an empty shell; rules are
+      # added afterwards with update.
       body_params:
         description: 'flags.description != "" ? flags.description : nil'
+        comment: 'flags.comment != "" ? flags.comment : nil'
+        title: 'flags.title != "" ? flags.title : nil'
       item_expr: it.entity
       text_header: "\nCreated segment definition for {{ctx.id}} in {{flags.env}}\n"
 
@@ -1329,28 +1362,46 @@ commands:
     verb: update
     noun: segment
     noun_variant: definition
-    short: "Update a segment definition: harness update segment:definition <segment-name> --env <env-id> --set description=foo"
+    short: "Update a segment definition: harness update segment:definition <segment-name> --env <env-id> --set description=foo (STANDARD) or --add excluded_keys.<key> / -f body.json for rules, excludedKeys, excludedSegments (RULE_BASED, with --segment-type RULE_BASED)"
     handler_type: endpoint
     fields_noun: segment_definition
     flags:
       - name: env
         description: Environment identifier (required)
         required: true
+      - name: segment-type
+        description: "Segment type: STANDARD (default) or RULE_BASED"
+        completion_values: [STANDARD, RULE_BASED]
+      - name: comment
+        description: Audit comment
+      - name: title
+        description: Audit title
     flags_builtin:
       set: true
       del: true
     endpoint:
       method: PATCH
+      file_body: optional
       path: /fme/api/v4/segment-definitions/{{ctx.id}}
       get_path: /fme/api/v4/segment-definitions/{{ctx.id}}
       update_strategy: get-then-patch
-      update_body_pick: "{description: it.description}"
+      # description is STANDARD only; excludedKeys is RULE_BASED only. The server ignores
+      # the one that does not apply to the segment type, and a PATCH is sparse, so only the
+      # field you --set/--add/--del is sent. rules and excludedSegments are -f only.
+      update_body_pick: "{description: it.description, excludedKeys: it.excludedKeys}"
       update_body_wrap: ""
+      validators_endpoint: [validate_segment_definition]
+      # comment/title are write-only audit metadata, so they are body_params rather than
+      # part of the pick (a picked nil would be sent as null, i.e. "delete this field").
+      body_params:
+        comment: 'flags.comment != "" ? flags.comment : nil'
+        title: 'flags.title != "" ? flags.title : nil'
       query_params:
         account_id: auth.account
         organization_identifier: auth.org
         project_identifier: auth.project
         environment_id: flags.env
+        segment_type: flags["segment-type"]
       item_expr: it.entity
       text_header: "\nUpdated segment definition for {{ctx.id}} in {{flags.env}}\n"
 
@@ -1359,12 +1410,15 @@ commands:
     noun: segment
     noun_variant: definition
     confirm_mode: prompt
-    short: "Delete (archive) a segment definition from an environment: harness delete segment:definition <segment-name> --env <env-id> [--comment <text>] [--title <text>]"
+    short: "Delete (archive) a segment definition from an environment: harness delete segment:definition <segment-name> --env <env-id> [--segment-type RULE_BASED] [--comment <text>] [--title <text>]"
     handler_type: endpoint
     flags:
       - name: env
         description: Environment identifier (required)
         required: true
+      - name: segment-type
+        description: "Segment type: STANDARD (default) or RULE_BASED"
+        completion_values: [STANDARD, RULE_BASED]
       - name: comment
         description: Audit comment
       - name: title
@@ -1377,6 +1431,7 @@ commands:
         organization_identifier: auth.org
         project_identifier: auth.project
         environment_id: flags.env
+        segment_type: flags["segment-type"]
       # comment/title travel as a JSON body (not query params): FME-19742 changed this
       # resource's delete() to take @Valid SegmentDefinitionDeleteRequest with no
       # @QueryParam, same as feature_flag/environment delete.

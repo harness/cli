@@ -698,7 +698,7 @@ Run JMeter, Locust, and k6 load tests against your services. A **loadtest** is a
 
 ### Feature Management & Experimentation (`fme`)
 
-Manage feature flags, segments, metrics, and their per-environment definitions. Segments require `--segment-type STANDARD|LARGE|RULE_BASED`, and `--env` takes the environment ID (not the name) shown by `list fme_environment`. `create feature_flag:definition` takes its body from `-f`, and `create segment:definition` takes `--description`; neither supports `--set`.
+Manage feature flags, segments, metrics, and their per-environment definitions. Segments require `--segment-type STANDARD|LARGE|RULE_BASED`, and `--env` takes the environment ID (not the name) shown by `list fme_environment`. `create feature_flag:definition` takes its body from `-f`, and `create segment:definition` takes `--description`; neither supports `--set`. `segment:definition` defaults to STANDARD; pass `--segment-type RULE_BASED` to `get`, `create`, `update` and `delete` for rule-based segments (edit `rules` and `excludedSegments` with `-f`, `excluded_keys` with `--add`/`--del`).
 
 | Noun                        | list | get | create | update | delete | execute |
 | --------------------------- | :--: | :-: | :----: | :----: | :----: | :-----: |
