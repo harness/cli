@@ -117,6 +117,61 @@ func TestDoRequest_APIErrorFields(t *testing.T) {
 	}
 }
 
+func TestAPIErrorMessage(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{name: "message precedence", status: 402, body: `{"message":"legacy message","detail":"problem detail","title":"problem title"}`, want: "legacy message"},
+		{name: "wrong detail type preserves message", status: 400, body: `{"detail":["a"],"message":"M"}`, want: "M"},
+		{name: "wrong title type preserves message", status: 400, body: `{"title":5,"message":"M"}`, want: "M"},
+		{name: "wrong message type falls back to detail", status: 400, body: `{"message":123,"detail":"d"}`, want: "d"},
+		{name: "wrong detail type falls back to title", status: 400, body: `{"detail":{"x":1},"title":"T"}`, want: "T"},
+		{name: "governance errors", status: 422, body: `{"type":"https://developer.harness.io/docs/api-reference/errors#governance-error","status":422,"title":"Governance Policy Violation","errorType":"governanceError","detail":"One or more governance policies returned ERROR","instance":"/v4/feature-flag-definitions/my-flag","errors":[{"errorType":"governancePolicy","title":"require-jira-link","detail":"JIRA issue reference is required"}]}`, want: "One or more governance policies returned ERROR; require-jira-link: JIRA issue reference is required"},
+		{name: "malformed errors entries", status: 400, body: `{"title":"Validation failed","errors":[null,42,"bad",[],{"title":5,"detail":{}},{"title":"Title only"},{"detail":"Detail only"},{"title":"Both","detail":"Present"}]}`, want: "Validation failed; Title only; Detail only; Both: Present"},
+		{name: "very long errors entries", status: 422, body: `{"detail":"Governance failure","errors":[{"title":"` + strings.Repeat("x", 300) + `","detail":"` + strings.Repeat("y", 300) + `"}]}`, want: "Governance failure; " + strings.Repeat("x", maxAPIErrorDisplayLen-len("Governance failure; ")) + "..."},
+		{name: "trimmed detail", status: 402, body: `{"status":402,"title":"Payment Required","detail":"  Account is read-only\n"}`, want: "Account is read-only"},
+		{name: "blank detail title fallback", status: 402, body: `{"status":402,"title":"  Payment Required\n","detail":" \t"}`, want: "Payment Required"},
+		{name: "oversized detail", status: 402, body: `{"status":402,"detail":"` + strings.Repeat("x", 1000) + `"}`, want: strings.Repeat("x", 200) + "..."},
+		{name: "multibyte detail truncation", status: 402, body: `{"detail":"` + strings.Repeat("界", 201) + `"}`, want: strings.Repeat("界", 200) + "..."},
+		{name: "missing fields raw fallback", status: 402, body: `{"status":402,"errorType":"paymentRequired"}`, want: `{"status":402,"errorType":"paymentRequired"}`},
+		{name: "malformed JSON raw fallback", status: 402, body: `{"detail":`, want: `{"detail":`},
+		{name: "generic non-402", status: 400, body: `{"title":"Bad Request","detail":"Invalid identifier"}`, want: "Invalid identifier"},
+		{name: "plain text raw fallback", status: 500, body: "upstream unavailable", want: "upstream unavailable"},
+		{name: "HTML behavior", status: 500, body: `<html><body>{"detail":"not used"}</body></html>`, want: "Harness returned an HTML page (possible redirect, proxy, or WAF). Check your API URL and credentials."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := APIErrorMessage(tt.status, []byte(tt.body)); got != tt.want {
+				t.Fatalf("APIErrorMessage() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDoRequest_APIErrorProblemJSONBehindBasePath(t *testing.T) {
+	const path = "/ng/api/connectors"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if want := "/gateway" + path; r.URL.Path != want {
+			t.Errorf("request path = %q, want %q", r.URL.Path, want)
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"title":"Bad Request","detail":"Invalid identifier"}`))
+	}))
+	defer srv.Close()
+
+	_, _, err := testClient(srv.URL + "/gateway").DoRequest(Request{Method: http.MethodGet, Path: path})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("want *APIError, got %T: %v", err, err)
+	}
+	if apiErr.Msg != "Invalid identifier" {
+		t.Errorf("error message = %q, want %q", apiErr.Msg, "Invalid identifier")
+	}
+}
+
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
