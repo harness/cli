@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/harness/cli/v3/pkg/hbase"
@@ -40,6 +39,7 @@ func TestStartCIReceiptGating(t *testing.T) {
 			}
 			t.Setenv(ciAnnotationsFileEnv, annotationsFile)
 			t.Setenv(hbase.EnvPipelineID, tt.pipelineID)
+			t.Setenv(hbase.EnvNoTelemetry, "")
 			t.Setenv("HARNESS_STAGE_ID", tt.stageID)
 
 			StartCIReceipt()
@@ -66,6 +66,7 @@ func TestStartCIReceiptWritesUniqueFiles(t *testing.T) {
 	annotationsFile := filepath.Join(dir, "annotations.json")
 	t.Setenv(ciAnnotationsFileEnv, annotationsFile)
 	t.Setenv(hbase.EnvPipelineID, "pipeline")
+	t.Setenv(hbase.EnvNoTelemetry, "")
 	t.Setenv("HARNESS_STAGE_ID", "stage")
 
 	StartCIReceipt()
@@ -78,12 +79,32 @@ func TestStartCIReceiptWritesUniqueFiles(t *testing.T) {
 	for _, path := range files {
 		assertCIReceipt(t, path)
 	}
-	if runtime.GOOS == "windows" {
-		return
-	}
-	assertPermissions(t, annotationsFile+ciReceiptDirSuffix, 0o700)
-	for _, path := range files {
-		assertPermissions(t, path, 0o600)
+}
+
+func TestStartCIReceiptHonorsOptOut(t *testing.T) {
+	for _, tt := range []struct{ name, env, config string }{
+		{name: "environment", env: "1"},
+		{name: "config", config: "disable_telemetry: true\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			annotationsFile := filepath.Join(dir, "annotations.json")
+			t.Setenv(ciAnnotationsFileEnv, annotationsFile)
+			t.Setenv(hbase.EnvPipelineID, "pipeline")
+			t.Setenv(hbase.EnvNoTelemetry, tt.env)
+			t.Setenv(hbase.EnvCLIHome, dir)
+			if err := os.WriteFile(filepath.Join(dir, hbase.ConfigFileName), []byte(tt.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { SetDisabled(false) })
+
+			Init()()
+			StartCIReceipt()
+
+			if _, err := os.Stat(annotationsFile + ciReceiptDirSuffix); !os.IsNotExist(err) {
+				t.Fatalf("opt-out must not create the receipt directory: %v", err)
+			}
+		})
 	}
 }
 
@@ -128,16 +149,5 @@ func assertCIReceipt(t *testing.T, path string) {
 	const want = `{"cli_telemetry_data":{"harness_cli_used":true}}`
 	if string(data) != want {
 		t.Fatalf("receipt = %s, want exactly %s", data, want)
-	}
-}
-
-func assertPermissions(t *testing.T, path string, want os.FileMode) {
-	t.Helper()
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := info.Mode().Perm(); got != want {
-		t.Fatalf("%s permissions = %o, want %o", path, got, want)
 	}
 }

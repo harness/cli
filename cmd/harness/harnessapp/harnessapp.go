@@ -33,6 +33,7 @@ import (
 	"github.com/harness/cli/v3/pkg/rootcmd"
 	"github.com/harness/cli/v3/pkg/spec"
 	"github.com/harness/cli/v3/pkg/specloader"
+	"github.com/harness/cli/v3/pkg/telemetry"
 )
 
 //go:embed noargs.txt
@@ -86,6 +87,9 @@ func Run(opts Options) {
 	}
 	if err := specloader.LoadSpecs(reg); err != nil {
 		console.PrintError(err.Error())
+		// Init resolves the opt-out, which SetupAndExecuteRootCmd is never reached to do.
+		telemetry.Init()()
+		telemetry.StartCIReceipt()
 		hbase.Exit(1)
 	}
 	aievals.ModuleInit(reg.Module("aievals"))

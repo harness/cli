@@ -32,6 +32,8 @@ func TestSetupRootCommandsWriteCIReceipt(t *testing.T) {
 			annotationsFile := filepath.Join(t.TempDir(), "annotations.json")
 			t.Setenv("HARNESS_ANNOTATIONS_FILE", annotationsFile)
 			t.Setenv(hbase.EnvPipelineID, "pipeline")
+			t.Setenv(hbase.EnvNoTelemetry, "")
+			t.Setenv(hbase.EnvCLIHome, t.TempDir())
 			executed := false
 			root := &cobra.Command{Use: "harness", RunE: func(*cobra.Command, []string) error {
 				executed = true
@@ -53,6 +55,7 @@ func TestExecuteRootWritesCIReceiptForUnsuccessfulInvocation(t *testing.T) {
 	annotationsFile := filepath.Join(t.TempDir(), "annotations.json")
 	t.Setenv("HARNESS_ANNOTATIONS_FILE", annotationsFile)
 	t.Setenv(hbase.EnvPipelineID, "pipeline")
+	t.Setenv(hbase.EnvNoTelemetry, "")
 	preRunCalled := false
 	commandErr := errors.New("command failed")
 	root := &cobra.Command{

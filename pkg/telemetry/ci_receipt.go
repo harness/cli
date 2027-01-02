@@ -31,6 +31,9 @@ type CLITelemetryData struct {
 // StartCIReceipt records unified CLI usage immediately so a failed command is
 // still reported.
 func StartCIReceipt() {
+	if Disabled() {
+		return
+	}
 	dir := ciReceiptDirectoryFromEnv()
 	if dir == "" {
 		return
@@ -57,8 +60,13 @@ func writeCIReceiptFile(dir string, receipt CIReceipt) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// The engine may read as another user, so permissions must not depend on the umask.
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+	// Chmod fails if another user created the directory, which may still be writable.
+	if err := os.Chmod(dir, 0o755); err != nil {
+		hlog.Debug("failed to set CI telemetry directory permissions", "err", err)
 	}
 	file, err := createCIReceiptTemp(dir, "receipt-*.json")
 	if err != nil {
@@ -73,5 +81,8 @@ func writeCIReceiptFile(dir string, receipt CIReceipt) (err error) {
 		_ = file.Close()
 		return err
 	}
-	return file.Close()
+	if err = file.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(file.Name(), 0o644)
 }
